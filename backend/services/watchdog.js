@@ -131,7 +131,7 @@ const CHECKS = [
   { key: 'buzones', name: 'Buzones de correo', area: 'Correo', every: 5,
     desc: 'Cada buzón conectado: que el vigilante IMAP lea respuestas y no tenga errores.',
     async run({ pool, uid }) {
-      const { rows } = await pool.query(`SELECT email, estado, last_error, last_checked_at FROM lm_mailboxes WHERE user_id=$1 ORDER BY id`, [uid]);
+      const { rows } = await pool.query(`SELECT email, estado, last_error, last_checked_at FROM lm_mailboxes WHERE user_id=$1 AND nv_cli_activo(outbound_client_id) ORDER BY id`, [uid]);
       if (!rows.length) return { status: 'info', msg: 'No hay buzones conectados.' };
       const fails = [], warns = [];
       for (const m of rows) {

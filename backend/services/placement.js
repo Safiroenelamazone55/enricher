@@ -42,8 +42,8 @@ async function buscarEnSemilla(seed, token) {
 }
 
 async function lanzar(pool, uid, mailboxId, onListo) {
-  const { rows: [mb] } = await pool.query(`SELECT * FROM lm_mailboxes WHERE id=$1 AND user_id=$2 AND estado IN ('conectado','solo_envio')`, [mailboxId, uid]);
-  if (!mb) throw Object.assign(new Error('El buzón no está conectado'), { status: 400 });
+  const { rows: [mb] } = await pool.query(`SELECT * FROM lm_mailboxes WHERE id=$1 AND user_id=$2 AND estado IN ('conectado','solo_envio') AND nv_cli_activo(outbound_client_id)`, [mailboxId, uid]);
+  if (!mb) throw Object.assign(new Error('El buzón no está conectado, o su cliente está pausado o cerrado'), { status: 400 });
   const { rows: seeds } = await pool.query(`SELECT * FROM lm_warm_pool WHERE user_id=$1 AND rol='semilla' AND estado='conectado' ORDER BY id`, [uid]);
   if (!seeds.length) throw Object.assign(new Error('Conecta al menos una cuenta semilla (Warm-up → Pruebas).'), { status: 400 });
   const { rows: [rec] } = await pool.query(`SELECT 1 FROM lm_placement_tests WHERE mailbox_id=$1 AND created_at > NOW() - interval '10 minutes' AND estado <> 'listo'`, [mb.id]);

@@ -39,7 +39,7 @@ const WarmupModule = (() => {
 
   // ── Panel de control ──
   function _dash() {
-    const b = _b || [], pl = (_pool || []).filter(x => x.rol !== 'semilla');
+    const b = (_b || []).filter(x => !x.inactivo), pl = (_pool || []).filter(x => x.rol !== 'semilla');
     const verdes = b.filter(x => x.salud && x.salud.nota >= 90).length, autos = b.filter(x => x.ramp_auto).length, conPool = pl.filter(x => x.estado === 'conectado').length;
     const pasos = [
       { t: 'Conecta tus buzones', ok: b.length > 0, txt: b.length ? `${b.length} buzón${b.length > 1 ? 'es' : ''} conectado${b.length > 1 ? 's' : ''}` : 'Aún no hay buzones', btn: b.length ? 'Ver buzones' : 'Conectar buzón', f: b.length ? "WarmupModule.ir('warmup-buzones')" : "selectModule('leadmanagement')" },
@@ -97,8 +97,11 @@ const WarmupModule = (() => {
           <button class="wm-btn" onclick="WarmupModule.revisar(${x.id},this)">Revisar ahora</button>
         </div>${det}</div>`;
     };
+    const act = b.filter(x => !x.inactivo), ina = b.filter(x => x.inactivo);
+    const filaOff = x => `<div class="wm-row wm-row--off"><div class="wm-row__main" style="cursor:default;grid-template-columns:36px minmax(0,1fr) auto"><span class="wm-av">${esc((x.email || '?')[0].toUpperCase())}</span><div class="wm-row__id"><b>${esc(x.email)}</b><small>${esc(x.cliente || '')} · ${esc(x.provider)}</small></div>${chip('Cliente ' + (x.cliente_estado === 'cerrado' ? 'cerrado' : 'pausado'), 'gris')}</div></div>`;
     return _titulo('Buzones', 'Salud y calentamiento de los buzones de tus clientes.') +
-      (b.length ? `<div class="wm-list">${b.map(fila).join('')}</div>` : '<div class="wm-card"><div class="wm-vacio">Aún no hay buzones conectados. Conéctalos desde Outreach → Clientes outbound → Remitentes.</div></div>');
+      (act.length ? `<div class="wm-list">${act.map(fila).join('')}</div>` : '<div class="wm-card"><div class="wm-vacio">Aún no hay buzones conectados. Conéctalos desde Outreach → Clientes outbound → Remitentes.</div></div>') +
+      (ina.length ? `<div class="wm-sec">Clientes pausados o cerrados · en reposo: no se vigilan, no envían y no se ajustan</div><div class="wm-list">${ina.map(filaOff).join('')}</div>` : '');
   }
 
   function _arreglo(a) {

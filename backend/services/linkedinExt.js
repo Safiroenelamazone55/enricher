@@ -789,6 +789,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         for (const ac of colgadas) { if (!(await reintentar(ac, 'sin_respuesta', false)) && ac.contact_id && ac.sequence_id && !String(ac.tipo).startsWith('check_')) await pausarInscripcion(ac, 'linkedin_fallo', 'Secuencia pausada: un paso de LinkedIn no confirmó su resultado. Puede haberse enviado: revisa en LinkedIn antes de repetir.'); } }
       if (a.estado !== 'activa' && !(a.pausa_hasta && new Date(a.pausa_hasta) <= now)) return res.json({ accion: null, espera_s: 300, motivo: 'cuenta_' + a.estado, config: CONFIG });
       if (a.estado !== 'activa') { await pool.query(`UPDATE li_accounts SET estado='activa', motivo='', pausa_hasta=NULL WHERE id=$1`, [a.id]); a.estado = 'activa'; a.pausa_hasta = null; }
+      { const { rows: [ci] } = await pool.query(`SELECT 1 FROM outbound_clients WHERE id=$1 AND estado IN ('pausado','cerrado')`, [a.outbound_client_id]); if (ci) return res.json({ accion: null, espera_s: 1800, motivo: 'cuenta_pausada', config: CONFIG }); }   // cliente pausado o cerrado: en reposo
       const { rows: [enCurso] } = await pool.query(`SELECT 1 FROM li_actions WHERE account_id=$1 AND estado='taken' LIMIT 1`, [a.id]);
       if (enCurso) return res.json({ accion: null, espera_s: 60, motivo: 'accion_en_curso' });
       let modoRes = null;   // el modo es de la campaña (secuencia) de la acción, no de la cuenta

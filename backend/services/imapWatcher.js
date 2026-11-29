@@ -498,7 +498,7 @@ async function tick(pool) {
   _running = true; _runningSince = Date.now();
   try {
     const { rows: boxes } = await pool.query(
-      `SELECT * FROM lm_mailboxes WHERE estado='conectado' AND imap_host <> '' ORDER BY id`
+      `SELECT * FROM lm_mailboxes WHERE estado='conectado' AND imap_host <> '' AND nv_cli_activo(outbound_client_id) ORDER BY id`
     );
     for (const mb of boxes) {
       try {

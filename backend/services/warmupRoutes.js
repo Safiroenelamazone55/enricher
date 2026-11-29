@@ -36,7 +36,7 @@ function mount(app, { pool, requireAuth }) {
   // ── Buzones de clientes con su salud ──
   async function filas(uid) {
     const { rows } = await pool.query(`
-      SELECT mb.id, mb.email, mb.provider, mb.estado, mb.last_error, mb.outbound_client_id, oc.nombre AS cliente,
+      SELECT mb.id, mb.email, mb.provider, mb.estado, mb.last_error, mb.outbound_client_id, oc.nombre AS cliente, oc.estado AS cliente_estado, NOT nv_cli_activo(mb.outbound_client_id) AS inactivo,
              mb.daily_limit, mb.ramp_on, mb.ramp_start, mb.ramp_step, mb.ramp_target, mb.ramp_auto, mb.ramp_techo, to_char(mb.ramp_started_on,'YYYY-MM-DD') AS ramp_started_on,
              nv_mb_cap(mb.id,$2) AS cap_hoy, nv_mb_sent(mb.id,$2) AS enviados_hoy,
              (SELECT COUNT(*)::int FROM lm_messages m WHERE m.mailbox_id=mb.id AND m.estado IN ('sent','replied','bounced') AND m.sent_at > NOW() - interval '14 days') AS n14,
@@ -72,7 +72,7 @@ function mount(app, { pool, requireAuth }) {
     try {
       const lista = await filas(req.workspaceOwnerId);
       // las revisiones viejas (>12 h) o inexistentes se refrescan en segundo plano
-      lista.filter(b => !b.salud_en || Date.now() - new Date(b.salud_en).getTime() > 12 * 3600e3).slice(0, 8).forEach(b => revisar(b).catch(e => aviso('revisar', b.email, e.message)));
+      lista.filter(b => !b.inactivo && (!b.salud_en || Date.now() - new Date(b.salud_en).getTime() > 12 * 3600e3)).slice(0, 8).forEach(b => revisar(b).catch(e => aviso('revisar', b.email, e.message)));
       res.json(lista);
     } catch (e) { aviso('buzones', e.message); res.status(500).json({ error: 'No se pudo cargar los buzones' }); }
   });

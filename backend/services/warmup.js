@@ -141,7 +141,7 @@ async function evaluarRampasAuto(pool, opts) {
            (SELECT MAX(e.created_at) FROM lm_mailbox_events e WHERE e.mailbox_id = mb.id AND e.tipo IN ('ramp_sube','ramp_baja')) AS ult_cambio,
            (SELECT (h.datos->>'nota')::int FROM lm_mailbox_health h WHERE h.mailbox_id = mb.id) AS nota
       FROM lm_mailboxes mb
-     WHERE mb.ramp_auto AND mb.ramp_on AND mb.estado IN ('conectado','solo_envio')` + (seco ? '' : `
+     WHERE mb.ramp_auto AND mb.ramp_on AND mb.estado IN ('conectado','solo_envio') AND nv_cli_activo(mb.outbound_client_id)` + (seco ? '' : `
        AND NOT EXISTS (SELECT 1 FROM lm_mailbox_events e WHERE e.mailbox_id = mb.id AND e.tipo LIKE 'ramp_%' AND e.created_at > NOW() - interval '20 hours')`));
   const out = [];
   for (const r of rows) {

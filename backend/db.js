@@ -2020,6 +2020,10 @@ async function initDb() {
         SELECT GREATEST(COUNT(*)::int, 1) FROM lm_mailboxes WHERE outbound_client_id = p_cid AND estado IN ('conectado','solo_envio')
       $$`);
     await pool.query(`
+      CREATE OR REPLACE FUNCTION nv_cli_activo(p_cid int) RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT NOT EXISTS (SELECT 1 FROM outbound_clients WHERE id = p_cid AND estado IN ('pausado','cerrado'))
+      $$`);
+    await pool.query(`
       CREATE OR REPLACE FUNCTION nv_client_full(p_cid int, p_tz text) RETURNS boolean LANGUAGE sql STABLE AS $$
         SELECT EXISTS (SELECT 1 FROM lm_mailboxes a WHERE a.outbound_client_id = p_cid AND nv_mb_cap(a.id, p_tz) IS NOT NULL)
            AND NOT EXISTS (SELECT 1 FROM lm_mailboxes b

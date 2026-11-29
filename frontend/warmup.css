@@ -116,3 +116,5 @@
 
 .wm-row__c small b { font-weight: 500; color: #1F2937; }
 .wm-autoinfo { color: #16A34A !important; }
+
+.wm-row--off { opacity: .6; } .wm-sec { margin: 24px 0 10px; font-size: 12px; line-height: 16px; font-weight: 500; color: #6B7280; }
