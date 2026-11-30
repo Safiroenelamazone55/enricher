@@ -11839,10 +11839,22 @@ app.post('/api/campaigns', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Error al crear campaña' });
   }
 });
+// Cambiar el estado de una campaña por CUALQUIER camino (modal «Editar campaña», PATCH, lista) debe llevar a sus secuencias con ella.
+// Antes el modal y el PATCH solo cambiaban la etiqueta: la campaña decía «Pausada» pero sus secuencias seguían activas y enviando.
+// Se llama ANTES de guardar el estado definitivo: pausar/cerrar/archivar/volver a borrador detiene secuencias e inscritos; volver a «activa» los reanuda.
+async function _campCascadaEstado(uid, campaignId, nuevo) {
+  const { rows: [prev] } = await pool.query('SELECT estado FROM campaigns WHERE id=$1 AND user_id=$2', [campaignId, uid]);
+  if (!prev || prev.estado === nuevo) return { cambio: false, secuencias: 0 };
+  let n = 0;
+  if (['pausada', 'cerrada', 'archivada', 'draft'].includes(nuevo)) n = await _campPause(uid, campaignId);
+  else if (nuevo === 'activa') n = await _campResume(uid, campaignId);
+  return { cambio: true, secuencias: n };
+}
 app.patch('/api/campaigns/:id/estado', requireAuth, async (req, res) => {
   try {
     const estado = String((req.body || {}).estado || '');
     if (!CMP_ESTADOS.includes(estado)) return res.status(400).json({ error: 'Estado no válido' });
+    await _campCascadaEstado(req.workspaceOwnerId, req.params.id, estado);
     const { rows } = await pool.query('UPDATE campaigns SET estado=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3 RETURNING id, estado', [estado, req.params.id, req.workspaceOwnerId]);
     if (!rows.length) return res.status(404).json({ error: 'Campaña no encontrada' });
     res.json(rows[0]);
@@ -11860,10 +11872,11 @@ app.patch('/api/outbound-clients/:id/estado', requireAuth, async (req, res) => {
 app.put('/api/campaigns/:id', requireAuth, async (req, res) => {
   const b = req.body || {};
   if (!b.nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido' });
-  const estado = CMP_ESTADOS.includes(b.estado) ? b.estado : 'draft';
+  const estado = CMP_ESTADOS.includes(b.estado) ? b.estado : null;   // sin estado válido se conserva el actual (antes pasaba a 'draft' sin avisar)
   try {
+    if (estado) await _campCascadaEstado(req.workspaceOwnerId, req.params.id, estado);   // si el estado cambia, sus secuencias se pausan/reanudan con ella
     const { rows } = await pool.query(`
-      UPDATE campaigns SET outbound_client_id=$1,nombre=$2,estado=$3,mercado=$4,icp=$5,canal=$6,
+      UPDATE campaigns SET outbound_client_id=$1,nombre=$2,estado=COALESCE($3, estado),mercado=$4,icp=$5,canal=$6,
         canal_secundario=$7,objetivo=$8,fecha_inicio=$9,notas=$10,updated_at=NOW()
       WHERE id=$11 AND user_id=$12 RETURNING *
     `, [b.outbound_client_id || null, await _conCodigoCampana(req.params.id, b.outbound_client_id || null, b.nombre), estado, b.mercado||'', b.icp||'', b.canal||'',

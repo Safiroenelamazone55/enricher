@@ -529,7 +529,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           JOIN LATERAL (SELECT * FROM sequence_steps ss WHERE ss.sequence_id = cs.sequence_id ORDER BY ss.dia ASC, ss.orden ASC, ss.id ASC OFFSET GREATEST(cs.paso - 1, 0) LIMIT 1) st ON TRUE
          WHERE cs.estado = 'activo' AND (cs.next_action_at IS NULL OR cs.next_action_at <= NOW()) AND st.canal = 'linkedin'
            AND st.accion IN ('invite_nota','invite','mensaje','visita','like','follow','comentario','inmail')
-           AND NOT EXISTS (SELECT 1 FROM li_actions a WHERE a.contact_id = cs.contact_id AND a.step_id = st.id)
+           AND NOT EXISTS (SELECT 1 FROM li_actions a WHERE a.contact_id = cs.contact_id AND a.step_id = st.id AND a.estado <> 'cancelled')   -- una acción cancelada (p. ej. al pausar la campaña) no cuenta: al reanudar, el paso vuelve a la cola
          ORDER BY (cs.paso > 1) DESC, cs.next_action_at ASC NULLS FIRST LIMIT 40`);
       const se = sendEngine();
       const cupoEntrada = new Map();   // «contactos que entran por día» (drip): cuántos del primer paso caben todavía hoy en cada secuencia

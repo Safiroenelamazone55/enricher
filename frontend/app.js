@@ -40985,6 +40985,9 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       fecha_inicio: $('cmp-fecha')?.value || null, objetivo: $('cmp-objetivo')?.value.trim() || '',
       notas: $('cmp-notas')?.value.trim() || '',
     };
+    // Pausar, cerrar, archivar o devolver a borrador una campaña ACTIVA detiene sus secuencias y a sus contactos en curso: se avisa igual que con el interruptor de la lista.
+    { const _prev = id ? (_campaigns.find(c => c.id === Number(id)) || {}) : {};
+      if (id && _prev.estado === 'activa' && ['pausada', 'cerrada', 'archivada', 'draft'].includes(body.estado) && !(await novaConfirm(_PAUSE_MSG(1)))) return; }
     const btn = $('cmp-save'); if (btn) btn.disabled = true;
     try {
       const res = await apiFetch(`${API}/campaigns${id ? '/' + id : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
