@@ -4152,7 +4152,8 @@ async function _obcApplyCascade(uid, cid, estado) {
     // Una secuencia en borrador con fecha de inicio automática no debe arrancar sola mientras el cliente esté pausado.
     if (estado === 'pausado') await cx.query(`UPDATE sequences SET auto_activar=FALSE, updated_at=NOW() WHERE user_id=$1 AND outbound_client_id=$2 AND estado='draft'`, [uid, cid]);
     const c = await cx.query(`UPDATE campaigns SET estado=$4, updated_at=NOW() WHERE user_id=$1 AND outbound_client_id=$2 AND estado = ANY($3::text[])`, [uid, cid, r.camp, r.campTo]);
-    const s = await cx.query(`UPDATE sequences SET estado=$4, auto_activar=FALSE, updated_at=NOW() WHERE user_id=$1 AND outbound_client_id=$2 AND estado = ANY($3::text[])`, [uid, cid, r.seq, r.seqTo]);
+    // Las que se pausan por el cliente quedan marcadas «pausada por arriba»: al reanudar su campaña vuelven con ella.
+    const s = await cx.query(`UPDATE sequences SET estado=$4::text, auto_activar=FALSE, pausada_por_campana = CASE WHEN $4::text = 'pausada' THEN TRUE ELSE pausada_por_campana END, updated_at=NOW() WHERE user_id=$1 AND outbound_client_id=$2 AND estado = ANY($3::text[])`, [uid, cid, r.seq, r.seqTo]);
     await cx.query('COMMIT');
     return { campanas: c.rowCount, secuencias: s.rowCount };
   } catch (e) { await cx.query('ROLLBACK').catch(() => {}); throw e; } finally { cx.release(); }
@@ -11842,6 +11843,12 @@ app.post('/api/campaigns', requireAuth, async (req, res) => {
 // Cambiar el estado de una campaña por CUALQUIER camino (modal «Editar campaña», PATCH, lista) debe llevar a sus secuencias con ella.
 // Antes el modal y el PATCH solo cambiaban la etiqueta: la campaña decía «Pausada» pero sus secuencias seguían activas y enviando.
 // Se llama ANTES de guardar el estado definitivo: pausar/cerrar/archivar/volver a borrador detiene secuencias e inscritos; volver a «activa» los reanuda.
+// No se puede activar una secuencia dentro de una campaña pausada, cerrada o archivada: correría mientras su campaña dice que está detenida.
+async function _campBloqueaActivar(uid, seqId) {
+  const { rows: [r] } = await pool.query(`SELECT c.estado, c.nombre FROM sequences s JOIN campaigns c ON c.id=s.campaign_id WHERE s.id=$1 AND s.user_id=$2`, [seqId, uid]);
+  if (r && ['pausada', 'cerrada', 'archivada'].includes(r.estado)) return `La campaña «${r.nombre}» está ${r.estado}. Reanúdala primero (sus secuencias pausadas por ella vuelven juntas) y después activa esta.`;
+  return null;
+}
 async function _campCascadaEstado(uid, campaignId, nuevo) {
   const { rows: [prev] } = await pool.query('SELECT estado FROM campaigns WHERE id=$1 AND user_id=$2', [campaignId, uid]);
   if (!prev || prev.estado === nuevo) return { cambio: false, secuencias: 0 };
@@ -11974,7 +11981,7 @@ async function _campPause(uid, campaignId) {
   await pool.query(`UPDATE campaigns SET estado='pausada', updated_at=NOW() WHERE id=$1 AND user_id=$2`, [campaignId, uid]);
   const { rows: sq } = await pool.query(`SELECT id, nombre FROM sequences WHERE campaign_id=$1 AND user_id=$2 AND estado='activa'`, [campaignId, uid]);
   for (const s of sq) {
-    await pool.query(`UPDATE sequences SET estado='pausada', updated_at=NOW() WHERE id=$1`, [s.id]);
+    await pool.query(`UPDATE sequences SET estado='pausada', pausada_por_campana=TRUE, updated_at=NOW() WHERE id=$1`, [s.id]);
     await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason='pausada_manual' WHERE user_id=$1 AND sequence_id=$2 AND estado='activo'`, [uid, s.id]);
     await _archiveSeqTasks(uid, s.nombre).catch(() => {});
   }
@@ -11982,9 +11989,10 @@ async function _campPause(uid, campaignId) {
 }
 async function _campResume(uid, campaignId) {
   await pool.query(`UPDATE campaigns SET estado='activa', updated_at=NOW() WHERE id=$1 AND user_id=$2`, [campaignId, uid]);
-  const { rows: sq } = await pool.query(`SELECT id FROM sequences WHERE campaign_id=$1 AND user_id=$2 AND estado='pausada'`, [campaignId, uid]);
+  // Solo vuelven las secuencias que PAUSÓ la campaña; las que pausaste a propósito siguen pausadas.
+  const { rows: sq } = await pool.query(`SELECT id FROM sequences WHERE campaign_id=$1 AND user_id=$2 AND estado='pausada' AND pausada_por_campana`, [campaignId, uid]);
   for (const s of sq) {
-    await pool.query(`UPDATE sequences SET estado='activa', updated_at=NOW() WHERE id=$1`, [s.id]);
+    await pool.query(`UPDATE sequences SET estado='activa', pausada_por_campana=FALSE, updated_at=NOW() WHERE id=$1`, [s.id]);
     await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='', next_action_at=NOW() WHERE user_id=$1 AND sequence_id=$2 AND estado='pausado' AND paused_reason='pausada_manual'`, [uid, s.id]);
   }
   return sq.length;
@@ -12280,6 +12288,7 @@ app.post('/api/sequences/:id/estado', requireAuth, async (req, res) => {
     const uid = req.workspaceOwnerId, id = parseInt(req.params.id);
     const { rows: [sq] } = await pool.query('SELECT id, estado FROM sequences WHERE id=$1 AND user_id=$2', [id, uid]);
     if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
+    if (estado === 'activa' && sq.estado !== 'activa') { const bloq = await _campBloqueaActivar(uid, id); if (bloq) return res.status(400).json({ error: bloq }); }
     if (estado === 'activa' && sq.estado === 'draft') {
       const { rows: [n] } = await pool.query(`SELECT
         (SELECT COUNT(*) FROM sequence_steps WHERE sequence_id=$1)::int AS pasos,
@@ -12287,7 +12296,7 @@ app.post('/api/sequences/:id/estado', requireAuth, async (req, res) => {
       if (!n.pasos) return res.status(400).json({ error: 'Primero crea los pasos de la secuencia.' });
       if (!n.lista) return res.status(400).json({ error: 'Primero añade prospectos a la lista.' });
     }
-    await pool.query('UPDATE sequences SET estado=$1 WHERE id=$2 AND user_id=$3', [estado, id, uid]);
+    await pool.query('UPDATE sequences SET estado=$1, pausada_por_campana=FALSE WHERE id=$2 AND user_id=$3', [estado, id, uid]);   // cambio manual: ya no depende de la campaña
     res.json({ ok: true, estado });
   } catch (e) { console.error('[seq estado]', e.message); res.status(500).json({ error: 'No se pudo cambiar el estado' }); }
 });
@@ -12298,6 +12307,7 @@ app.put('/api/sequences/:id', requireAuth, async (req, res) => {
   try {
     const { rows: [_old] } = await pool.query('SELECT estado FROM sequences WHERE id=$1 AND user_id=$2', [req.params.id, req.workspaceOwnerId]);
     if (estado === 'activa' && _old && _old.estado !== 'activa') {
+      const bloq = await _campBloqueaActivar(req.workspaceOwnerId, req.params.id); if (bloq) return res.status(400).json({ error: bloq });
       const { rows: [n] } = await pool.query(`SELECT
         (SELECT COUNT(*) FROM sequence_steps WHERE sequence_id=$1)::int AS pasos,
         ((SELECT COUNT(*) FROM lm_contact_sequences WHERE sequence_id=$1 AND user_id=$2) + (SELECT COUNT(*) FROM lm_company_sequences WHERE sequence_id=$1 AND user_id=$2))::int AS lista`, [req.params.id, req.workspaceOwnerId]);
@@ -12317,7 +12327,7 @@ app.put('/api/sequences/:id', requireAuth, async (req, res) => {
       `SELECT send_days, starts_on::text AS starts_on, drip_per_day FROM sequences WHERE id=$1 AND user_id=$2`,
       [req.params.id, req.workspaceOwnerId]);
     const { rows } = await pool.query(`
-      UPDATE sequences SET outbound_client_id=$1,campaign_id=$2,nombre=$3,objetivo=$4,estado=$5,timezone=$6,drip_per_day=$7,send_days=$8,starts_on=$9,daily_limit=$10,mercado=$11,icp=$12,notas=$13,send_mode=$14,send_interval_min=$15,auto_activar=$16,preferred_channel=$17,target_role_1=$18,target_role_2=$19,nurture_days=$20,rotacion_empresa=$21,rotacion_empresa_paso=$22,updated_at=NOW()
+      UPDATE sequences SET outbound_client_id=$1,campaign_id=$2,nombre=$3,objetivo=$4,pausada_por_campana=CASE WHEN estado IS DISTINCT FROM $5 THEN FALSE ELSE pausada_por_campana END,estado=$5,timezone=$6,drip_per_day=$7,send_days=$8,starts_on=$9,daily_limit=$10,mercado=$11,icp=$12,notas=$13,send_mode=$14,send_interval_min=$15,auto_activar=$16,preferred_channel=$17,target_role_1=$18,target_role_2=$19,nurture_days=$20,rotacion_empresa=$21,rotacion_empresa_paso=$22,updated_at=NOW()
       WHERE id=$23 AND user_id=$24 RETURNING *
     `, [b.outbound_client_id || null, b.campaign_id || null, _nmFinal, b.objetivo || '', estado, b.timezone || '', drip, sendDays, _sanDate(b.starts_on), dLim, b.mercado || '', b.icp || '', b.notas || '', _sanSendMode(b.send_mode), _sanInterval(b.send_interval_min), !!b.auto_activar, _sanPreferredChannel(b.preferred_channel), b.target_role_1 || '', b.target_role_2 || '', _sanNurtureDays(b.nurture_days), !!b.rotacion_empresa, Math.max(0, parseInt(b.rotacion_empresa_paso) || 0), req.params.id, req.workspaceOwnerId]);
     if (!rows.length) return res.status(404).json({ error: 'Secuencia no encontrada' });
@@ -12363,7 +12373,7 @@ app.post('/api/sequences/:id/pause-all', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId;
   try {
     const { rows: sRows } = await pool.query(
-      `UPDATE sequences SET estado='pausada', updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING id, nombre`,
+      `UPDATE sequences SET estado='pausada', pausada_por_campana=FALSE, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING id, nombre`,
       [req.params.id, uid]);
     if (!sRows.length) return res.status(404).json({ error: 'Secuencia no encontrada' });
     const { rowCount } = await pool.query(
@@ -12377,8 +12387,9 @@ app.post('/api/sequences/:id/pause-all', requireAuth, async (req, res) => {
 app.post('/api/sequences/:id/resume-all', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId;
   try {
+    const bloq = await _campBloqueaActivar(uid, req.params.id); if (bloq) return res.status(400).json({ error: bloq });
     const { rows: sRows } = await pool.query(
-      `UPDATE sequences SET estado='activa', updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING id`,
+      `UPDATE sequences SET estado='activa', pausada_por_campana=FALSE, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING id`,
       [req.params.id, uid]);
     if (!sRows.length) return res.status(404).json({ error: 'Secuencia no encontrada' });
     // Solo reactiva lo que "Pausar todo" pausó — no toca pausas por respuesta/rebote/dato faltante/manuales de antes.

@@ -1372,6 +1372,7 @@ async function _autoActivate(pool) {
      WHERE estado = 'draft'
        AND starts_on IS NOT NULL AND starts_on <= CURRENT_DATE
        AND NOT EXISTS (SELECT 1 FROM outbound_clients oc WHERE oc.id = sequences.outbound_client_id AND oc.estado IN ('pausado','cerrado'))   -- cliente pausado/cerrado: no arranca solo
+       AND NOT EXISTS (SELECT 1 FROM campaigns cp WHERE cp.id = sequences.campaign_id AND cp.estado IN ('pausada','cerrada','archivada'))   -- campaña pausada/cerrada/archivada: no arranca sola
      RETURNING id, nombre, campaign_id`);
   for (const s of porFecha) console.log(`[send-engine] auto-activada: "${s.nombre}" (llegó su fecha de inicio)`);
 

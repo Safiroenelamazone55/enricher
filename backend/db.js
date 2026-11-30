@@ -957,6 +957,13 @@ async function initDb() {
     // (UPDATE en /promote y /send-to-sequence) en cuanto de verdad se le
     // enrolan contactos — ahí sí "ya estoy enviando datos".
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS origen_cantera BOOLEAN NOT NULL DEFAULT FALSE;`);
+    // Marca de «esta secuencia la pausó su CAMPAÑA»: al reanudar la campaña solo vuelven las que ella pausó, no las que pausaste a propósito.
+    {
+      const { rows: [yaCol] } = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name='sequences' AND column_name='pausada_por_campana'`);
+      await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS pausada_por_campana BOOLEAN NOT NULL DEFAULT FALSE;`);
+      // Migración única: las secuencias pausadas dentro de una campaña que hoy está pausada se pausaron con ella.
+      if (!yaCol) await pool.query(`UPDATE sequences SET pausada_por_campana = TRUE WHERE estado='pausada' AND campaign_id IN (SELECT id FROM campaigns WHERE estado='pausada')`);
+    }
 
     // Notificaciones descartadas a mano (pedido 2026-09-02: "Descartar" con doble clic
     // en el panel de Notificaciones) — kind+ref_id identifica la alerta puntual (ej.
