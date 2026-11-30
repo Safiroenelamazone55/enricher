@@ -822,7 +822,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         if (ev.espera_s < espera) { espera = ev.espera_s; motivo = ev.motivo; }
       }
       // No se recorre la lista siempre en el mismo orden (id 1, 2, 3…): se elige entre las primeras permitidas, con preferencia por las más antiguas.
-      if (oks.length) mejor = oks[Math.floor(Math.pow(Math.random(), 1.6) * oks.length)];
+      // Las lecturas de control (aceptaciones, respuestas, notificaciones) van PRIMERO: son solo lectura, no gastan topes y, tras horas sin Chrome, cuanto antes se lean antes aparecen en Nova.
+      if (oks.length) { const lect = oks.filter(q => String(q.tipo).startsWith('check_')).sort((x, y) => x.id - y.id)[0]; mejor = lect || oks[Math.floor(Math.pow(Math.random(), 1.6) * oks.length)]; }
       if (!mejor) return sinAccion(espera, motivo);
       const { rowCount } = await pool.query(`UPDATE li_actions SET estado='taken', taken_at=NOW() WHERE id=$1 AND estado='queued'`, [mejor.id]);
       if (!rowCount) return res.json({ accion: null, espera_s: 15, motivo: 'reintentar' });
