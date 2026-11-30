@@ -134,7 +134,7 @@
 
   // ── app ──
   // ── URLs por cliente y sección: /portal/<cliente>/<sección>[/<id>] ──
-  const SEC_URL = { inicio: 'resumen', setup: 'arranque', reuniones: 'reuniones', empresas: 'empresas', contactos: 'contactos', secuencias: 'secuencias', actividad: 'actividad', cantera: 'cantera' };
+  const SEC_URL = { inicio: 'resumen', setup: 'arranque', reuniones: 'reuniones', empresas: 'empresas', contactos: 'contactos', secuencias: 'secuencias', actividad: 'actividad', cantera: 'cantera', informes: 'informes' };
   const URL_SEC = Object.fromEntries(Object.entries(SEC_URL).map(([k, v]) => [v, k]));
   function parseUrl() { const m = location.pathname.replace(/\/+$/, '').match(/^(?:\/(?:en|de|pt|es))?\/portal(?:\/([^/]+))?(?:\/([^/]+))?(?:\/([^/]+))?$/); return m ? { slug: m[1] || '', sec: m[2] || '', id: parseInt(m[3]) || 0 } : null; }
   const LP = () => PT_I18N.lang === 'es' ? '' : '/' + PT_I18N.lang;   // /en/portal/... = versión en inglés
@@ -149,6 +149,7 @@
   });
   async function boot() {
     try { S.me = await api('/portal/me'); } catch (e) { return renderLogin(); }
+    try { S.inf = ((await api('/portal/informes')).informes) || []; } catch (e) { S.inf = []; }   // informes publicados para este cliente (decide si sale la pestaña)
     const u = parseUrl(); let openId = 0;
     if (u && u.sec && URL_SEC[u.sec] && tabs().some(x => x[0] === URL_SEC[u.sec])) { S.tab = URL_SEC[u.sec]; if (u.id && (S.tab === 'empresas' || S.tab === 'contactos')) openId = u.id; }
     setUrl(tabUrl(S.tab) + (openId ? '/' + openId : ''), true);
@@ -170,6 +171,7 @@
     if (s.secuencias) t.push(['secuencias', 'Secuencias']);
     if (s.feed) t.push(['actividad', 'Actividad']);
     if (s.cantera) t.push(['cantera', 'Prospección']);
+    if (s.informes && S.inf && S.inf.length) t.push(['informes', 'Informes']);   // solo si hay informes publicados para este cliente
     return t;
   }
   // Aviso NO obligatorio para crear contraseña propia: más tarde (2 semanas, luego cada mes) u omitir
@@ -265,6 +267,7 @@
       else if (t === 'secuencias') { const [a, b] = await Promise.all([api('/portal/sequences'), api('/portal/steps')]); S.seqs = a; S.steps = b; }
       else if (t === 'actividad') S.feed = await api('/portal/feed');
       else if (t === 'cantera') S.cantera = await api('/portal/cantera');
+      else if (t === 'informes') S.inf = ((await api('/portal/informes')).informes) || [];
       S.last = Date.now(); paint();
       const u = document.getElementById('pt-upd'); if (u) u.textContent = 'En vivo · actualizado ' + new Date().toLocaleTimeString(PT_I18N.locale(), { hour: '2-digit', minute: '2-digit' });
       if (S.me.sections.chat && force) pollChat();
@@ -276,6 +279,13 @@
     if (p.progress != null) return p.progress;
     if (!p.items || !p.items.length) return 0;
     return Math.round(p.items.filter(i => i.done).length / p.items.length * 100);
+  }
+  // ── Informes compartidos por el equipo para este cliente: cada tarjeta abre el visor (/informe/<token>) con un botón para volver al portal ──
+  function informesHtml() {
+    const l = S.inf || [], bar = '<path d="M18 20V10M12 20V4M6 20v-6"/>';
+    return `<div class="pt-h"><h2>Informes</h2></div>` + (l.length
+      ? `<div class="pt-inf">${l.map(i => `<a class="pt-card pt-inf__c" href="/informe/${esc(i.token)}?portal=${esc(S.me.slug)}"><span class="pt-inf__i"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${bar}</svg></span><span class="pt-inf__t"><b>${esc(i.nombre)}</b><small>Actualizado</small> <small>${esc(fdate(i.actualizado, { day: '2-digit', month: 'short', year: 'numeric' }))}</small></span><span class="pt-inf__go">Abrir informe</span></a>`).join('')}</div>`
+      : '<div class="pt-empty">Aún no hay informes compartidos contigo.</div>');
   }
   function setupHtml() {
     const d = S.setup;
@@ -311,6 +321,7 @@
     else if (t === 'secuencias') b.innerHTML = secuencias();
     else if (t === 'actividad') b.innerHTML = `<div class="pt-h"><h2>Actividad en vivo</h2></div><div class="pt-card">${feedHtml(S.feed, S.actN || 15, true)}</div>`;
     else if (t === 'cantera') b.innerHTML = canteraHtml();
+    else if (t === 'informes') b.innerHTML = informesHtml();
     const se = document.getElementById('pt-search');
     if (se) { se.value = S.q; se.oninput = debounce(() => { S.q = se.value; load(false); }, 350); }
     if (t === 'inicio' && S.detail && S.dash) initCharts();

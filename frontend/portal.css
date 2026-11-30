@@ -452,3 +452,14 @@ textarea.pt-seg__i{resize:vertical;min-height:70px}
 .pt-seg__o{border:1px solid #D9DEE3;background:#fff;padding:7px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#0F172A}
 .pt-seg__o:hover{border-color:#0B1220}
 .pt-seg__o.on{background:#0B1220;color:#fff;border-color:#0B1220}
+
+/* Informes compartidos */
+.pt-inf{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.pt-inf__c{display:flex;align-items:center;gap:14px;padding:16px;text-decoration:none;color:inherit;transition:border-color .15s,box-shadow .15s}
+.pt-inf__c:hover{border-color:#94A3B8;box-shadow:0 4px 14px rgba(15,23,42,.07)}
+.pt-inf__c:focus-visible{outline:2px solid #0B1220;outline-offset:2px}
+.pt-inf__i{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;background:#F1F5F9;color:#0B1220;flex:0 0 auto}
+.pt-inf__t{flex:1;min-width:0;display:flex;flex-wrap:wrap;column-gap:4px;align-items:baseline}
+.pt-inf__t b{flex:0 0 100%;font-size:15px;font-weight:600;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-inf__t small{font-size:12px;color:#64748B}
+.pt-inf__go{font-size:13px;font-weight:600;color:#0B1220;white-space:nowrap}

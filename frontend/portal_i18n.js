@@ -239,6 +239,10 @@
     ['Escríbenos aquí cualquier duda. Te respondemos lo antes posible.', "Write to us here with any question. We'll reply as soon as possible.", 'Schreiben Sie uns hier bei Fragen. Wir antworten so bald wie möglich.', 'Escreva aqui qualquer dúvida. Responderemos o mais rápido possível.'],
     ['Máximo 5 archivos por mensaje', 'Maximum 5 files per message', 'Maximal 5 Dateien pro Nachricht', 'Máximo de 5 arquivos por mensagem'],
     ['Equipo', 'Team', 'Team', 'Equipe'],
+    ['Informes', 'Reports', 'Berichte', 'Relatórios'],
+    ['Actualizado', 'Updated', 'Aktualisiert', 'Atualizado'],
+    ['Abrir informe', 'Open report', 'Bericht öffnen', 'Abrir relatório'],
+    ['Aún no hay informes compartidos contigo.', 'No reports have been shared with you yet.', 'Es wurden noch keine Berichte mit Ihnen geteilt.', 'Ainda não há relatórios compartilhados com você.'],
   ];
   const IDX = { es: 0, en: 1, de: 2, pt: 3 };
   const EX = { en: new Map(), de: new Map(), pt: new Map() };

@@ -77,11 +77,8 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
     } catch (e) { res.status(500).json({ error: 'No se pudo eliminar la vista' }); }
   });
 
-  app.get('/api/lm/reports/:tab', requireAuth, async (req, res) => {
-    try {
-      const uid = req.workspaceOwnerId, q = req.query, tab = req.params.tab;
-      if (!['overview', 'campaigns', 'activity', 'team', 'calls'].includes(tab)) return res.status(404).json({ error: 'Informe no encontrado' });
-      let tz = 'America/Lima'; try { const t = tzOfUser && await tzOfUser(req.user && req.user.id); if (t && /^[A-Za-z_\/+\-0-9]+$/.test(t)) tz = t; } catch (_) {}
+  // Cálculo de un informe. Lo usan el endpoint interno (abajo) y los informes compartidos por enlace / portal (reportShares.js).
+  async function computeReport(uid, tab, q, tz) {
       const today = new Date();
       const to = iso(q.to) ? q.to : today.toISOString().slice(0, 10);
       const from = iso(q.from) ? q.from : new Date(today.getTime() - 29 * 864e5).toISOString().slice(0, 10);
@@ -269,8 +266,18 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         const durs = conect.map(c => c.duracion);
         Object.assign(out, { telefonia: calls, manuales: manual, porDia: daily, resumen: { realizadas: calls.length + manual.length, desdeNova: calls.length, registradas: manual.length, conectadas: conect.length, dur_media: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : 0 } });
       }
-      res.json(out);
+      return out;
+  }
+  _compute = computeReport;
+  app.get('/api/lm/reports/:tab', requireAuth, async (req, res) => {
+    try {
+      const tab = req.params.tab;
+      if (!TABS.includes(tab)) return res.status(404).json({ error: 'Informe no encontrado' });
+      let tz = 'America/Lima'; try { const t = tzOfUser && await tzOfUser(req.user && req.user.id); if (t && /^[A-Za-z_\/+\-0-9]+$/.test(t)) tz = t; } catch (_) {}
+      res.json(await computeReport(req.workspaceOwnerId, tab, req.query, tz));
     } catch (e) { console.error('[reports]', req.params.tab, e.message); res.status(500).json({ error: 'No se pudo cargar el informe' }); }
   });
 }
-module.exports = { mount };
+let _compute = null;
+const TABS = ['overview', 'campaigns', 'activity', 'team', 'calls'];
+module.exports = { mount, TABS, computeReport: (...a) => _compute(...a) };

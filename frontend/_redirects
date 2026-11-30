@@ -20,3 +20,6 @@
 
 # Propuestas comerciales: enlace corto app.novacentrax.com/p/<cliente-codigo>
 /p/*  /p  200
+
+# Informe compartido (enlace público con token): app.novacentrax.com/informe/<token>
+/informe/*  /informe  200

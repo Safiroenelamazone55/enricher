@@ -36590,7 +36590,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   }
   // ── Portal del cliente (lado equipo): accesos, notas para el cliente y chat ──
   let _portalTimer = null, _portalChatLast = 0, _portalChat = [];
-  const _PORTAL_SEC = { setup: 'Lista de arranque', kpis: 'Números principales', actividad: 'Gráfico de actividad', embudo: 'Embudo de ventas', canales: 'Canales', paises: 'Países', respuestas: 'Respuestas y señales', reuniones: 'Reuniones y negocios', secuencias: 'Secuencias', empresas: 'Empresas', contactos: 'Contactos', feed: 'Actividad en vivo', chat: 'Chat', cantera: 'Lista de empresas por contactar' };
+  const _PORTAL_SEC = { setup: 'Lista de arranque', kpis: 'Números principales', actividad: 'Gráfico de actividad', embudo: 'Embudo de ventas', canales: 'Canales', paises: 'Países', respuestas: 'Respuestas y señales', reuniones: 'Reuniones y negocios', secuencias: 'Secuencias', empresas: 'Empresas', contactos: 'Contactos', feed: 'Actividad en vivo', chat: 'Chat', cantera: 'Lista de empresas por contactar', informes: 'Informes compartidos' };
   function _portalStop() { if (_portalTimer) { clearInterval(_portalTimer); _portalTimer = null; } }
   function _portalBox() { return document.getElementById('lm-portal-box'); }
   async function _portalLoad(cid) {
@@ -37938,11 +37938,83 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (ov.channelTable) { lines.push([], ['Canal', 'Intentado', 'Entregado', 'Comprometido', 'Respondido', 'Interesado', 'Rebotado']); ov.channelTable.forEach(r => lines.push([(_RP_KIND[r.k] || [r.k])[0], r.intentados, r.entregados, r.comprometidos, r.respondidos, r.interesados, r.rebotados])); }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' })); a.download = 'informe-nova.csv'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 600);
   }
-  function infShare() {
-    const [f, t] = _infRange(), p = ['tab=lead-manager', 'informes=' + encodeURIComponent(_inf.tab), 'from=' + f, 'to=' + t];
-    if (_inf.camp) p.push('campaign=' + _inf.camp); if (_inf.cli) p.push('client=' + _inf.cli); if (_inf.tags.size) p.push('tags=' + encodeURIComponent([..._inf.tags].join(','))); if (_inf.reps.size) p.push('reps=' + encodeURIComponent([..._inf.reps].join(','))); if (_inf.roles.size) p.push('roles=' + [..._inf.roles].join(','));
-    const url = location.origin + '/?' + p.join('&'), ok = () => showBanner('✓ Enlace copiado con estos filtros — quien lo abra necesita sesión en Nova', 'success');
-    try { navigator.clipboard.writeText(url).then(ok, () => prompt('Copia el enlace:', url)); } catch (_) { prompt('Copia el enlace:', url); }
+  // ── Compartir un informe (estilo lemlist): enlace público con acceso, filtros bloqueados y widgets con prospectos ocultos; además se publica en el portal de un cliente ──
+  const _ish = { share: null, tab: '', name: '', busy: false, copied: false };
+  const _ishFiltros = () => {
+    const [f, t] = _infRange(), pre = _INF_PRE.some(p => p[0] === _inf.preset);
+    return { preset: pre ? _inf.preset : 'custom', from: pre ? '' : f, to: pre ? '' : t, camp: _inf.camp || 0, cli: _inf.cli || 0, tags: [..._inf.tags], reps: [..._inf.reps], roles: [..._inf.roles], disp: _inf.disp || '' };
+  };
+  function _ishResumen(fl) {
+    const pre = (_INF_PRE.find(p => p[0] === fl.preset) || [])[1], per = pre || (fl.from ? `${fl.from} → ${fl.to}` : 'Período personalizado');
+    const camp = fl.camp ? ((_campaigns.find(c => c.id === fl.camp) || {}).nombre || 'Una campaña') : 'Todas las campañas', cli = fl.cli ? ((_clients.find(c => c.id === fl.cli) || {}).nombre || 'Un cliente') : '';
+    return [per, camp, cli, (fl.tags || []).length ? 'Etiquetas: ' + fl.tags.join(', ') : '', (fl.reps || []).length ? 'Usuarios: ' + fl.reps.join(', ') : ''].filter(Boolean).map(esc).join(' · ');
+  }
+  async function _ishSave(patch) {
+    if (_ish.busy) return; _ish.busy = true;
+    try {
+      const r = await apiFetch(`${API}/lm/report-shares`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab: _ish.tab, ...patch }) });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo guardar');
+      _ish.share = j.share;
+    } catch (e) { showBanner(e.message, 'error'); }
+    _ish.busy = false; _ishPaint();
+  }
+  function _ishHtml() {
+    const s = _ish.share, I = _llI, pub = s.acceso === 'enlace', pc = s.portal_client_id;
+    const sw = (k, on, lbl, sub) => `<label class="ish-row"><span><b>${lbl}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="cm-sw"><input type="checkbox"${on ? ' checked' : ''} onchange="LeadManagerModule.ishSet('${k}',this.checked)"><i></i></span></label>`;
+    const link = '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>';
+    const lock = '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>';
+    const cl = (_clients || []).filter(c => c.estado !== 'archivado');
+    return `<button class="ish-x" aria-label="Cerrar" onclick="LeadManagerModule.ishClose()">✕</button>
+      <div class="ish-ic">${I('<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/>', 20)}</div>
+      <h2 id="ish-t">Compartir la pestaña del informe «${esc(_ish.name)}»</h2>
+      <p class="ish-sub">Comparte la pestaña «${esc(_ish.name)}» con cualquier persona enviándole el enlace que figura a continuación.</p>
+      <label class="ish-lb" for="ish-acc">Acceso a este informe</label>
+      <div class="ish-selw"><span class="ish-selic">${I(pub ? link : lock, 16)}</span><select id="ish-acc" onchange="LeadManagerModule.ishSet('acceso',this.value)"><option value="restringido"${pub ? '' : ' selected'}>Restringido</option><option value="enlace"${pub ? ' selected' : ''}>Cualquiera con el enlace</option></select><span class="ish-chev">${I('<polyline points="6 9 12 15 18 9"/>', 16)}</span></div>
+      <p class="ish-hint">${I('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 15)}<span>${pub ? 'Cualquiera que tenga el enlace, incluso fuera de tu equipo, puede ver esta pestaña del informe.' : 'Solo las personas de tu equipo en Nova pueden abrir este enlace' + (pc ? ' y las cuentas del portal del cliente elegido abajo.' : '. Si lo publicas en el portal de un cliente, también lo verán sus cuentas.')}</span></p>
+      <label class="ish-lb">Enlace público de tu página</label>
+      <div class="ish-url"><span id="ish-url" title="${esc(s.url)}">${esc(s.url)}</span><button type="button" class="ish-copy${_ish.copied ? ' ok' : ''}" aria-label="Copiar enlace" onclick="LeadManagerModule.ishCopy()">${_ish.copied ? I('<polyline points="20 6 9 17 4 12"/>', 18) : I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 18)}</button></div>
+      <label class="ish-lb">Configuración de la pestaña de informe público</label>
+      <div class="ish-box">${sw('bloquear_filtros', s.bloquear_filtros, 'Bloquear el acceso a los filtros', 'Quien abra el enlace verá solo los filtros guardados y no podrá cambiarlos.')}${sw('ocultar_prospectos', s.ocultar_prospectos, 'Ocultar widgets con prospectos', 'No sale ningún dato por prospecto (por ejemplo, el listado de llamadas).')}</div>
+      <div class="ish-sum"><span><b>${s.bloquear_filtros ? 'Filtros del enlace' : 'Filtros de partida'}:</b> ${_ishResumen(s.filtros || {})}</span><button type="button" class="ish-lnk" onclick="LeadManagerModule.ishFiltros()">Usar mis filtros actuales</button></div>
+      <label class="ish-lb" for="ish-portal">Publicar en el portal del cliente</label>
+      <div class="ish-selw"><span class="ish-selic">${I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>', 16)}</span><select id="ish-portal" onchange="LeadManagerModule.ishSet('portal_client_id',this.value)"><option value="">No publicar en el portal</option>${cl.map(c => `<option value="${c.id}"${pc === c.id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select><span class="ish-chev">${I('<polyline points="6 9 12 15 18 9"/>', 16)}</span></div>
+      <p class="ish-hint">${I('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 15)}<span>${pc ? 'Las cuentas del portal de este cliente verán el informe en su sección «Informes», y <b>solo con datos de ese cliente</b>. Los filtros de arriba se ajustan a él.' : 'Elige un cliente para que aparezca en su portal, además del enlace.'}</span></p>
+      <div class="ish-foot"><button type="button" class="ish-lnk" onclick="LeadManagerModule.ishRegen()">Generar un enlace nuevo</button><button type="button" class="ish-lnk ish-lnk--bad" onclick="LeadManagerModule.ishStop()">Dejar de compartir</button></div>`;
+  }
+  function _ishPaint() { const b = document.querySelector('#ish-m .ish'); if (b) b.innerHTML = _ishHtml(); }
+  async function infShare() {
+    const v = _infView(); _ish.tab = _inf.tab; _ish.name = v.name; _ish.share = null; _ish.copied = false;
+    document.getElementById('ish-m')?.remove();
+    const m = document.createElement('div'); m.id = 'ish-m'; m.className = 'fin-pi-backdrop'; m.onclick = e => { if (e.target === m) ishClose(); };
+    m.innerHTML = '<div class="ish" role="dialog" aria-modal="true" aria-labelledby="ish-t"><div class="ish-load"><i></i>Preparando el enlace…</div></div>'; document.body.appendChild(m);
+    try {
+      let r = await apiFetch(`${API}/lm/report-shares?tab=${encodeURIComponent(_ish.tab)}`), j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'No se pudo cargar el enlace');
+      if (!j.share) { r = await apiFetch(`${API}/lm/report-shares`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab: _ish.tab, filtros: _ishFiltros() }) }); j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo crear el enlace'); }
+      _ish.share = j.share; _ishPaint();
+    } catch (e) { m.remove(); showBanner(e.message, 'error'); }
+  }
+  function ishClose() { document.getElementById('ish-m')?.remove(); }
+  function ishSet(k, v) {
+    if (!_ish.share) return;
+    const patch = {};
+    if (k === 'portal_client_id') { patch.portal_client_id = v ? parseInt(v) : 0; if (v) patch.filtros = { ..._ish.share.filtros, cli: parseInt(v) }; }
+    else patch[k] = v;
+    return _ishSave(patch);
+  }
+  function ishFiltros() { return _ishSave({ filtros: _ishFiltros() }); }
+  async function ishCopy() {
+    const url = _ish.share && _ish.share.url; if (!url) return;
+    try { await navigator.clipboard.writeText(url); } catch (_) { const t = document.getElementById('ish-url'); if (t) { const r = document.createRange(); r.selectNodeContents(t); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return showBanner('Selecciona el enlace y cópialo con Ctrl+C', 'info'); }
+    _ish.copied = true; _ishPaint(); showBanner('✓ Enlace copiado', 'success'); setTimeout(() => { _ish.copied = false; _ishPaint(); }, 1800);
+  }
+  async function ishRegen() {
+    if (!_ish.share || !(await novaConfirm({ title: 'Generar un enlace nuevo', message: 'El enlace actual dejará de funcionar para quien lo tenga. Tendrás que enviar el nuevo.', ok: 'Generar' }))) return;
+    try { const r = await apiFetch(`${API}/lm/report-shares/${_ish.share.id}/regenerar`, { method: 'POST' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo generar'); _ish.share = j.share; _ishPaint(); showBanner('Enlace nuevo generado', 'success'); } catch (e) { showBanner(e.message, 'error'); }
+  }
+  async function ishStop() {
+    if (!_ish.share || !(await novaConfirm({ title: 'Dejar de compartir', message: 'El enlace dejará de funcionar y el informe saldrá del portal del cliente, si estaba publicado. Puedes volver a compartirlo cuando quieras.', ok: 'Dejar de compartir' }))) return;
+    try { const r = await apiFetch(`${API}/lm/report-shares/${_ish.share.id}`, { method: 'DELETE' }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo'); ishClose(); showBanner('Ya no se comparte este informe', 'success'); } catch (e) { showBanner(e.message, 'error'); }
   }
   // ── Gestor de dashboards (el «+» de las pestañas) ──
   function _infVmRows(term) {
@@ -46022,7 +46094,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccVacToggle, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccVacToggle, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, seqCompleteEmailApprove, seqNoEmailNav,
