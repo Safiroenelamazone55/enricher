@@ -22667,3 +22667,9 @@ small { font-size: 12px; line-height: 16px; }
 .ish-load { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 220px; color: #5F7A99; } .ish-load i { width: 16px; height: 16px; border: 2px solid #D5DBE3; border-top-color: var(--primary, #00804C); border-radius: 50%; animation: ish-spin .8s linear infinite; }
 @keyframes ish-spin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .ish { padding: 22px 18px 18px; } .ish h2 { font-size: 20px; line-height: 28px; } .ish-sum { flex-direction: column; align-items: flex-start; } }
+
+.ish-sum > span { display: flex; align-items: flex-start; gap: 8px; min-width: 0; } .ish-sum > span > svg { flex: 0 0 auto; margin-top: 1px; }
+.ish-sum--ok { background: #EAF5EE; color: #065F46; } .ish-sum--ok b { color: #065F46; }
+.ish-sum--warn { align-items: flex-start; background: #FFF6E0; color: #7A4B00; } .ish-sum--warn b { display: block; color: #6B3F00; }
+.ish-d { display: block; margin-top: 2px; } .ish-d em { font-style: normal; font-weight: 600; }
+.ish-btn { flex: 0 0 auto; align-self: center; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--primary, #00804C); color: #fff; font: 500 13px/18px Inter, sans-serif; cursor: pointer; transition: background .15s; } .ish-btn:hover { background: #00693D; } .ish-btn:focus-visible { outline: 2px solid var(--primary, #00804C); outline-offset: 2px; }

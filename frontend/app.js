@@ -37958,6 +37958,14 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     } catch (e) { showBanner(e.message, 'error'); }
     _ish.busy = false; _ishPaint();
   }
+  // ¿Los filtros guardados en el enlace son los mismos que se ven ahora en pantalla? (con el portal, el cliente siempre queda fijado por el servidor)
+  const _ishNorm = (f, pc) => { f = f || {}; const c = f.preset === 'custom'; return JSON.stringify([f.preset || '90', c ? f.from || '' : '', c ? f.to || '' : '', f.camp || 0, pc ? 0 : (f.cli || 0), [...(f.tags || [])].sort(), [...(f.reps || [])].sort(), [...(f.roles || [])].sort(), f.disp || '']); };
+  const _ishIgual = s => _ishNorm(s.filtros, s.portal_client_id) === _ishNorm(_ishFiltros(), s.portal_client_id);
+  function _ishSumHtml(s) {
+    const lbl = s.bloquear_filtros ? 'Filtros del enlace' : 'Filtros de partida', I = _llI;
+    if (_ishIgual(s)) return `<div class="ish-sum ish-sum--ok"><span>${I('<polyline points="20 6 9 17 4 12"/>', 16)}<span><b>El enlace muestra lo mismo que ves ahora.</b> ${_ishResumen(s.filtros || {})}</span></span></div>`;
+    return `<div class="ish-sum ish-sum--warn"><span>${I('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', 16)}<span><b>El enlace y tu pantalla tienen filtros distintos.</b><span class="ish-d"><em>${lbl}:</em> ${_ishResumen(s.filtros || {})}</span><span class="ish-d"><em>Tu pantalla:</em> ${_ishResumen(_ishFiltros())}</span></span></span><button type="button" class="ish-btn" onclick="LeadManagerModule.ishFiltros()">Actualizar el enlace con mis filtros</button></div>`;
+  }
   function _ishHtml() {
     const s = _ish.share, I = _llI, pub = s.acceso === 'enlace', pc = s.portal_client_id;
     const sw = (k, on, lbl, sub) => `<label class="ish-row"><span><b>${lbl}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="cm-sw"><input type="checkbox"${on ? ' checked' : ''} onchange="LeadManagerModule.ishSet('${k}',this.checked)"><i></i></span></label>`;
@@ -37975,7 +37983,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <div class="ish-url"><span id="ish-url" title="${esc(s.url)}">${esc(s.url)}</span><button type="button" class="ish-copy${_ish.copied ? ' ok' : ''}" aria-label="Copiar enlace" onclick="LeadManagerModule.ishCopy()">${_ish.copied ? I('<polyline points="20 6 9 17 4 12"/>', 18) : I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 18)}</button></div>
       <label class="ish-lb">Configuración de la pestaña de informe público</label>
       <div class="ish-box">${sw('bloquear_filtros', s.bloquear_filtros, 'Bloquear el acceso a los filtros', 'Quien abra el enlace verá solo los filtros guardados y no podrá cambiarlos.')}${sw('ocultar_prospectos', s.ocultar_prospectos, 'Ocultar widgets con prospectos', 'No sale ningún dato por prospecto (por ejemplo, el listado de llamadas).')}</div>
-      <div class="ish-sum"><span><b>${s.bloquear_filtros ? 'Filtros del enlace' : 'Filtros de partida'}:</b> ${_ishResumen(s.filtros || {})}</span><button type="button" class="ish-lnk" onclick="LeadManagerModule.ishFiltros()">Usar mis filtros actuales</button></div>
+      ${_ishSumHtml(s)}
       <label class="ish-lb" for="ish-portal">Publicar en el portal del cliente</label>
       <div class="ish-selw"><span class="ish-selic">${I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>', 16)}</span><select id="ish-portal" onchange="LeadManagerModule.ishSet('portal_client_id',this.value)"><option value="">No publicar en el portal</option>${cl.map(c => `<option value="${c.id}"${pc === c.id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select><span class="ish-chev">${I('<polyline points="6 9 12 15 18 9"/>', 16)}</span></div>
       <p class="ish-hint">${I('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 15)}<span>${pc ? 'Las cuentas del portal de este cliente verán el informe en su sección «Informes», y <b>solo con datos de ese cliente</b>. Los filtros de arriba se ajustan a él.' : 'Elige un cliente para que aparezca en su portal, además del enlace.'}</span></p>
@@ -38002,7 +38010,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     else patch[k] = v;
     return _ishSave(patch);
   }
-  function ishFiltros() { return _ishSave({ filtros: _ishFiltros() }); }
+  async function ishFiltros() { await _ishSave({ filtros: _ishFiltros() }); showBanner('✓ El enlace ahora muestra los filtros de tu pantalla', 'success'); }
   async function ishCopy() {
     const url = _ish.share && _ish.share.url; if (!url) return;
     try { await navigator.clipboard.writeText(url); } catch (_) { const t = document.getElementById('ish-url'); if (t) { const r = document.createRange(); r.selectNodeContents(t); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return showBanner('Selecciona el enlace y cópialo con Ctrl+C', 'info'); }
