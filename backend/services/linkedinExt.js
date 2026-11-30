@@ -398,14 +398,23 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   }
 
   // Contactos que esta cuenta ha tocado en los últimos 60 días (para casar nombres de bandeja y notificaciones)
+  // Incluye lo que FLOW envió Y lo que se hizo a mano desde una tarea de Nova (antes solo se veía lo de FLOW: las respuestas a invitaciones/mensajes manuales no se detectaban nunca).
+  // `habla` = ya pudo escribirnos: aceptó la conexión o le enviamos un mensaje/InMail (guarda contra conversaciones viejas de alguien que no tiene que ver con la secuencia).
   async function contactosDeCuenta(a) {
     const { rows } = await pool.query(
-      `SELECT DISTINCT k.id, k.nombre, k.apellido, k.linkedin FROM li_actions x JOIN lm_contacts k ON k.id = x.contact_id
-        WHERE x.account_id=$1 AND x.estado='done' AND x.tipo IN ('invite','message','inmail') AND x.done_at > NOW() - INTERVAL '60 days'`, [a.id]);
+      `SELECT k.id, k.nombre, k.apellido, k.linkedin, k.disposition,
+              (k.li_aceptado_at IS NOT NULL OR EXISTS (SELECT 1 FROM li_actions m WHERE m.contact_id=k.id AND m.estado='done' AND m.tipo IN ('message','inmail'))
+                 OR EXISTS (SELECT 1 FROM activities ma WHERE ma.contact_id=k.id AND ma.estado='hecha' AND ma.tipo='linkedin_msg' AND ma.fecha > NOW() - INTERVAL '60 days'
+                              AND NOT (ma.nota LIKE 'Invitación de LinkedIn enviada%' OR ma.nota ~* '^Paso [0-9]+: .*(conexi|conect|invit|connect|solicitud)'))) AS habla
+         FROM lm_contacts k
+        WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.linkedin <> '' AND (
+              EXISTS (SELECT 1 FROM li_actions x WHERE x.contact_id=k.id AND x.account_id=$3 AND x.estado='done' AND x.tipo IN ('invite','message','inmail') AND x.done_at > NOW() - INTERVAL '60 days')
+           OR EXISTS (SELECT 1 FROM activities ac WHERE ac.contact_id=k.id AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '60 days' AND ac.tipo IN ('linkedin_msg','linkedin_connect')))`,
+      [a.user_id, a.outbound_client_id || null, a.id]);
     return rows.map(r => ({ ...r, full: normNombre([r.nombre, r.apellido].join(' ')) })).filter(r => r.full.includes(' '));
   }
-  async function eventoNuevo(a, tipo, slug, detalle) {
-    const { rows } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo=$2 AND slug=$3 AND detalle=$4 AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id, tipo, slug || '', detalle || '']);
+  async function eventoNuevo(a, tipo, slug, detalle, dias) {
+    const { rows } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo=$2 AND slug=$3 AND detalle=$4 AND created_at > NOW() - ($5 || ' days')::interval LIMIT 1`, [a.id, tipo, slug || '', detalle || '', String(dias || 7)]);
     if (rows.length) return false;
     await pool.query(`INSERT INTO li_events (user_id, account_id, tipo, slug, detalle) VALUES ($1,$2,$3,$4,$5)`, [a.user_id, a.id, tipo, slug || '', String(detalle || '').slice(0, 500)]);
     return true;
@@ -446,14 +455,18 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       }
     } else if (tipo === 'check_inbox') {
       const conv = (Array.isArray(datos && datos.conversaciones) ? datos.conversaciones : []).slice(0, 60);
-      const nuevos = conv.filter(c => c && c.nombre && c.no_leido && !c.propio);
+      // Una respuesta es una conversación cuyo ÚLTIMO mensaje es de la otra persona. Ya NO se exige que esté «sin leer»: si abrías el mensaje
+      // en LinkedIn antes de que FLOW lo leyera (o desde el celular), quedaba marcado como leído y nunca se registraba.
+      const nuevos = conv.filter(c => c && c.nombre && !c.propio && String(c.extracto || '').trim());
       if (!nuevos.length) return out;
       const cts = await contactosDeCuenta(a);
+      const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
       for (const c of nuevos) {
         const n = normNombre(c.nombre), k = cts.find(x => x.full === n);
-        if (!k) continue;
+        if (!k || !k.habla) continue;
+        if (GESTIONADO.has(k.disposition || '')) continue;   // ya lo marcaste tú (o ya respondió): no se pisa su estado
         const extracto = String(c.extracto || '').slice(0, 300);
-        if (!(await eventoNuevo(a, 'respuesta', slugDe(k.linkedin) || '', extracto || 'respuesta'))) continue;
+        if (!(await eventoNuevo(a, 'respuesta', slugDe(k.linkedin) || '', extracto || 'respuesta', 3650))) continue;   // una vez por mensaje, para siempre
         out.respuestas++;
         await aplicar(a.user_id, k.id, { disposition: 'respondio', canal: 'linkedin', nota: 'Respondió por LinkedIn' + (extracto ? ': «' + extracto.slice(0, 200) + '»' : '') });
       }
@@ -496,6 +509,10 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           if (!hay && t === 'check_connections') {
             // invitaciones enviadas a mano (tarea hecha en Nova) que aún no figuran como aceptadas
             ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.li_aceptado_at IS NULL AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ${SQL_EVID_INVITE} LIMIT 1`, [a.user_id, a.outbound_client_id || null]));
+          }
+          if (!hay && t !== 'check_connections') {
+            // Bandeja y notificaciones también deben mirarse cuando se trabaja a mano: invitaciones/mensajes de LinkedIn hechos desde una tarea de Nova en los últimos 45 días
+            ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ac.tipo IN ('linkedin_msg','linkedin_connect') LIMIT 1`, [a.user_id, a.outbound_client_id || null]));
           }
           if (!hay) continue;
           await pool.query(`INSERT INTO li_actions (user_id, account_id, tipo, slug, url) VALUES ($1,$2,$3,'-',$4)`, [a.user_id, a.id, t, CONFIG.chequeos[t]]);
