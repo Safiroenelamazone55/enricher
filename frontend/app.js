@@ -46924,11 +46924,20 @@ const SlackChat = (() => {
       apiFetch(`${API}/slack/workspaces/${wsId}/favoritos`).then(r => r.json())
         .then(d => { _favoritos = new Set(d.canales || []); _pintaCanales(); _pintaEstrellaHeader(); }).catch(() => { _favoritos = new Set(); });
       _pintaCanales();
-      apiFetch(`${API}/slack/workspaces/${wsId}/no-leidos`)
+      const pNl = apiFetch(`${API}/slack/workspaces/${wsId}/no-leidos`)
         .then(r => r.json())
         .then(d => { _noLeidos = d.porCanal || {}; _actividad = d.actividad || {}; _fusionaSticky(); _nlPorWs[wsId] = _totalNoLeidos(); _pintaCanales(); _riel(); })
         .catch(() => {});
-      if (_canales.length) abrir(_canales[0].id);
+      if (_canales.length) {
+        // Antes abría SIEMPRE el primer canal de la lista (p. ej. #random, vacío) aunque estuvieras en «Directos» o ya tuvieras una conversación abierta.
+        // Ahora: la última conversación de este espacio; si no hay, la primera de la lista que se ve en la sección actual (sin leer y actividad reciente primero).
+        let guardado = ''; try { guardado = localStorage.getItem('slk_ch_' + wsId) || ''; } catch (_) {}
+        if (!_canales.some(c => c.id === guardado)) await pNl;   // sin conversación guardada: se espera a saber qué está sin leer y qué tiene actividad reciente
+        const dmSec = _seccion === 'directos', delSec = _canales.filter(c => dmSec ? (c.is_im || c.is_mpim) : (!c.is_im && !c.is_mpim)).map(c => ({ ...c, _nm: _nombreDe(c) })).sort(_ordenCanal);   // sin forzar «yo» (mis notas) como primera
+        const pick = _canales.find(c => c.id === guardado) || delSec[0] || _canales[0];
+        if ((_seccion === 'canales' || _seccion === 'directos') && ((_seccion === 'directos') !== !!(pick.is_im || pick.is_mpim))) { _seccion = (pick.is_im || pick.is_mpim) ? 'directos' : 'canales'; try { localStorage.setItem('slk_sec', _seccion); } catch (_) {} _riel(); }   // la lista y el panel hablan de lo mismo
+        abrir(pick.id);
+      }
       else if ($$('chat-messages')) $$('chat-messages').innerHTML = `<div class="chat-ch-empty">Este Slack no tiene canales visibles.</div>`;
     } catch (e) {
       if (cont) cont.innerHTML = `<div class="chat-ch-empty">${esc(e.message)}</div>`;
@@ -47474,6 +47483,7 @@ const SlackChat = (() => {
     if (window.MobileNav) MobileNav.show('chat');
     if (_canal && _canal.id !== canalId) cancelAttach();   // no arrastrar un adjunto sin enviar a otro canal
     _canal = { id: c.id, name: _nombreDe(c), topic: (c.topic && c.topic.value) || '', is_im: !!c.is_im, user: c.user || null };
+    try { localStorage.setItem('slk_ch_' + _wsAct, c.id); } catch (_) {}   // la próxima vez se abre aquí, no en el primer canal de la lista
     _hilo = null;
     if (_vista !== 'chat') setVista('chat'); else _pintaVistas();
     _rielAcc();
@@ -47576,6 +47586,23 @@ const SlackChat = (() => {
       .replace(/\n/g, '<br>');
   }
 
+  // Las imágenes (avatares, emojis, adjuntos) cargan DESPUÉS de pintar y alargan la lista: sin esto el chat se quedaba «más arriba» de los últimos mensajes.
+  // Se mantiene pegado al final hasta que terminen de cargar (o hasta que la persona suba con la rueda, el dedo o el teclado).
+  function _pegarFinal(box) {
+    if (!box) return;
+    box._pegado = true;
+    const bajar = () => { if (box._pegado) { box.style.scrollBehavior = 'auto'; box.scrollTop = box.scrollHeight; } };
+    if (!box._pegadoInit) {
+      box._pegadoInit = true;
+      ['wheel', 'touchmove', 'keydown', 'mousedown'].forEach(ev => box.addEventListener(ev, () => { box._pegado = false; }, { passive: true }));
+      box.addEventListener('load', bajar, true);
+      box.addEventListener('error', bajar, true);
+      if (window.ResizeObserver) new ResizeObserver(bajar).observe(box);   // p. ej. al abrirse en la ventana flotante
+    }
+    bajar(); requestAnimationFrame(bajar);
+    clearTimeout(box._pegadoT); box._pegadoT = setTimeout(() => { box._pegado = false; }, 4000);
+  }
+
   function _pinta(msgs, enHilo = false, conservarScroll = false, targetId = 'chat-messages') {
     const box = $$(targetId);
     if (!box) return;
@@ -47636,8 +47663,7 @@ const SlackChat = (() => {
     _flushDocPreviews();
     // Si la usuaria estaba leyendo mas arriba, no la arrastramos al final.
     box.scrollTop = conservarScroll ? prev : box.scrollHeight;
-    // Y de nuevo tras el layout, por si algo cambia el alto (evita quedar a medias).
-    if (!conservarScroll) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+    if (!conservarScroll) _pegarFinal(box);   // y se mantiene al final mientras cargan las imágenes
   }
 
   // Se llama al enfocar #chat-input — recién ahí se marca leído de verdad (estilo
@@ -48433,7 +48459,7 @@ const SlackChat = (() => {
     box.innerHTML = html;
     _flushDocPreviews();
     box.scrollTop = conservarScroll ? prev : box.scrollHeight;
-    if (!conservarScroll) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+    if (!conservarScroll) _pegarFinal(box);
   }
 
   // Mismo criterio que marcarLeidoActual (chat completo), para el mini panel.
@@ -54768,7 +54794,21 @@ const RChatPanel = (() => {
   // barra superior ya no abra el mini-panel recortado, sino el MISMO chat que se
   // ve al entrar a la sección Chat — se logra moviendo el propio #chat-shell a
   // un overlay temporal, en vez de duplicar el módulo SlackChat). ---
-  let _fcParent = null, _fcNext = null, _fcOpen = false;
+  // Mover un nodo del DOM (appendChild / insertBefore) REINICIA el scroll de todo lo que lleva dentro: el chat se abría siempre arriba del todo (mensajes viejos)
+  // cada vez que se cerraba y se volvía a abrir desde el encabezado. Se guarda el scroll de cada zona antes de mover y se restaura después; si estaba pegada
+  // al final, se vuelve a pegar al final (el alto cambia entre el panel y la ventana flotante). Con el panel oculto el navegador reporta scroll 0,
+  // por eso lo guardado al CERRAR se usa al volver a abrir.
+  function _zonas(root) {
+    const z = [];
+    root.querySelectorAll('*').forEach(el => { if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight + 4) z.push({ el, top: el.scrollTop, fin: el.scrollHeight - el.scrollTop - el.clientHeight < 48 }); });
+    return z;
+  }
+  function _poner(z) {
+    if (!z || !z.length) return;
+    const f = () => z.forEach(x => { x.el.scrollTop = x.fin ? x.el.scrollHeight : x.top; });
+    f(); requestAnimationFrame(f); setTimeout(f, 150);
+  }
+  let _fcParent = null, _fcNext = null, _fcOpen = false, _fcZonas = null;
   function openFullChat() {
     if (_fcOpen) { closeFullChat(); return; }
     // Slack y WhatsApp de Operaciones son dos overlays independientes, cada
@@ -54779,10 +54819,12 @@ const RChatPanel = (() => {
     if (_fwOpen) closeFullWa();
     const shell = $('chat-shell'); const box = $('rchat-fc-box'); const backdrop = $('rchat-fc-backdrop');
     if (!shell || !box || !backdrop) return;
+    const _z0 = _zonas(shell), _zUsar = _z0.length ? _z0 : _fcZonas;
     _fcParent = shell.parentElement; _fcNext = shell.nextSibling;
     box.appendChild(shell);
     backdrop.classList.remove('hidden');
     _fcOpen = true;
+    _poner(_zUsar);
     // Reportado 2026-09-02: cerrar y volver a abrir desde este ícono SIEMPRE recargaba
     // (SlackChat.load() vuelve al workspace/canal guardado por defecto), así que el
     // canal donde estaba se perdía cada vez. Si el chat YA se cargó antes en esta
@@ -54792,6 +54834,7 @@ const RChatPanel = (() => {
   }
   function closeFullChat() {
     const shell = $('chat-shell'); const backdrop = $('rchat-fc-backdrop');
+    if (shell) _fcZonas = _zonas(shell);
     if (shell && _fcParent) _fcParent.insertBefore(shell, _fcNext);
     if (backdrop) backdrop.classList.add('hidden');
     _fcOpen = false;
@@ -54803,24 +54846,35 @@ const RChatPanel = (() => {
   // explícito 2026-09-02: "debe ser idéntico al wpp de operaciones, no más no
   // menos, una copia, conectada" — reusa .rchat-fc-box, así queda del mismo
   // tamaño que el chat de Slack.
-  let _fwParent = null, _fwNext = null, _fwOpen = false;
+  let _fwParent = null, _fwNext = null, _fwOpen = false, _fwZonas = null;
   function openFullWa() {
     if (_fwOpen) { closeFullWa(); return; }
     if (_fcOpen) closeFullChat();
     const inner = $('wa-fc-inner'); const box = $('rwa-fc-box'); const backdrop = $('rwa-fc-backdrop');
     if (!inner || !box || !backdrop) return;
+    const _w0 = _zonas(inner), _wUsar = _w0.length ? _w0 : _fwZonas;
     _fwParent = inner.parentElement; _fwNext = inner.nextSibling;
     box.appendChild(inner);
     backdrop.classList.remove('hidden');
     _fwOpen = true;
+    _poner(_wUsar);
     WaChatModule.load();
   }
   function closeFullWa() {
     const inner = $('wa-fc-inner'); const backdrop = $('rwa-fc-backdrop');
+    if (inner) _fwZonas = _zonas(inner);
     if (inner && _fwParent) _fwParent.insertBefore(inner, _fwNext);
     if (backdrop) backdrop.classList.add('hidden');
     _fwOpen = false;
   }
+
+  // Esc cierra la ventana flotante de Slack / WhatsApp (antes no cerraba). Si hay un menú o ventana encima, Esc cierra ESA primero; y no actúa mientras se escribe.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || (!_fcOpen && !_fwOpen)) return;
+    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    if (document.querySelector('.fin-pi-backdrop:not(.hidden), .cm-pop, .slk-picker, .slk-pop')) return;
+    if (_fcOpen) closeFullChat(); else closeFullWa();
+  });
 
   // Clic afuera del panel (notificaciones/chat/notas) lo cierra — pedido explícito
   // 2026-09-02. Excluye los botones que lo abren (si no, un mousedown ahí lo
