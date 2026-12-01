@@ -30551,7 +30551,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       company_city: s.company_ciudad, company_country: s.company_pais, company_target_tier: s.company_target_tier,
       company_segmento: s.company_segmento, company_segment: s.company_segmento, segmento: s.company_segmento, icp: s.company_segmento,
     };
-    return String(tpl || '').replace(/\{\{\s*([^}]+?)\s*\}\}/g, (m, tok) => {
+    const _vf = n => { const k = String(n).trim().toLowerCase().replace(/[\s-]+/g, '_'); const v = k in MAP ? MAP[k] : _customVarMap(s)[k]; return v == null ? '' : String(v); };
+    return _condBlocks(String(tpl || ''), _vf).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (m, tok) => {
       const k = tok.trim().toLowerCase().replace(/[\s-]+/g, '_');
       if (!(k in MAP)) {
         const CM = _customVarMap(s);
@@ -41827,9 +41828,24 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     } catch (e) { const h = $('step-hint'); if (h) { h.textContent = e.message; h.className = 'fin-cfg-hint fin-cfg-hint--err'; } if (btn) btn.disabled = false; }
   }
   // ── Vista previa del email del paso: De/CC/Para reales + variables resueltas ──
+  // Condicionales estilo Liquid ({% if var == 'X' %}…{% elsif … %}…{% else %}…{% endif %}): misma regla que el motor de envío.
+  function _condBlocks(str, valor) {
+    const cumple = c => {
+      const m = String(c).trim().match(/^([\w ]+?)\s*(==|!=)\s*(['"])([\s\S]*?)\3$/);
+      if (m) { const v = valor(m[1]).trim().toLowerCase(), w = m[4].trim().toLowerCase(); return m[2] === '==' ? v === w : v !== w; }
+      return /^[\w ]+$/.test(String(c).trim()) ? !!valor(c) : false;
+    };
+    return str.replace(/\{%\s*if\b([\s\S]*?)%\}([\s\S]*?)\{%\s*endif\s*%\}/g, (all, cond0, rest) => {
+      const ramas = []; let cond = cond0, ini = 0, mm; const re = /\{%\s*(elsif|elseif|else)\b([\s\S]*?)%\}/g;
+      while ((mm = re.exec(rest))) { ramas.push([cond, rest.slice(ini, mm.index)]); cond = mm[1] === 'else' ? null : mm[2]; ini = re.lastIndex; }
+      ramas.push([cond, rest.slice(ini)]);
+      for (const [c, txt] of ramas) if (c === null || cumple(c)) return txt;
+      return '';
+    });
+  }
   function _rvPrev(str, ctx) {
     const map = { first_name: ctx.nombre, last_name: ctx.apellido, full_name: [ctx.nombre, ctx.apellido].filter(Boolean).join(' '), email: ctx.email, title: ctx.cargo, company: ctx.empresa, company_name: ctx.empresa, city: ctx.ciudad, country: ctx.pais, nombre: ctx.nombre, apellido: ctx.apellido, cargo: ctx.cargo, empresa: ctx.empresa, ciudad: ctx.ciudad, pais: ctx.pais };
-    return String(str || '').replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => { const v = map[k.toLowerCase()]; return (v == null || v === '') ? `<span class="step-prev-miss">${m}</span>` : `<b class="step-prev-var">${esc(String(v))}</b>`; });
+    return _condBlocks(String(str || ''), n => { const v = map[String(n).trim().toLowerCase()]; return v == null ? '' : String(v); }).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => { const v = map[k.toLowerCase()]; return (v == null || v === '') ? `<span class="step-prev-miss">${m}</span>` : `<b class="step-prev-var">${esc(String(v))}</b>`; });
   }
   // Emails de la secuencia que vienen ANTES del paso que se edita (candidatos a "hilo" al que responder), en orden.
   function _stepEmailsBefore() {

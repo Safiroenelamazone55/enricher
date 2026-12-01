@@ -179,11 +179,28 @@ function renderTemplate(str, ctx) {
     empresa: ctx.company_nombre || ctx.empresa_nombre, ciudad: ctx.ciudad, pais: ctx.pais,
   };
   const custom = ctx._custom || {}, extra = ctx._extra || {};
-  return String(str || '').replace(/\{\{\s*([\w ]+?)\s*\}\}/g, (m, k0) => {
-    const k = k0.toLowerCase().replace(/\s+/g, '_');
+  const valor = k0 => {
+    const k = String(k0).toLowerCase().trim().replace(/\s+/g, '_');
     const pick = o => (o[k] != null && o[k] !== '' ? o[k] : null);
     const v = pick(map) != null ? pick(map) : (pick(extra) != null ? pick(extra) : pick(custom));
     return (v == null || v === '') ? '' : String(v);
+  };
+  return condicionales(String(str || ''), valor).replace(/\{\{\s*([\w ]+?)\s*\}\}/g, (m, k0) => valor(k0));
+}
+// Condicionales estilo Liquid: {% if recordError == 'SPF' %}…{% elsif recordError == 'DMARC' %}…{% else %}…{% endif %}
+// Se admite == y != contra un texto entre comillas, o solo el nombre de la variable (cierto si tiene valor). Variable vacía = condición falsa.
+function condicionales(str, valor) {
+  const cumple = c => {
+    const m = String(c).trim().match(/^([\w ]+?)\s*(==|!=)\s*(['"])([\s\S]*?)\3$/);
+    if (m) { const v = valor(m[1]).trim().toLowerCase(), w = m[4].trim().toLowerCase(); return m[2] === '==' ? v === w : v !== w; }
+    return /^[\w ]+$/.test(String(c).trim()) ? !!valor(c) : false;
+  };
+  return str.replace(/\{%\s*if\b([\s\S]*?)%\}([\s\S]*?)\{%\s*endif\s*%\}/g, (all, cond0, rest) => {
+    const ramas = []; let cond = cond0, ini = 0, mm; const re = /\{%\s*(elsif|elseif|else)\b([\s\S]*?)%\}/g;
+    while ((mm = re.exec(rest))) { ramas.push([cond, rest.slice(ini, mm.index)]); cond = mm[1] === 'else' ? null : mm[2]; ini = re.lastIndex; }
+    ramas.push([cond, rest.slice(ini)]);
+    for (const [c, txt] of ramas) if (c === null || cumple(c)) return txt;
+    return '';
   });
 }
 // Variables de un texto que NO tienen valor para este contacto (o que no existen): salen en blanco, y eso casi siempre es un error.
@@ -1486,4 +1503,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt };
+module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt };
