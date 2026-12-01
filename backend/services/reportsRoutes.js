@@ -4,7 +4,7 @@
 // li_actions, tel_calls, lm_contacts y las campañas/secuencias. «Representante» = responsable del cliente outbound.
 // Filtros comunes: from/to, client, campaign, tags (de campañas), reps (responsables), roles, disp.
 
-const AUTO_LI = `(a.tipo='nota' AND a.canal='linkedin' AND a.nota ~ '\\(automático, extensión\\)[[:space:]]*$')`;
+const { AUTO_LI } = require('./touchSql');   // definición única de las acciones automáticas de la extensión de LinkedIn
 const IS_INVITE = `(a.tipo='linkedin_connect' OR (${AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%') OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) IN ('invite','invite_nota')))`;
 const STEP_ACC = `(SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1)`;
 const CH = `CASE WHEN ${AUTO_LI} THEN 'linkedin' WHEN a.tipo IN ('email_enviado','email') THEN 'email' WHEN a.tipo LIKE 'linkedin%' THEN 'linkedin' WHEN a.tipo='llamada' THEN 'call' WHEN a.canal='whatsapp_llamada' THEN 'wa_call' WHEN a.canal='whatsapp_mensaje' THEN 'wa_msg' ELSE COALESCE((SELECT CASE st.canal WHEN 'whatsapp' THEN (CASE WHEN st.accion IN ('llamada','llamar') THEN 'wa_call' ELSE 'wa_msg' END) WHEN 'call' THEN 'call' WHEN 'linkedin' THEN 'linkedin' WHEN 'email' THEN 'email' END FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1), CASE WHEN a.nota ~* 'whatsapp|wpp' THEN (CASE WHEN a.nota ~* 'llamada|call' THEN 'wa_call' ELSE 'wa_msg' END) WHEN a.nota ~* 'llamada|call' THEN 'call' WHEN a.nota ~* 'linkedin|inmail|invitaci' THEN 'linkedin' ELSE 'otros' END) END`;
@@ -158,7 +158,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
       const out = { range: { from, to, days, prevFrom: pFrom, prevTo: pTo }, tz };
 
       if (tab === 'overview') {
-        const [rows, rep, bnc, eng, ps, pp, ts, tp, open, tl, cp, tsr] = await Promise.all([
+        const [rows, rep, bnc, eng, ps, pp, ts, tp, open, tl, cp, tsr, accs] = await Promise.all([
           outKinds(),
           Q(`SELECT DISTINCT a.contact_id AS cid ${base} AND ${REPLY} AND ${inR('a.fecha', from, to)}`),
           Q(`SELECT DISTINCT m.contact_id AS cid FROM lm_messages m JOIN lm_contacts k ON k.id=m.contact_id WHERE m.user_id=$1 AND ${kw} AND m.estado='bounced' AND ${inR('m.sent_at', from, to)}`),
@@ -166,9 +166,11 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
           periodStats(from, to), periodStats(pFrom, pTo), taskStats(from, to), taskStats(pFrom, pTo),
           one(`SELECT COUNT(*) FILTER (WHERE a.estado='pendiente' AND a.tipo IN ${TASK_T})::int AS abiertas, COUNT(*) FILTER (WHERE a.estado='pendiente' AND a.tipo IN ${TASK_T} AND a.fecha < NOW())::int AS vencidas ${base}`),
           timeline(), campaigns(), taskSeries(),
+          Q(`SELECT ${KIND} AS kind, COUNT(*)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1`),   // ACCIONES (cada envío cuenta), además de prospectos distintos
         ]);
         const R = setOf(rep), B = setOf(bnc), E = setOf(eng), ct = {};
-        ['email', 'li_msg', 'li_invite', 'li_visit', 'whatsapp', 'call'].forEach(k => { ct[k] = { k, intentados: 0, entregados: 0, comprometidos: 0, respondidos: 0, interesados: 0, rebotados: 0 }; });
+        ['email', 'li_msg', 'li_invite', 'li_visit', 'whatsapp', 'call'].forEach(k => { ct[k] = { k, acciones: 0, intentados: 0, entregados: 0, comprometidos: 0, respondidos: 0, interesados: 0, rebotados: 0 }; });
+        accs.forEach(r => { if (ct[r.kind]) ct[r.kind].acciones = r.n; });
         rows.forEach(r => { const o = ct[r.kind]; if (!o) return; o.intentados++; if (r.kind === 'email' && B.has(r.cid)) o.rebotados++; else o.entregados++; if ((r.kind === 'email' && E.has(r.cid)) || (r.kind === 'li_invite' && r.acc)) o.comprometidos++; if (R.has(r.cid)) o.respondidos++; if (['interesado', 'reunion'].includes(r.disp)) o.interesados++; });
         Object.assign(out, { channelTable: Object.values(ct), problems: { cur: ps, prev: pp }, tasks: { cur: ts, prev: tp, series: tsr, ...open }, timeline: tl, campaigns: cp });
       } else if (tab === 'campaigns') {
@@ -222,7 +224,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
       } else if (tab === 'team') {
         const wk = `date_trunc('week', a.fecha AT TIME ZONE '${tz}')::date::text`;
         const [rows, rep, intr, tasks, bnc, eng, interEv, calls, capLi, capMb, trOut, trRep, trInt, trBnc, trEng] = await Promise.all([
-          Q(`SELECT ${REP} AS rep, ${KIND} AS kind, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1,2`),
+          Q(`SELECT ${REP} AS rep, ${KIND} AS kind, COUNT(DISTINCT a.contact_id)::int AS n, COUNT(*)::int AS acc ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1,2`),
           Q(`SELECT ${REP} AS rep, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND ${REPLY} AND ${inR('a.fecha', from, to)} GROUP BY 1`),
           Q(`SELECT ${REP} AS rep, COUNT(DISTINCT a.contact_id) FILTER (WHERE k.disposition IN ('interesado','reunion'))::int AS interesados, COUNT(DISTINCT a.contact_id)::int AS intentados ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1`),
           Q(`SELECT ${REP} AS rep, COUNT(*) FILTER (WHERE a.estado='pendiente' AND a.tipo IN ${TASK_T})::int AS abiertas, COUNT(*) FILTER (WHERE a.estado='pendiente' AND a.tipo IN ${TASK_T} AND a.fecha<NOW())::int AS vencidas,
@@ -245,9 +247,9 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         const names = new Set([...rows.map(r => r.rep), ...rep.map(r => r.rep), ...tasks.map(r => r.rep), ...intr.map(r => r.rep)]);
         const get = (arr, r, k, d = 0) => ((arr.find(x => x.rep === r) || {})[k]) || d;
         const reps = [...names].sort().map(r => {
-          const kinds = {}; rows.filter(x => x.rep === r).forEach(x => { kinds[x.kind] = x.n; });
+          const kinds = {}, acciones = {}; rows.filter(x => x.rep === r).forEach(x => { kinds[x.kind] = x.n; acciones[x.kind] = x.acc; });
           const intentados = get(intr, r, 'intentados'), bnc_ = get(bnc, r, 'n');
-          return { nombre: r, rol: roleOf(r), kinds, intentados, entregados: Math.max(0, intentados - bnc_), comprometidos: get(eng, r, 'n'), respondidos: get(rep, r, 'n'), interesados: get(interEv, r, 'n') || get(intr, r, 'interesados'),
+          return { nombre: r, rol: roleOf(r), kinds, acciones, intentados, entregados: Math.max(0, intentados - bnc_), comprometidos: get(eng, r, 'n'), respondidos: get(rep, r, 'n'), interesados: get(interEv, r, 'n') || get(intr, r, 'interesados'),
             tareas: { abiertas: get(tasks, r, 'abiertas'), vencidas: get(tasks, r, 'vencidas'), hechas: get(tasks, r, 'hechas'), ignoradas: get(tasks, r, 'ignoradas'), creadas: get(tasks, r, 'creadas') },
             llamadas: { realizadas: get(calls, r, 'realizadas'), conectadas: get(calls, r, 'conectadas'), dur: get(calls, r, 'dur') },
             capacidad: { li_limite: get(capLi, r, 'limite'), li_cuentas: get(capLi, r, 'cuentas'), em_limite: get(capMb, r, 'limite'), em_buzones: get(capMb, r, 'buzones'), li_prom: Math.round(((kinds.li_invite || 0) + (kinds.li_msg || 0) + (kinds.li_visit || 0)) / dayDiv * 10) / 10, em_prom: Math.round((kinds.email || 0) / dayDiv * 10) / 10 } };

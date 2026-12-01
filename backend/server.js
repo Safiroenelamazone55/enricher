@@ -8782,7 +8782,8 @@ app.get('/api/lm/today', requireAuth, async (req, res) => {
 // Toques = activities 'hecha' de outreach; respuestas/aceptaciones/reuniones = activities por tipo.
 // Una invitación de LinkedIn = la tarea hecha de un paso cuya acción es «invitación» (con o sin nota). La tarea se registra como 'linkedin_msg' o 'nota' con el texto «Paso N · …»,
 // y su acción se averigua por la posición N dentro de la secuencia del contacto. Es el UNIVERSO sobre el que se calcula el % de aceptación.
-const _SQL_IS_INVITE = `(a.tipo='linkedin_connect' OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) IN ('invite','invite_nota')))`;
+const { AUTO_LI: _SQL_AUTO_LI } = require('./services/touchSql');   // acciones automáticas de la extensión de LinkedIn (una sola definición)
+const _SQL_IS_INVITE = `(a.tipo='linkedin_connect' OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) IN ('invite','invite_nota')) OR (${_SQL_AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%'))`;
 const _lmDashHandler = async (req, res) => {
   const uid = req.workspaceOwnerId;
   try {
@@ -8817,7 +8818,7 @@ const _lmDashHandler = async (req, res) => {
     const CH =`CASE WHEN a.tipo IN ('email_enviado','email') THEN 'email' WHEN a.tipo LIKE 'linkedin%' THEN 'linkedin' WHEN a.tipo='llamada' THEN 'call' WHEN a.canal='whatsapp_llamada' THEN 'wa_call' WHEN a.canal='whatsapp_mensaje' THEN 'wa_msg' ELSE COALESCE((SELECT CASE st.canal WHEN 'whatsapp' THEN (CASE WHEN st.accion IN ('llamada','llamar') THEN 'wa_call' ELSE 'wa_msg' END) WHEN 'call' THEN 'call' WHEN 'linkedin' THEN 'linkedin' WHEN 'email' THEN 'email' END FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1), CASE WHEN a.nota ~* 'whatsapp|wpp' THEN (CASE WHEN a.nota ~* 'llamada|call' THEN 'wa_call' ELSE 'wa_msg' END) WHEN a.nota ~* 'llamada|call' THEN 'call' WHEN a.nota ~* 'linkedin|inmail|invitaci' THEN 'linkedin' ELSE 'otros' END) END`;
     const RTYPES = `Interesado|Reunión|Más adelante|Derivó a otro|No interesado|No contactar`;
     const REPLY = `(a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (${RTYPES})[[:space:]]*$'))`;
-    const OUT = `a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]'))`;
+    const OUT = `a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]') OR ${_SQL_AUTO_LI})`;
     const IS_INVITE = _SQL_IS_INVITE;
     const ch = ['email', 'linkedin', 'call', 'wa_msg', 'wa_call', 'otros'].includes(q.channel) ? q.channel : null;
     const chw = ch ? ` AND ${CH}='${ch}'` : '';
@@ -9021,7 +9022,7 @@ app.get('/api/lm/dashboard/drill', requireAuth, async (req, res) => {
         respuestas: "(a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (" + RT + ")[[:space:]]*$'))",
         reuniones: "a.tipo='reunion'",
         invitaciones: "a.estado='hecha' AND " + _SQL_IS_INVITE,
-        contactados: "a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]'))",
+        contactados: "a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]') OR " + _SQL_AUTO_LI + ")",
       };
       W.respuesta = W.respuestas;
       const seqAct = seqP ? ' AND a.fecha >= (SELECT COALESCE((x2.start_date + TIME \'12:00\')::timestamptz, x2.created_at) FROM lm_contact_sequences x2 WHERE x2.contact_id=k.id AND x2.sequence_id=' + seqP + ' LIMIT 1)' : '';

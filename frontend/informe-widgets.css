@@ -423,6 +423,7 @@
 .ish-row .cm-sw { width: 36px; height: 20px; }
 .ish-row .cm-sw i::after { width: 16px; height: 16px; top: 2px; left: 2px; }
 .ish-row .cm-sw input:checked + i::after { transform: translateX(16px); }
+.rp-ac { display: block; margin-top: 1px; font-size: 11px; line-height: 14px; font-weight: 400; color: #64748B; }
 @media (max-width: 720px) {
 .dle-box, .dle-box--wide, .lg-box, .lm-impick-box, .lm-views-box, .nvc-box, .nvc-box--note, .opp-modal-box, .pl-clog__box, .pl-modal, .qwa-panel__box, .rchat-fc-box, .rp-tzbox, .seqdo-box, .slk-sw-box, .tp-modal, .tt-edit-box, .ttpl-modal, .ttx-box, .wa-canned-box, .wa-nc-box, .wimg-box, .lm-modal {
     width: 100% !important; max-width: 100% !important; max-height: 94dvh !important; margin: 0 !important; border-radius: 14px 14px 0 0 !important; overflow-y: auto;

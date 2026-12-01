@@ -22680,3 +22680,5 @@ small { font-size: 12px; line-height: 16px; }
 .ish-tab:hover { border-color: #B6C1D1; } .ish-tab:focus-within { box-shadow: 0 0 0 3px rgba(0, 128, 76, .16); }
 .ish-tab.on { border-color: var(--primary, #00804C); background: #EAF5EE; color: #065F46; }
 .ish-tab.is-main, .ish-tab.is-main input { cursor: default; }
+.ish-langrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: 13px; line-height: 18px; color: #5F7A99; } .ish-langhint { flex: 1 1 100%; font-size: 12px; color: #7E93AD; }
+.rp-ac { display: block; margin-top: 1px; font-size: 11px; line-height: 14px; font-weight: 400; color: #64748B; }

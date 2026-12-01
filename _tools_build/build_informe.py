@@ -22,6 +22,12 @@ bloque_sys = app[a0:a1]
 b0 = app.index('  const _rpN = n =>')
 b1 = app.index('  function _infPaintBody()')
 bloque_w = app[b0:b1]
+# Idioma: el bloque copiado formatea con 'es-PE' y trae las letras de los días en español; se enlazan al idioma elegido en el visor (LOCALE() / LANG)
+assert "'es-PE'" in bloque_w
+bloque_w = bloque_w.replace("'es-PE'", 'LOCALE()')
+_dn = "const DN = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];"
+assert _dn in bloque_w, 'cambió el mapa de días del calendario de calor'
+bloque_w = bloque_w.replace(_dn, "const DN = LANG === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : ['D', 'L', 'M', 'X', 'J', 'V', 'S'];")
 for bad in ['_renderBody', 'apiFetch', 'showBanner']:
     assert bad not in bloque_w, 'el bloque de widgets usa ' + bad + ': hay que añadir un sustituto en informe.tpl.js'
 tpl = read(F + 'informe.tpl.js')
