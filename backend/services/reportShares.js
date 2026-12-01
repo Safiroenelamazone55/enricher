@@ -7,10 +7,13 @@
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const reports = require('./reportsRoutes');
+const WM = require('./reportWidgets');   // generado desde app.js: widgets por pestaña y fuentes de datos de cada widget
+const U = require('./logoUtil');
 
 const TOKEN_RE = /^rpd_[A-Za-z0-9_-]{20,40}$/;
 const SRC = ['dash', ...reports.TABS];
-const SYS_NAMES = { overview: 'Overview', campaigns: 'Campañas', activity: 'Actividad', team: 'Equipo', calls: 'Llamadas' };
+const SYS_NAMES = Object.fromEntries(Object.entries(WM.sys).map(([k, d]) => [k, d.nombre]));
+const SYS_ORDER = Object.keys(WM.sys);
 const PRESETS = ['hoy', 'semana', '7', '30', '90', 'mes', 'anio', 'mespas', 'aniopas'];
 const iso = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const csv = v => (Array.isArray(v) ? v : String(v || '').split(',')).map(s => String(s).trim()).filter(Boolean).slice(0, 50);
@@ -42,12 +45,14 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
     id SERIAL PRIMARY KEY, token TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL, created_by INTEGER, tab TEXT NOT NULL,
     acceso TEXT NOT NULL DEFAULT 'restringido', bloquear_filtros BOOLEAN NOT NULL DEFAULT TRUE, ocultar_prospectos BOOLEAN NOT NULL DEFAULT TRUE,
     filtros JSONB NOT NULL DEFAULT '{}'::jsonb, portal_client_id INTEGER, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (user_id, tab))`).catch(e => console.error('[report-shares] schema', e.message));
+    UNIQUE (user_id, tab))`)
+    .then(() => pool.query(`ALTER TABLE report_shares ADD COLUMN IF NOT EXISTS tabs JSONB NOT NULL DEFAULT '["overview","campaigns","activity","team","calls"]'::jsonb`))   // pestañas que se ven con el enlace (por defecto, todas)
+    .catch(e => console.error('[report-shares] schema', e.message));
   pool.query(`CREATE INDEX IF NOT EXISTS report_shares_portal_idx ON report_shares (portal_client_id)`).catch(() => {});
 
   const nuevoToken = () => 'rpd_' + crypto.randomBytes(18).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const urlDe = t => `${BASE}/informe/${t}`;
-  const salida = s => s && ({ id: s.id, token: s.token, url: urlDe(s.token), tab: s.tab, acceso: s.acceso, bloquear_filtros: s.bloquear_filtros, ocultar_prospectos: s.ocultar_prospectos, filtros: s.filtros, portal_client_id: s.portal_client_id, updated_at: s.updated_at });
+  const salida = s => s && ({ id: s.id, token: s.token, url: urlDe(s.token), tab: s.tab, acceso: s.acceso, bloquear_filtros: s.bloquear_filtros, ocultar_prospectos: s.ocultar_prospectos, filtros: s.filtros, portal_client_id: s.portal_client_id, tabs: Array.isArray(s.tabs) ? s.tabs : SYS_ORDER, updated_at: s.updated_at });
 
   // ¿La pestaña existe? (sistema o vista personalizada del equipo) → nombre y widgets
   async function pestana(uid, tab, me) {
@@ -56,6 +61,27 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
     const { rows: [v] } = await pool.query(`SELECT id, nombre, widgets, visibilidad, created_by FROM report_views WHERE id=$1 AND user_id=$2`, [+m[1], uid]);
     if (!v || (me != null && v.visibilidad === 'yo' && v.created_by !== me)) return null;
     return { nombre: v.nombre, sys: false, widgets: Array.isArray(v.widgets) ? v.widgets : [] };
+  }
+
+
+  // Pestañas que se ven con el enlace: las marcadas por el dueño (por defecto todas) + siempre la compartida; si esa es una vista personalizada, también va
+  async function tabsVisibles(sh) {
+    const marc = new Set(Array.isArray(sh.tabs) ? sh.tabs : SYS_ORDER); marc.add(sh.tab);
+    const out = [];
+    for (const k of SYS_ORDER) if (marc.has(k)) out.push({ key: k, nombre: SYS_NAMES[k], sys: true, widgets: WM.sys[k].widgets });
+    if (!SYS_NAMES[sh.tab]) { const p = await pestana(sh.user_id, sh.tab, null); if (p) out.push({ key: sh.tab, nombre: p.nombre, sys: false, widgets: (p.widgets || []).filter(w => WM.srcs[w]) }); }
+    return out;
+  }
+  // Mismo criterio que la pantalla: de cada widget solo se pide su primera fuente, salvo que ya se pida otra de las suyas
+  const necesita = widgets => { const need = new Set(); widgets.forEach(id => { const w = WM.srcs[id]; if (w && !w.some(x => need.has(x))) need.add(w[0]); }); return need; };
+  async function srcsPermitidas(sh) { const all = new Set(); (await tabsVisibles(sh)).forEach(t => necesita(t.widgets).forEach(x => all.add(x))); return all; }
+  // Marca del encabezado: la del CLIENTE al que está atado el informe (nombre + si tiene logo). Sin cliente, se muestra la de Nova.
+  async function marcaDe(cid) {
+    if (!cid) return null;
+    const { rows: [c] } = await pool.query(`SELECT id, nombre FROM outbound_clients WHERE id=$1`, [cid]); if (!c) return null;
+    let logo = false, v = 0;
+    try { const { rows: [b] } = await pool.query(`SELECT * FROM client_branding WHERE outbound_client_id=$1`, [cid]); if (b) { logo = !!(await U.pickLogoFor(b, 'light')); v = b.updated_at ? new Date(b.updated_at).getTime() : 0; } } catch (_) {}
+    return { nombre: c.nombre, logo, v };
   }
 
   // ── Dueño: ver / crear / cambiar / dejar de compartir ──
@@ -80,9 +106,10 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
         if (pc) { const { rows: [c] } = await pool.query(`SELECT id FROM outbound_clients WHERE id=$1 AND user_id=$2`, [pc, uid]); if (!c) return res.status(400).json({ error: 'Ese cliente no existe' }); }
       }
       if (pc) filtros.cli = pc;   // publicado para un cliente: el informe queda atado a ese cliente
+      const tabs = b.tabs !== undefined ? SYS_ORDER.filter(t => Array.isArray(b.tabs) && b.tabs.includes(t)) : (cur && Array.isArray(cur.tabs) ? cur.tabs : SYS_ORDER);
       const { rows: [s] } = cur
-        ? await pool.query(`UPDATE report_shares SET acceso=$3, bloquear_filtros=$4, ocultar_prospectos=$5, filtros=$6::jsonb, portal_client_id=$7, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *`, [cur.id, uid, acceso, bloq, ocu, JSON.stringify(filtros), pc])
-        : await pool.query(`INSERT INTO report_shares (token, user_id, created_by, tab, acceso, bloquear_filtros, ocultar_prospectos, filtros, portal_client_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING *`, [nuevoToken(), uid, me, tab, acceso, bloq, ocu, JSON.stringify(filtros), pc]);
+        ? await pool.query(`UPDATE report_shares SET acceso=$3, bloquear_filtros=$4, ocultar_prospectos=$5, filtros=$6::jsonb, portal_client_id=$7, tabs=$8::jsonb, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *`, [cur.id, uid, acceso, bloq, ocu, JSON.stringify(filtros), pc, JSON.stringify(tabs)])
+        : await pool.query(`INSERT INTO report_shares (token, user_id, created_by, tab, acceso, bloquear_filtros, ocultar_prospectos, filtros, portal_client_id, tabs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb) RETURNING *`, [nuevoToken(), uid, me, tab, acceso, bloq, ocu, JSON.stringify(filtros), pc, JSON.stringify(tabs)]);
       res.json({ share: salida(s) });
     } catch (e) { console.error('[report-shares] put', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
   });
@@ -158,8 +185,8 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
       const ac = await conAcceso(req, res); if (!ac) return;
       const { s } = ac, p = await pestana(s.user_id, s.tab, null);
       if (!p) return res.status(404).json({ error: 'Este informe ya no existe.' });
-      const tz = await tzDe(s.user_id), f = filtrosEfectivos(s, null), [from, to] = rango(f, tz);
-      const out = { nombre: p.nombre, tab: s.tab, sys: p.sys, widgets: p.widgets, bloquear_filtros: s.bloquear_filtros, ocultar_prospectos: s.ocultar_prospectos, filtros: f, rango: { from, to }, via: ac.via, portal: !!s.portal_client_id };
+      const tz = await tzDe(s.user_id), f = filtrosEfectivos(s, null), [from, to] = rango(f, tz), tabs = await tabsVisibles(s);
+      const out = { nombre: p.nombre, tab: s.tab, sys: p.sys, widgets: p.widgets, tabs: tabs.map(t => ({ key: t.key, nombre: t.nombre, sys: t.sys, widgets: t.sys ? undefined : t.widgets })), marca: await marcaDe(f.cli), bloquear_filtros: s.bloquear_filtros, ocultar_prospectos: s.ocultar_prospectos, filtros: f, rango: { from, to }, via: ac.via, portal: !!s.portal_client_id };
       if (!s.bloquear_filtros) {
         const cw = [`c.user_id=$1`, `c.estado<>'archivada'`], pr = [s.user_id];
         if (s.portal_client_id) { pr.push(s.portal_client_id); cw.push(`c.outbound_client_id=$2`); }
@@ -174,7 +201,9 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
     try {
       const src = String(req.params.src || ''); if (!SRC.includes(src)) return res.status(404).json({ error: 'Fuente no válida' });
       const ac = await conAcceso(req, res); if (!ac) return;
-      const { s } = ac, tz = await tzDe(s.user_id), f = filtrosEfectivos(s, req.query), q = consulta(f, tz, req.query);
+      const { s } = ac;
+      if (!(await srcsPermitidas(s)).has(src)) return res.status(403).json({ error: 'Esa parte del informe no está compartida.' });   // p. ej. «Equipo» desmarcado
+      const tz = await tzDe(s.user_id), f = filtrosEfectivos(s, req.query), q = consulta(f, tz, req.query);
       let d;
       if (src === 'dash') { const full = await dash(s.user_id, q); d = { funnel: (full && full.funnel) || null }; }   // del dashboard solo sale el funnel (el resto trae nombres de prospectos)
       else {
@@ -184,6 +213,19 @@ function mount(app, { pool, requireAuth, dashHandler, tzOfUser }) {
       }
       res.set('Cache-Control', 'no-store').json(d);
     } catch (e) { console.error('[report-shares] data', req.params.src, e.message); res.status(500).json({ error: 'No se pudo cargar este informe' }); }
+  });
+
+  // ── Público: logo del cliente (encabezado del visor). No lleva datos: basta con conocer el enlace ──
+  app.get('/api/public/informe/:token/logo', limite, async (req, res) => {
+    try {
+      const token = String(req.params.token || ''); if (!TOKEN_RE.test(token)) return res.status(404).end();
+      const { rows: [sh] } = await pool.query(`SELECT portal_client_id, filtros FROM report_shares WHERE token=$1`, [token]); if (!sh) return res.status(404).end();
+      const cid = sh.portal_client_id || parseInt((sh.filtros || {}).cli) || 0; if (!cid) return res.status(404).end();
+      const { rows: [b] } = await pool.query(`SELECT * FROM client_branding WHERE outbound_client_id=$1`, [cid]); if (!b) return res.status(404).end();
+      const pick = await U.pickLogoFor(b, 'light'); if (!pick) return res.status(404).end();
+      res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'public, max-age=300'); res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.send(await U.logoForWhite(pick.file, pick.tone, b.header_bg));
+    } catch (e) { res.status(404).end(); }
   });
 
   // ── Portal: lista de informes publicados para el cliente de la cuenta ──

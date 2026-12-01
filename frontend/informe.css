@@ -4,23 +4,23 @@
 html, body { margin: 0; background: #fff; color: var(--ip-ink); font: 400 14px/20px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
 .ip { max-width: 1386px; margin: 0 auto; padding: 33px 100px 56px; }
-.ip-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; min-height: 34px; }
+.ip-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; min-height: 44px; }
 .ip-top h1 { margin: 0; font-size: 25px; line-height: 32px; font-weight: 600; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ip-logo { justify-self: center; display: block; line-height: 0; }
+.ip-logo { display: block; line-height: 0; }
 .ip-logo img { display: block; height: 34px; width: auto; }
 .ip-logo { display: flex; align-items: center; gap: 8px; text-decoration: none; }
 .ip-wm { font: 600 26px/1 Inter, sans-serif; letter-spacing: -.02em; color: #14211B; }
-.ip-r { justify-self: end; }
+.ip-r { display: flex; align-items: center; gap: 16px; justify-self: end; }
 .ip-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: .75px solid var(--ip-line); border-radius: 10px; box-shadow: 0 1px 3px rgba(0, 0, 0, .04); background: #fff; color: #1f2937; font: 500 14px/20px Inter, sans-serif; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background .15s, box-shadow .15s; }
 .ip-btn:hover { background: #F7F8FA; box-shadow: 0 1px 4px rgba(0, 0, 0, .07); }
 .ip-btn:focus-visible { outline: 2px solid var(--ip-pri); outline-offset: 2px; }
 .ip-btn--p { background: var(--ip-pri); border-color: var(--ip-pri); color: #fff; height: 36px; padding: 0 16px; }
 .ip-btn--p:hover { background: #00693D; }
-.ip-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.ip-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; margin-top: 16px; padding-bottom: 2px; overflow-x: auto; scrollbar-width: none; }
+.ip-bar::-webkit-scrollbar { display: none; } .ip-bar > * { flex: 0 0 auto; }
 .ip-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--ip-line); border-radius: 999px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ip-mut); background: #fff; }
 .ip-chip--m { background: #F4F6F9; }
-.ip-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.ip-sel { height: 32px; max-width: 280px; padding: 0 28px 0 12px; border: .75px solid var(--ip-line); border-radius: 10px; background: #fff; color: #1f2937; font: 500 14px/20px Inter, sans-serif; box-shadow: 0 1px 3px rgba(0, 0, 0, .04); cursor: pointer; }
+.ip-sel { height: 32px; max-width: 240px; padding: 0 28px 0 12px; border: .75px solid var(--ip-line); border-radius: 10px; background: #fff; color: #1f2937; font: 500 14px/20px Inter, sans-serif; box-shadow: 0 1px 3px rgba(0, 0, 0, .04); cursor: pointer; }
 .ip-sel:focus-visible { outline: 2px solid var(--ip-pri); outline-offset: 2px; }
 .ip-card { margin-top: 22px; padding: 43px; background: #fff; border: 1px solid var(--ip-line); border-radius: 20px; box-shadow: 0 1px 3px rgba(0, 0, 0, .04), 0 10px 30px rgba(15, 30, 60, .03); }
 .ip-foot { margin-top: 20px; text-align: center; font-size: 12px; color: #98A3B3; }
@@ -45,10 +45,22 @@ html, body { margin: 0; background: #fff; color: var(--ip-ink); font: 400 14px/2
 @media (max-width: 1100px) { .ip { padding: 28px 40px 48px; } .ip-card { padding: 28px; } }
 @media (max-width: 760px) {
   .ip { padding: 20px 16px 40px; }
-  .ip-top { grid-template-columns: 1fr auto; row-gap: 12px; }
-  .ip-top h1 { grid-column: 1 / -1; grid-row: 2; font-size: 21px; white-space: normal; }
-  .ip-logo { justify-self: start; } .ip-logo img { height: 28px; }
+  .ip-top { grid-template-columns: 1fr; row-gap: 10px; }
+  .ip-top .ip-r { order: -1; justify-self: end; }
+  .ip-top h1 { font-size: 21px; white-space: normal; }
+  .ip-logo img { height: 28px; }
   .ip-card { padding: 14px; border-radius: 16px; }
   .ip-card .rd-g2 { grid-template-columns: 1fr; }
 }
-@media print { .ip-btn, .ip-filters, .ip-foot { display: none; } .ip { padding: 0; } .ip-card { border: 0; box-shadow: none; padding: 0; } .ip-card .rd-card { break-inside: avoid; } }
+@media print { .ip-btn, .ip-sel, .ip-foot { display: none; } .ip { padding: 0; } .ip-card { border: 0; box-shadow: none; padding: 0; } .ip-card .rd-card { break-inside: avoid; } }
+
+/* Pestañas del informe (como en lemlist: icono + nombre, la activa subrayada) */
+.ip-tabs { display: flex; gap: 2px; margin-top: 22px; border-bottom: 1px solid var(--ip-line); overflow-x: auto; scrollbar-width: none; }
+.ip-tabs::-webkit-scrollbar { display: none; }
+.ip-tab { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--ip-mut); font: 500 14px/20px Inter, sans-serif; white-space: nowrap; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.ip-tab:hover { color: var(--ip-ink); background: #F7F9FB; }
+.ip-tab.on { color: var(--ip-ink); border-bottom-color: var(--ip-pri); }
+.ip-tab:focus-visible { outline: 2px solid var(--ip-pri); outline-offset: -2px; border-radius: 6px; }
+.ip-logo--cli img { display: block; height: 44px; max-width: 240px; width: auto; object-fit: contain; }
+.ip-logo--cli .ip-wm { font-size: 22px; }
+@media (max-width: 760px) { .ip-tab { padding: 0 10px; height: 40px; } .ip-logo--cli img { height: 32px; max-width: 160px; } }

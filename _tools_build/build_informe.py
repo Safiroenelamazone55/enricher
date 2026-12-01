@@ -86,6 +86,28 @@ kf = [r for r in split_rules(read(F + 'style.css')) if selector(r).strip().start
 open(F + 'informe-widgets.css', 'w', encoding='utf8', newline='\n').write('/* GENERADO por _tools_build/build_informe.py desde style.css/mobile.css (reglas de los widgets de Informes). NO editar a mano. */\n' + '\n'.join(css) + '\n' + '\n'.join(kf) + '\n')
 print('informe.js', len(out), 'bytes · informe-widgets.css', sum(len(x) for x in css), 'bytes en', len(css), 'reglas')
 
+# ───────────── Mapa widget → fuentes de datos (para que el SERVIDOR sepa qué datos expone cada pestaña) ─────────────
+import json
+w0 = bloque_w.index('const _RPW = {'); w1 = bloque_w.index('const _RPW_GROUPS')
+rpw = bloque_w[w0:w1]
+starts = [(m.group(1), m.start()) for m in re.finditer(r'\n    (\w+): \{ t: ', rpw)]
+srcs = {}
+for n, (wid, st) in enumerate(starts):
+    seg = rpw[st: starts[n + 1][1] if n + 1 < len(starts) else len(rpw)]
+    m = re.search(r"srcs: \[([^\]]*)\]", seg)
+    assert m, 'widget sin srcs: ' + wid
+    srcs[wid] = re.findall(r"'(\w+)'", m.group(1))
+sysdef = {}
+for m in re.finditer(r"\n    (\w+): \['([^']*)', '[^']*', \[([^\]]*)\]\]", bloque_sys):
+    sysdef[m.group(1)] = {'nombre': m.group(2), 'widgets': re.findall(r"'(\w+)'", m.group(3))}
+assert set(sysdef) == {'overview', 'campaigns', 'activity', 'team', 'calls'}, sysdef.keys()
+for t, d in sysdef.items():
+    for w in d['widgets']: assert w in srcs, ('widget de pestaña sin definición', t, w)
+mod = '// GENERADO por _tools_build/build_informe.py desde app.js (Informes). NO editar a mano.\n// Qué widgets lleva cada pestaña y de qué fuentes de datos se alimenta cada widget: el servidor lo usa para exponer SOLO lo que una pestaña compartida necesita.\n'
+mod += 'module.exports = ' + json.dumps({'sys': sysdef, 'srcs': srcs}, ensure_ascii=False, indent=1) + ';\n'
+open('C:/enricher/backend/services/reportWidgets.js', 'w', encoding='utf8', newline='\n').write(mod)
+print('reportWidgets.js:', len(srcs), 'widgets,', len(sysdef), 'pestañas')
+
 # Versión de los archivos en informe.html (el HTML no se cachea, los .js/.css sí): un hash del contenido evita servir una copia vieja
 import hashlib
 def _h(name): return hashlib.md5(open(F + name, 'rb').read()).hexdigest()[:8]
