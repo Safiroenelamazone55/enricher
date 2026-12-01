@@ -124,41 +124,30 @@ const REGLAS = {
   department_from_title: { ent: 'contacto', f: c => depto(c.cargo) },
   domain_from_website: { ent: 'empresa', f: c => dominioDe(c.website || c.dominio) },
   company_size_bucket: { ent: 'empresa', f: c => tamanoBucket(c.tamano) },
+  extract_city: { ent: 'empresa', f: c => extractCity(c) },
+  extract_name: { ent: 'contacto', f: c => extractName(c) },
 };
+// Ciudad desde la dirección completa: toma la ciudad guardada o la última parte de la dirección que no sea código postal ni país.
+function extractCity(c) {
+  if (S(c.ciudad, 80)) return S(c.ciudad, 80);
+  const pais = String(c.pais || '').trim().toLowerCase();
+  const partes = String(c.direccion || '').split(',').map(x => x.replace(/[0-9]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x.length > 2 && x.toLowerCase() !== pais);
+  return partes.length ? titulo(partes[partes.length - 1]) : '';
+}
+// Nombre de pila desde un email tipo ana.ruiz@empresa.com (si el correo es solo iniciales o genérico, queda vacío)
+function extractName(c) {
+  const local = String(c.email || '').split('@')[0].toLowerCase(), first = local.split(/[._-]/)[0];
+  if (!/^[a-záéíóúñü]{3,}$/.test(first) || /^(info|contact|contacto|ventas|sales|admin|hello|hola|support|soporte|team|office|mail|marketing|rrhh|hr)$/.test(first)) return '';
+  return titulo(first);
+}
 
 // ───────────────────────────── Catálogo de columnas de IA ─────────────────────────────
-const colx = (id, tab, n, d, ent, tipo, modo, extra) => Object.assign({ id, tab, n, d, ent, tipo, modo }, extra || {});
-const COLS = [
-  colx('clean_first_name', 'limpiar', 'Limpiar nombre', 'Corrige mayúsculas y quita caracteres, títulos y apodos del nombre.', 'contacto', 'texto', 'regla', { regla: 'clean_first_name' }),
-  colx('clean_last_name', 'limpiar', 'Limpiar apellido', 'Corrige mayúsculas y quita credenciales (MD, MBA…) del apellido.', 'contacto', 'texto', 'regla', { regla: 'clean_last_name' }),
-  colx('clean_company_name', 'limpiar', 'Limpiar nombre de empresa', 'Quita Inc, LLC, S.L., eslóganes y símbolos del nombre de la empresa.', 'empresa', 'texto', 'regla', { regla: 'clean_company_name' }),
-  colx('clean_job_title', 'limpiar', 'Limpiar cargo', 'Ordena el cargo: sin emojis ni MAYÚSCULAS sostenidas.', 'contacto', 'texto', 'regla', { regla: 'clean_job_title' }),
-  colx('icebreaker_company', 'redaccion', 'Rompehielos desde la descripción de la empresa', 'Escribe una apertura personalizada con la información de la empresa.', 'contacto', 'texto', 'ia',
-    { prompt: 'Escribe una frase de apertura de un email en frío (máx. 25 palabras, tono natural, sin halagos vacíos) para {nombre}, {cargo} en {empresa} ({dominio}). Usa algo concreto de lo que hace la empresa. Contexto: {descripcion}' }),
-  colx('subject_line', 'redaccion', 'Asunto personalizado', 'Un asunto corto (3–6 palabras) para cada persona.', 'contacto', 'texto', 'ia',
-    { prompt: 'Escribe un asunto de email en frío de 3 a 6 palabras, en minúsculas, sin signos de exclamación, para {nombre}, {cargo} en {empresa}.' }),
-  colx('latest_news', 'investigar', 'Últimas noticias de la empresa', 'Busca la noticia más reciente sobre la empresa del prospecto.', 'empresa', 'texto', 'ia',
-    { prompt: 'Busca en la web la noticia o novedad pública más reciente (últimos 6 meses) sobre {empresa} ({dominio}). Responde en una frase con la fecha. Si no hay nada fiable, responde «Sin novedades».' }),
-  colx('recent_funding', 'investigar', '¿Recibió financiación este mes?', 'Detecta si la empresa recibió financiación recientemente.', 'empresa', 'si_no', 'ia',
-    { prompt: '¿{empresa} ({dominio}) anunció financiación en los últimos 30 días? Responde «Sí» o «No» y, si es Sí, monto e inversores en la nota.' }),
-  colx('hiring_roles', 'investigar', 'Roles que está contratando', 'Resume los puestos abiertos de la empresa.', 'empresa', 'texto', 'ia',
-    { prompt: 'Resume en una línea qué roles está contratando ahora {empresa} ({dominio}) según su web de empleo y LinkedIn. Si no hay ofertas, responde «Sin ofertas».' }),
-  colx('company_summary', 'investigar', 'Resumen de la empresa', 'Qué hace la empresa, en una frase.', 'empresa', 'texto', 'ia',
-    { prompt: 'Describe en una frase (máx. 25 palabras) qué hace {empresa} ({dominio}) y a quién le vende.' }),
-  colx('tech_stack', 'extraer', 'Tecnologías que usa', 'Extrae las herramientas y tecnologías que usa la empresa.', 'empresa', 'texto', 'ia',
-    { prompt: 'Indica las 3 a 6 tecnologías o herramientas principales que usa {empresa} ({dominio}) (CRM, e-commerce, nube…). Solo las que puedas comprobar.' }),
-  colx('extract_value_prop', 'extraer', 'Propuesta de valor', 'Extrae la propuesta de valor de la web de la empresa.', 'empresa', 'texto', 'ia',
-    { prompt: 'Extrae la propuesta de valor principal de la web de {empresa} ({dominio}) en una frase.' }),
-  colx('seniority_from_title', 'crm', 'Seniority desde el cargo', 'Clasifica el cargo en C-level, VP, Director, Manager u Otro.', 'contacto', 'texto', 'regla', { regla: 'seniority_from_title' }),
-  colx('department_from_title', 'crm', 'Departamento desde el cargo', 'Asigna Ventas, Marketing, Ingeniería, Producto, RR. HH., Finanzas…', 'contacto', 'texto', 'regla', { regla: 'department_from_title' }),
-  colx('domain_from_website', 'crm', 'Dominio desde la web', 'Saca el dominio limpio de la web de la empresa.', 'empresa', 'texto', 'regla', { regla: 'domain_from_website' }),
-  colx('company_size_bucket', 'segmentar', 'Tramo de tamaño', 'Agrupa el tamaño: Micro, Pequeña, Mediana, Grande o Enterprise.', 'empresa', 'texto', 'regla', { regla: 'company_size_bucket' }),
-  colx('icp_fit', 'segmentar', 'Encaje con mi ICP', 'Puntúa de 1 a 5 qué tan bien encaja la empresa con tu cliente ideal.', 'empresa', 'numero', 'ia',
-    { prompt: 'Puntúa de 1 a 5 cuánto encaja {empresa} ({dominio}, industria {industria}) con este cliente ideal: «{icp}». Responde el número y una razón de máx. 12 palabras.', params: ['icp'] }),
-];
-const TABS = [['recomendado', 'Recomendado'], ['crm', 'CRM'], ['limpiar', 'Limpiar'], ['redaccion', 'Redacción'], ['extraer', 'Extraer'], ['investigar', 'Investigar'], ['segmentar', 'Segmentar']];
+const { SINGLES, FLUJOS } = require('./aiFlows');
+const COLS = SINGLES;
+const TABS = [['recomendado', 'Recomendado'], ['crm', 'CRM'], ['limpiar', 'Limpiar'], ['redaccion', 'Redactar textos'], ['extraer', 'Extraer'], ['investigar', 'Investigación'], ['segmentar', 'Segmento']];
 const RECOMENDADAS = ['clean_first_name', 'icebreaker_company', 'latest_news'];
 const COL = Object.fromEntries(COLS.map(c => [c.id, c]));
+const FLUJO = Object.fromEntries(FLUJOS.map(x => [x.id, x]));
 const slug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 
 // ───────────────────────────── Tablas ─────────────────────────────
@@ -311,8 +300,9 @@ async function entidadesDe(pool, uid, col) {   // ids de contactos o empresas de
 async function datosDe(pool, uid, col, ids) {
   if (!ids.length) return [];
   const { rows } = await pool.query(col.entidad === 'contacto'
-    ? `SELECT k.id, k.nombre, k.apellido, k.cargo, k.empresa_nombre, co.nombre AS co_nombre, co.dominio, co.website, co.industria, co.tamano, co.descripcion FROM lm_contacts k LEFT JOIN lm_companies co ON co.id=k.company_id WHERE k.user_id=$1 AND k.id = ANY($2::int[])`
-    : `SELECT id, nombre, dominio, website, industria, tamano, descripcion, funding, tecnologias FROM lm_companies WHERE user_id=$1 AND id = ANY($2::int[])`, [uid, ids]);
+    ? `SELECT k.id, k.company_id, k.nombre, k.apellido, k.cargo, k.email, k.linkedin, k.pais, k.ciudad, k.notas, k.empresa_nombre, co.nombre AS co_nombre, co.dominio, co.website, co.industria, co.tamano, co.descripcion, co.ciudad AS co_ciudad
+         FROM lm_contacts k LEFT JOIN lm_companies co ON co.id=k.company_id WHERE k.user_id=$1 AND k.id = ANY($2::int[])`
+    : `SELECT id, nombre, dominio, website, industria, tamano, descripcion, funding, tecnologias, ciudad, pais, direccion, linkedin FROM lm_companies WHERE user_id=$1 AND id = ANY($2::int[])`, [uid, ids]);
   return rows;
 }
 async function applyRule(pool, uid, col) {
@@ -324,22 +314,51 @@ async function applyRule(pool, uid, col) {
   }
   return { aplicadas: n };
 }
-async function createColumn(pool, uid, b) {
-  const cat = b.catalog_id ? COL[b.catalog_id] : null; if (b.catalog_id && !cat) throw new Error('Esa columna no existe en el catálogo');
+const entDe = (def, fallback) => (def && def.ent) || fallback || 'contacto';
+// Crea una columna a partir de una definición (del catálogo, de un flujo o personalizada). Si depende de otra columna del catálogo y no existe, la crea antes.
+async function insertColumn(pool, uid, sc, def, extra) {
+  const { rows: [c] } = await pool.query(`INSERT INTO ai_columns (user_id, scope_type, scope_id, nombre, clave, entidad, tipo, modo, regla, prompt, params, catalog_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12) RETURNING *`,
+    [uid, sc.scope_type, sc.scope_id, def.nombre, def.clave, def.entidad, def.tipo, def.modo, def.regla || '', def.prompt || '', JSON.stringify(def.params || {}), def.catalog_id || '']);
+  if (c.modo === 'regla') await applyRule(pool, uid, c);
+  return c;
+}
+async function findCol(pool, uid, sc, clave) {
+  const { rows: [r] } = await pool.query(`SELECT * FROM ai_columns WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 AND clave=$4 LIMIT 1`, [uid, sc.scope_type, sc.scope_id, clave]); return r;
+}
+async function checkScope(pool, uid, b) {
   const scope_type = b.scope_type === 'sequence' ? 'sequence' : 'global', scope_id = scope_type === 'sequence' ? int(b.scope_id, 0) : 0;
   if (scope_type === 'sequence') { const { rows: [s] } = await pool.query('SELECT id FROM sequences WHERE id=$1 AND user_id=$2', [scope_id, uid]); if (!s) throw new Error('No encontré esa secuencia'); }
+  return { scope_type, scope_id };
+}
+const pickParams = (defs, given) => { const out = {}; (defs || []).forEach(p => { out[p.k] = S((given || {})[p.k], 500); }); const falta = (defs || []).filter(p => !out[p.k]).map(p => p.l); if (falta.length) throw new Error('Completa: ' + falta.join(', ')); return out; };
+async function createColumn(pool, uid, b) {
+  const sc = await checkScope(pool, uid, b);
+  if (b.flujo_id) {                                   // flujo completo: crea todas sus columnas en orden
+    const fl = FLUJO[b.flujo_id]; if (!fl) throw new Error('Ese flujo no existe en el catálogo');
+    const params = pickParams(fl.params, b.params), hechas = [], saltadas = [];
+    for (const x of fl.columnas) {
+      if (await findCol(pool, uid, sc, x.id)) { saltadas.push(x.n); continue; }
+      const c = await insertColumn(pool, uid, sc, { nombre: x.n, clave: x.id, entidad: x.ent, tipo: x.tipo, modo: x.modo, regla: x.regla, prompt: x.prompt, params: Object.assign({}, params, x.web ? { _web: 1 } : {}), catalog_id: 'flujo:' + fl.id + ':' + x.id });
+      hechas.push(colOut(c));
+    }
+    return { flujo: fl.id, creadas: hechas.length, ya_existian: saltadas.length, columnas: hechas };
+  }
+  const cat = b.catalog_id ? COL[b.catalog_id] : null; if (b.catalog_id && !cat) throw new Error('Esa columna no existe en el catálogo');
   const nombre = S(b.nombre, 60) || (cat && cat.n); if (!nombre) throw new Error('Ponle un nombre a la columna');
   const modo = cat ? cat.modo : 'ia', prompt = cat ? (cat.prompt || '') : S(b.prompt, 2000);
   if (modo === 'ia' && !prompt) throw new Error('Escribe la instrucción de la columna');
   const ent = cat ? cat.ent : (b.entidad === 'empresa' ? 'empresa' : 'contacto'), tipo = cat ? cat.tipo : (['texto', 'si_no', 'fecha', 'numero', 'url'].includes(b.tipo) ? b.tipo : 'texto');
-  const params = {}; (cat && cat.params || []).forEach(p => { params[p] = S((b.params || {})[p], 500); });
-  if (cat && (cat.params || []).some(p => !params[p])) throw new Error('Completa: ' + cat.params.join(', '));
-  const dup = await pool.query(`SELECT id FROM ai_columns WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 AND (catalog_id<>'' AND catalog_id=$4 OR LOWER(nombre)=LOWER($5))`, [uid, scope_type, scope_id, cat ? cat.id : '-', nombre]);
+  const params = cat ? pickParams(cat.params, b.params) : {}; if (cat ? cat.web : b.web) params._web = 1;
+  const clave = cat ? cat.id : slug(nombre);
+  const dup = await pool.query(`SELECT id FROM ai_columns WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 AND (clave=$4 OR LOWER(nombre)=LOWER($5))`, [uid, sc.scope_type, sc.scope_id, clave, nombre]);
   if (dup.rows[0]) throw new Error('Ya tienes una columna «' + nombre + '» aquí');
-  const { rows: [c] } = await pool.query(`INSERT INTO ai_columns (user_id, scope_type, scope_id, nombre, clave, entidad, tipo, modo, regla, prompt, params, catalog_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12) RETURNING *`,
-    [uid, scope_type, scope_id, nombre, slug(nombre), ent, tipo, modo, cat && cat.regla || '', prompt, JSON.stringify(params), cat ? cat.id : '']);
-  const r = modo === 'regla' ? await applyRule(pool, uid, c) : null;
-  return { columna: colOut(c), ...(r || {}) };
+  const previas = [];
+  for (const depId of (cat && cat.deps) || []) {      // dependencias del catálogo (p. ej. «Rompehielos desde noticias» necesita «Últimas noticias»)
+    if (await findCol(pool, uid, sc, depId)) continue; const d = COL[depId]; if (!d) continue;
+    const dc = await insertColumn(pool, uid, sc, { nombre: d.n, clave: d.id, entidad: d.ent, tipo: d.tipo, modo: d.modo, regla: d.regla, prompt: d.prompt, params: d.web ? { _web: 1 } : {}, catalog_id: d.id }); previas.push(dc.nombre);
+  }
+  const c = await insertColumn(pool, uid, sc, { nombre, clave, entidad: ent, tipo, modo, regla: cat && cat.regla, prompt, params, catalog_id: cat ? cat.id : '' });
+  return { columna: colOut(c), ...(previas.length ? { tambien_creadas: previas } : {}) };
 }
 async function listColumns(pool, uid, scope_type, scope_id) {
   const { rows } = await pool.query(`SELECT c.*, (SELECT COUNT(*)::int FROM ai_column_values v WHERE v.column_id=c.id AND v.estado='listo') n_listo FROM ai_columns c WHERE c.user_id=$1 AND (c.scope_type='global' OR (c.scope_type=$2 AND c.scope_id=$3)) ORDER BY c.id`, [uid, scope_type || 'global', int(scope_id, 0)]);
@@ -348,17 +367,43 @@ async function listColumns(pool, uid, scope_type, scope_id) {
   return out;
 }
 async function getColumn(pool, uid, id) { const { rows: [c] } = await pool.query('SELECT * FROM ai_columns WHERE id=$1 AND user_id=$2', [int(id, 0), uid]); if (!c) throw new Error('No encontré esa columna'); return c; }
-const render = (tpl, d, params) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => {
-  const map = { nombre: [d.nombre, d.apellido].filter(Boolean).join(' ') || d.nombre, cargo: d.cargo, empresa: d.co_nombre || d.empresa_nombre || d.nombre, dominio: d.dominio || d.website, industria: d.industria, descripcion: d.descripcion, tamano: d.tamano, ...(params || {}) };
-  if (k === 'nombre' && d.apellido === undefined) return d.nombre || ''; if (k === 'empresa' && d.co_nombre === undefined && d.empresa_nombre === undefined) return d.nombre || '';
-  return map[k] != null && map[k] !== '' ? String(map[k]) : '(sin dato)';
-});
+// Variables de una fila para armar la instrucción
+function varsDe(col, d) {
+  const esC = col.entidad === 'contacto';
+  return {
+    nombre: esC ? [d.nombre, d.apellido].filter(Boolean).join(' ') : d.nombre, nombre_pila: esC ? d.nombre : '', apellido: esC ? d.apellido : '', cargo: esC ? d.cargo : '',
+    empresa: esC ? (d.co_nombre || d.empresa_nombre) : d.nombre, dominio: d.dominio || dominioDe(d.website), website: d.website, industria: d.industria, descripcion: d.descripcion, tamano: d.tamano,
+    pais: d.pais, ciudad: esC ? (d.ciudad || d.co_ciudad) : d.ciudad, linkedin: d.linkedin, perfil: esC ? d.notas : '', email: d.email,
+  };
+}
+const render = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && String(vars[k]).trim() !== '' ? String(vars[k]) : '(sin dato)'));
+const refsDe = prompt => [...new Set((String(prompt || '').match(/\{(\w+)\}/g) || []).map(x => x.slice(1, -1)))];
 async function pendingCells(pool, uid, colId, limite) {
-  const col = await getColumn(pool, uid, colId); if (col.modo === 'regla') { await applyRule(pool, uid, col); return { columna: colOut(col), pendientes: [], nota: 'Esta columna se calcula sola, no hay nada pendiente.' }; }
+  const col = await getColumn(pool, uid, colId);
+  if (col.modo === 'regla') { await applyRule(pool, uid, col); return { columna: colOut(col), pendientes: [], nota: 'Esta columna se calcula sola, no hay nada pendiente.' }; }
   const ids = await entidadesDe(pool, uid, col);
   const { rows: hechos } = await pool.query(`SELECT entity_id FROM ai_column_values WHERE column_id=$1 AND estado='listo'`, [col.id]); const ya = new Set(hechos.map(h => h.entity_id));
-  const falta = ids.filter(i => !ya.has(i)), pendientes = (await datosDe(pool, uid, col, falta.slice(0, Math.min(50, int(limite, 10))))).map(d => ({ entity_id: d.id, entidad: col.entidad, quien: col.entidad === 'contacto' ? [d.nombre, d.apellido].filter(Boolean).join(' ') + (d.cargo ? ' · ' + d.cargo : '') + ' · ' + (d.co_nombre || d.empresa_nombre || '') : d.nombre, dominio: d.dominio || d.website || '', instruccion: render(col.prompt, d, col.params) }));
-  return { columna: colOut(col), tipo_respuesta: col.tipo, total: ids.length, faltan: falta.length, pendientes };
+  const falta = ids.filter(i => !ya.has(i));
+  // columnas de las que depende (otra columna del mismo alcance cuya clave aparece como {clave} en la instrucción)
+  const refs = refsDe(col.prompt), params = col.params || {};
+  const deps = refs.length ? (await pool.query(`SELECT id, clave, entidad, nombre FROM ai_columns WHERE user_id=$1 AND (scope_type='global' OR (scope_type=$2 AND scope_id=$3)) AND clave = ANY($4::text[]) AND id<>$5`, [uid, col.scope_type, col.scope_id, refs, col.id])).rows : [];
+  const dv = {}; if (deps.length) (await pool.query(`SELECT column_id, entity_id, valor FROM ai_column_values WHERE column_id = ANY($1::int[]) AND estado='listo' AND valor <> ''`, [deps.map(d => d.id)])).rows.forEach(r => { (dv[r.column_id] = dv[r.column_id] || {})[r.entity_id] = r.valor; });
+  const lote = Math.min(50, int(limite, 10)), listos = [], pendientes = []; let bloqueadas = 0;
+  for (let i = 0; i < falta.length && pendientes.length < lote; i += 100) {
+    const datos = await datosDe(pool, uid, col, falta.slice(i, i + 100));
+    for (const d of datos) {
+      if (pendientes.length >= lote) break;
+      const vars = Object.assign(varsDe(col, d), params); let bloq = false;
+      for (const dep of deps) {                       // la celda espera a que sus columnas previas tengan valor
+        const ent = dep.entidad === col.entidad ? d.id : (dep.entidad === 'empresa' ? d.company_id : null);
+        const v = ent != null ? (dv[dep.id] || {})[ent] : null; if (v == null) bloq = true; vars[dep.clave] = v;
+      }
+      if (bloq) { bloqueadas++; continue; }
+      pendientes.push({ entity_id: d.id, entidad: col.entidad, quien: col.entidad === 'contacto' ? [d.nombre, d.apellido].filter(Boolean).join(' ') + (d.cargo ? ' · ' + d.cargo : '') + ' · ' + (d.co_nombre || d.empresa_nombre || '') : d.nombre, dominio: d.dominio || d.website || '', instruccion: render(col.prompt, vars) });
+    }
+  }
+  return { columna: colOut(col), tipo_respuesta: col.tipo, buscar_en_la_web: !!params._web, total: ids.length, faltan: falta.length, bloqueadas_por_columnas_previas: bloqueadas, pendientes,
+    ...(bloqueadas && !pendientes.length ? { nota: 'Primero completa las columnas previas (' + deps.map(d => d.nombre).join(', ') + ').' } : {}) };
 }
 async function setValues(pool, uid, colId, valores) {
   const col = await getColumn(pool, uid, colId), ids = new Set(await entidadesDe(pool, uid, col)); let n = 0;
@@ -433,7 +478,9 @@ function mount(app, { pool, express, requireAuth, notify }) {
   });
 
   // Columnas de IA
-  app.get('/api/lm/ai-columns/catalog', requireAuth, (req, res) => res.json({ tabs: TABS, recomendadas: RECOMENDADAS, columnas: COLS.map(c => ({ id: c.id, tab: c.tab, nombre: c.n, descripcion: c.d, entidad: c.ent, tipo: c.tipo, modo: c.modo, params: c.params || [] })) }));
+  app.get('/api/lm/ai-columns/catalog', requireAuth, (req, res) => res.json({ tabs: TABS, recomendadas: RECOMENDADAS,
+    columnas: COLS.map(c => ({ id: c.id, tab: c.tab, nombre: c.n, descripcion: c.d, entidad: c.ent, tipo: c.tipo, modo: c.modo, web: !!c.web, variables: c.vars || [], ejemplos: c.ej || [], prompt: c.prompt || '', regla: c.regla || '', depende_de: c.deps || [], params: c.params || [] })),
+    flujos: FLUJOS.map(x => ({ id: x.id, nombre: x.n, descripcion: x.d, entrada: x.entrada, params: x.params, web: x.web, columnas: x.columnas.map(k => ({ id: k.id, nombre: k.n, entidad: k.ent, tipo: k.tipo, modo: k.modo, web: !!k.web, depende_de: k.deps || [], prompt: k.prompt || '', regla: k.regla || '' })) })) }));
   app.get('/api/lm/ai-columns', requireAuth, w((req, uid) => valuesFor(pool, uid, req.query.scope_type, req.query.scope_id)));
   app.post('/api/lm/ai-columns', requireAuth, w((req, uid) => createColumn(pool, uid, req.body || {})));
   app.delete('/api/lm/ai-columns/:id', requireAuth, w(async (req, uid) => { await pool.query('DELETE FROM ai_columns WHERE id=$1 AND user_id=$2', [int(req.params.id, 0), uid]); return { ok: true }; }));
@@ -446,4 +493,4 @@ function mount(app, { pool, express, requireAuth, notify }) {
   app.get('/api/lm/contacts/find-emails/status', requireAuth, w((req, uid) => emailStatus(pool, uid, req.query)));
 }
 
-module.exports = { mount, init, CATS, SIGNALS, SIG, COLS, COL, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };
+module.exports = { mount, init, CATS, SIGNALS, SIG, COLS, COL, FLUJOS, FLUJO, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };
