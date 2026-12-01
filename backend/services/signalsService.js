@@ -382,7 +382,7 @@ async function findEmails(pool, uid, { sequence_id, ids, min_score, solo_sin_ema
   const minScore = Math.min(100, Math.max(0, int(min_score, 75))), solo = solo_sin_email !== false;
   let cids = (Array.isArray(ids) ? ids : []).map(Number).filter(Boolean);
   if (int(sequence_id, 0)) { const { rows } = await pool.query(`SELECT k.id FROM lm_contact_sequences cs JOIN lm_contacts k ON k.id=cs.contact_id WHERE cs.sequence_id=$1 AND cs.user_id=$2 ${solo ? "AND COALESCE(k.email,'')=''" : ''}`, [int(sequence_id, 0), uid]); cids = cids.concat(rows.map(r => r.id)); }
-  cids = [...new Set(cids)].slice(0, 1000);
+  cids = [...new Set(cids)].slice(0, 5000);
   if (!cids.length) return { total: 0, queued: 0, pending: 0, nota: 'No hay prospectos para buscar (todos ya tienen email).' };
   const { rows: ok } = await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND id = ANY($2::int[]) ${solo ? "AND COALESCE(email,'')=''" : ''}`, [uid, cids]);
   const { queueVerify } = require('./lmVerifyService'), q = queueVerify(pool, uid, ok.map(r => r.id), { minScore });
