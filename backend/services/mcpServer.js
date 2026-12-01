@@ -158,11 +158,13 @@ const PROMPTS = [
     texto: () => 'Llama a get_post_performance y get_profile y explícame en lenguaje simple: qué posts funcionaron, qué tienen en común (gancho, formato, día y hora), qué evitar y qué publicar a continuación. Si hay pocos datos, dilo claramente y dime qué resultados anotar en Nova para poder analizar mejor.' },
 ];
 
-const INSTRUCCIONES = 'Nova · Contenido de LinkedIn. Antes de escribir lee la voz con get_voice. Para saber qué funciona ahora usa search_inspiration y, si hay poco, busca en la web y guarda con save_inspiration (nunca inventes métricas). Crea siempre borradores con create_draft; programar (schedule_post) y publicar (publish_post) solo con confirmación explícita de la persona en la conversación. Escribe en el idioma de la voz de la persona.';
+const INSTRUCCIONES = 'Nova · Contenido de LinkedIn. Antes de escribir lee la voz con get_voice. Para saber qué funciona ahora usa search_inspiration y, si hay poco, busca en la web y guarda con save_inspiration (nunca inventes métricas). Crea siempre borradores con create_draft; programar (schedule_post) y publicar (publish_post) solo con confirmación explícita de la persona en la conversación. Escribe en el idioma de la voz de la persona.\n\nNova · Outreach. Empieza con outreach_overview. Señales: list_signal_agents → get_signal_targets → investiga cada cuenta en la web → report_signals (guarda también las que NO tuvieron señal; nunca inventes ni afirmes sin fuente). Columnas de IA: list_ai_columns → get_ai_column_pending → set_ai_column_values (si no hay dato, «Sin datos»). Emails: find_emails agrega solo los de confianza ≥ 75 % salvo que la persona pida otro valor; confirma antes de lanzar lotes grandes.';
 
 function mount(app, { pool, express, publicarPieza, insp, requireAuth }) {
   init(pool).catch(e => console.error('[mcp] init', e.message));
-  const tools = buildTools(pool, { publicarPieza, insp }), byName = Object.fromEntries(tools.map(t => [t.name, t]));
+  const outreach = require('./signalsMcp');
+  if (!PROMPTS.some(p => p.name === 'revisar_senales')) PROMPTS.push(...outreach.PROMPTS);
+  const tools = buildTools(pool, { publicarPieza, insp }).concat(outreach.buildTools(pool)), byName = Object.fromEntries(tools.map(t => [t.name, t]));
   const urlenc = express.urlencoded({ extended: false, limit: '64kb' });
   const cors = (req, res, next) => { res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id, Accept', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate' }); if (req.method === 'OPTIONS') return res.sendStatus(204); next(); };
   const RL = require('express-rate-limit');
@@ -278,7 +280,7 @@ function mount(app, { pool, express, publicarPieza, insp, requireAuth }) {
     const { id, method } = msg, p = msg.params || {};
     if (id === undefined) return null;   // notificación
     switch (method) {
-      case 'initialize': return ok(id, { protocolVersion: VERSIONES.includes(p.protocolVersion) ? p.protocolVersion : VERSIONES[0], capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: { name: 'nova-contenido', title: 'Nova · Contenido de LinkedIn', version: '1.0.0' }, instructions: INSTRUCCIONES });
+      case 'initialize': return ok(id, { protocolVersion: VERSIONES.includes(p.protocolVersion) ? p.protocolVersion : VERSIONES[0], capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: { name: 'nova-contenido', title: 'Nova · Contenido y Outreach', version: '1.1.0' }, instructions: INSTRUCCIONES });
       case 'ping': return ok(id, {});
       case 'tools/list': return ok(id, { tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations })) });
       case 'tools/call': {
@@ -310,7 +312,7 @@ function mount(app, { pool, express, publicarPieza, insp, requireAuth }) {
   // ── Para la pantalla de Nova: dirección del servidor y apps con acceso (se pueden revocar) ──
   app.get('/api/content/mcp', requireAuth, async (req, res) => {
     const { rows } = await pool.query(`SELECT id, client_name, created_at, last_used_at, expires_at FROM mcp_tokens WHERE user_id=$1 AND NOT revoked AND refresh_expires_at > NOW() ORDER BY id DESC`, [req.user.id]);
-    res.json({ url: API_BASE + '/mcp', apps: rows, herramientas: tools.map(t => ({ nombre: t.name, descripcion: t.description, escritura: !t.annotations.readOnlyHint })), guias: PROMPTS.map(p => ({ nombre: p.name, descripcion: p.description })) });
+    res.json({ url: API_BASE + '/mcp', apps: rows, herramientas: tools.map(t => ({ nombre: t.name, descripcion: t.description, escritura: !t.annotations.readOnlyHint, modulo: t.modulo || 'contenido' })), guias: PROMPTS.map(p => ({ nombre: p.name, descripcion: p.description, modulo: ['revisar_senales', 'enriquecer_columna', 'buscar_emails'].includes(p.name) ? 'outreach' : 'contenido' })) });
   });
   app.delete('/api/content/mcp/:id', requireAuth, async (req, res) => { await pool.query('UPDATE mcp_tokens SET revoked=TRUE WHERE id=$1 AND user_id=$2', [req.params.id, req.user.id]); res.json({ ok: true }); });
 }

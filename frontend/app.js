@@ -23507,6 +23507,7 @@ const LeadManagerModule = (() => {
     { k: 'companies',  l: 'Empresas',           g: 'Datos' },
     { k: 'contacts',   l: 'Contactos',          g: 'Datos' },
     { k: 'lists',      l: 'Listas',             g: 'Datos' },
+    { k: 'signals',    l: 'Señales',            g: 'Datos' },
     { k: 'x-datos',              l: 'Tabla de datos',       g: 'Datos', x: 1 },
     { k: 'reports',    l: 'Informes',           g: 'Análisis' },
     { k: 'deliverability', l: 'Entregabilidad', g: 'Análisis' },
@@ -23516,6 +23517,7 @@ const LeadManagerModule = (() => {
   ];
   const _NAV_ICON = {
     lists: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+    signals: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
     'x-cantera': '<path d="M12 2 3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
     'x-cantera-mesa': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
     'x-cantera-global': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -23831,13 +23833,14 @@ const LeadManagerModule = (() => {
     else if (_section === 'list-view') body.innerHTML = _vListView();
     else if (_section === 'contact-view') { body.innerHTML = _vContactPage(_contactView); _cpLoadMap(_contacts.find(x => x.id === _contactView)); }
     else if (_section === 'company-view') { body.innerHTML = _vCompanyPage(_companyView); }
+    else if (_section === 'signals') { body.innerHTML = '<div id="sg-host"></div>'; if (typeof SignalsModule !== 'undefined') SignalsModule.mount('sg-host'); }
     else if (_section === 'exclusions') body.innerHTML = _vExclusions();
     else if (_section === 'templates') body.innerHTML = _vTemplates();
     else if (_section === 'cmptpl') body.innerHTML = _vCmpTpl();
     else if (_section === 'linkedin') body.innerHTML = _vLinkedin();
     else if (_section === 'reports') { body.innerHTML = _vReports(); _repInitCharts(); }
     else if (_section === 'deliverability') body.innerHTML = _vDeliv();
-    else if (_section === 'settings') { body.innerHTML = _vSettings(); _countUp(); _mountCanteraCfg(); }
+    else if (_section === 'settings') { body.innerHTML = _vSettings(); _countUp(); _mountCanteraCfg(); if (typeof SignalsModule !== 'undefined') SignalsModule.mountConnect('sg-connect'); }
     else if (String(_section).startsWith('x-') && _canDatos()) _xMount(_section.slice(2));
     else body.innerHTML = _vPlaceholder(_section);
   }
@@ -26050,7 +26053,27 @@ const LeadManagerModule = (() => {
   const _isCo = () => _llMode === 'empresas';
   const _llLockK = () => (_isCo() ? 'nombre' : 'nombre_completo');
   // valor de una columna (estándar, variable importada del contacto «v:», dato de su empresa «co:» o variable de la empresa «cv:»)
+  // Columnas de IA de esta lista (se cargan una vez por secuencia): valores en _llAi.vals[colId][entidadId]
+  let _llAi = { seq: 0, cols: [], vals: {}, loading: false };
+  function _llAiLoad(id, force) {
+    if (!id || _llAi.loading || (!force && _llAi.seq === id)) return;
+    _llAi.loading = true;
+    apiFetch(`${API}/lm/ai-columns?scope_type=sequence&scope_id=${id}`).then(r => r.ok ? r.json() : { columnas: [], valores: {} }).then(d => {
+      _llAi = { seq: id, cols: d.columnas || [], vals: d.valores || {}, loading: false };
+      if ((_llAi.cols || []).length && _section === 'sequence' && _activeSeq === id) { const vis = _llCols(); _llAi.cols.forEach(c => { const k = 'ai:' + c.id; if (!(_llSeenAi()[k])) { vis.add(k); _llSeenAi(k); } }); _llSaveCols(vis); _llRepaint(); }
+    }).catch(() => { _llAi = { seq: id, cols: [], vals: {}, loading: false }; });
+  }
+  function _llSeenAi(add) { let o = {}; try { o = JSON.parse(localStorage.getItem('lm_ll_seen_ai') || '{}') || {}; } catch (_) {} if (add) { o[add] = 1; try { localStorage.setItem('lm_ll_seen_ai', JSON.stringify(o)); } catch (_) {} } return o; }
+  function _llAiCols() { return _llAi.seq === _activeSeq ? (_llAi.cols || []).map(c => ({ k: 'ai:' + c.id, l: '✨ ' + c.nombre, aicol: true })) : []; }
+  function _llAiVal(r, k) {
+    const id = k.slice(3), col = (_llAi.cols || []).find(c => String(c.id) === id); if (!col) return '';
+    const v = ((_llAi.vals || {})[id] || {})[col.entidad === 'empresa' ? ((r.co || {}).id || (r.c || {}).company_id) : r.cid];
+    return v == null ? '' : (typeof v === 'object' ? v.v : v);
+  }
+  function llAiCols() { if (typeof SignalsModule !== 'undefined') SignalsModule.openColumns(_activeSeq, () => _llAiLoad(_activeSeq, true)); }
+  function _llAiOffer(n) { setTimeout(() => showBanner(`${n} prospecto${n === 1 ? '' : 's'} en la lista. ¿Quieres limpiarlos y enriquecerlos?`, 'info', { ms: 12000, action: { label: 'Columnas de IA', fn: () => llAiCols() } }), 700); }
   function _llVal(r, k) {
+    if (k.startsWith('ai:')) return _llAiVal(r, k);
     if (k.startsWith('v:')) return (r.vars || {})[k.slice(2)];
     if (k.startsWith('co:')) return (r.co || {})[k.slice(3)];
     if (k.startsWith('cv:')) return ((r.co || {}).raw || {})[k.slice(3)];
@@ -26065,7 +26088,7 @@ const LeadManagerModule = (() => {
     }
     const vk = new Set(), ck = new Set();
     rows.forEach(r => { Object.keys(r.vars || {}).forEach(k => { if (String(r.vars[k] == null ? '' : r.vars[k]).trim()) vk.add(k); }); const rw = (r.co || {}).raw || {}; Object.keys(rw).forEach(k => { if (String(rw[k] == null ? '' : rw[k]).trim()) ck.add(k); }); });
-    return _LL_COLS.concat(_LL_EXTRA, [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })), [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'cv:' + k, l: 'Empresa · ' + k, varcol: true })));
+    return _LL_COLS.concat(_LL_EXTRA, [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })), [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'cv:' + k, l: 'Empresa · ' + k, varcol: true }))).concat(_llAiCols());
   }
   function _llOrder() { try { const v = JSON.parse(localStorage.getItem(_isCo() ? 'lm_llc_order' : 'lm_ll_order') || 'null'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
   function _llAllOrdered(rows) {
@@ -26237,6 +26260,7 @@ const LeadManagerModule = (() => {
     const allc = _llAllOrdered(rows), cols = allc.filter(c => vis.has(c.k)), hidden = allc.filter(c => !vis.has(c.k));
     const pages = Math.max(1, Math.ceil(all.length / _LL_PAGE)); if (_llPage >= pages) _llPage = pages - 1;
     const view = all.slice(_llPage * _LL_PAGE, (_llPage + 1) * _LL_PAGE);
+    _llAiLoad(id);
     const sinEmail = rows.filter(r => !r.email).length, nSel = _llSel.size;
     const allSel = !isE && view.length && view.every(r => _llSel.has(r.cid));
     const enrN = nSel || rows.length;
@@ -26324,6 +26348,7 @@ const LeadManagerModule = (() => {
   function llBanner() { _llFBanner = false; _llRepaint(); }
   function llSelToggle(cid, on) { if (on) _llSel.add(cid); else _llSel.delete(cid); _llRepaint(); }
   function llSelClear() { _llSel.clear(); _llRepaint(); }
+  function llSeqId() { return _activeSeq; }
   function llSelAll() { _llFiltered(_activeSeq, _llRows(_activeSeq)).forEach(r => _llSel.add(r.cid)); _llRepaint(); }   // todos los de la lista (con filtros y búsqueda), de todas las páginas
   function llSelPage(on) {
     const all = _llFiltered(_activeSeq, _llRows(_activeSeq)), view = all.slice(_llPage * _LL_PAGE, (_llPage + 1) * _LL_PAGE);
@@ -26345,7 +26370,7 @@ const LeadManagerModule = (() => {
     const id = _activeSeq, big = (ic, t, js) => `<button class="ll-card" onclick="document.getElementById('sed-pop')?.remove();${js}">${_llI(ic, 20)}<span>${t}</span></button>`;
     _llPop(ev, `<div class="ll-cards">${big('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>', 'Importar CSV', `LeadManagerModule.openImport('contacts',true,${id})`)}${big('<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>', 'CRM', `LeadManagerModule.seqEnrolOpen(${id})`)}${big('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 'Buscar', "LeadManagerModule.llGoBase()")}</div>
       <div class="sed-pop__g">Buscando prospectos</div>
-      ${_llMI('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>', 'Agentes de señales', '', { off: true, badge: 'Próximamente' })}
+      ${_llMI('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>', 'Agentes de señales', "SignalsModule.nuevo(null,{secuencia_id:" + id + "})")}
       ${_llMI('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>', 'Buscar en la base de datos de prospectos', "LeadManagerModule.llGoBase()")}
       ${_llMI('<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/>', 'Extraer de una búsqueda de LinkedIn', '', { off: true, badge: 'Próximamente' })}
       <div class="sed-pop__g">Importar tus prospectos</div>
@@ -26387,9 +26412,11 @@ const LeadManagerModule = (() => {
   function llEnrichMenu(ev) {
     const nFind = _llIds('find').length, nVer = _llIds('verify').length;
     _llPop(ev, `${_llMI('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>', 'Encontrar números de teléfono', '', { off: true, badge: 'Próximamente' })}
-      ${_llMI('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>', 'Encontrar emails verificados', "LeadManagerModule.llEnrich('find')", { n: nFind })}
+      ${_llMI('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>', 'Encontrar emails (confianza ≥ 75 %)', "LeadManagerModule.llEnrich('find')", { n: nFind })}
       ${_llMI('<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/>', 'Encontrar perfiles de LinkedIn y enriquecer', '', { off: true, badge: 'Próximamente' })}
       ${_llMI('<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>', 'Verificar los emails principales', "LeadManagerModule.llEnrich('verify')", { n: nVer })}
+      ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Columnas de IA: limpiar y enriquecer', 'LeadManagerModule.llAiCols()')}
+      ${_llMI('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>', 'Agente de señales para esta lista', "SignalsModule.nuevo(null,{secuencia_id:LeadManagerModule.llSeqId()})")}
       ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Usar IA', 'LeadManagerModule.llAiOne()')}
       ${_llMI('<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>', 'Estadísticas de enriquecimiento', 'LeadManagerModule.llStats()')}`, 360, 'right');
   }
@@ -26397,10 +26424,12 @@ const LeadManagerModule = (() => {
     const ids = _llIds(kind);
     if (!ids.length) { showBanner(kind === 'find' ? 'Todos los prospectos ya tienen email.' : 'No hay emails por verificar.', 'info'); return; }
     try {
-      const r = await apiFetch(`${API}/lm/contacts/verify-email`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids.slice(0, 500) }) });
+      const find = kind === 'find';
+      const r = await apiFetch(find ? `${API}/lm/contacts/find-emails` : `${API}/lm/contacts/verify-email`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(find ? { ids: ids.slice(0, 5000), min_score: 75 } : { ids: ids.slice(0, 500) }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
-      showBanner(`${d.queued} prospecto${d.queued === 1 ? '' : 's'} en cola: Nova ${kind === 'find' ? 'busca y verifica' : 'verifica'} los emails. Los resultados aparecen solos en unos minutos.`, 'success');
-      [15000, 45000, 120000].forEach(ms => setTimeout(async () => { if (_section === 'sequence' && _seqStage === 'lista') { await load(); _renderBody(); } }, ms));
+      const n = find ? (d.total != null ? d.total : d.queued) : d.queued;
+      showBanner(find ? `${n} prospecto${n === 1 ? '' : 's'} en cola: Nova busca sus emails y solo agrega los de confianza 75 % o más. Los resultados aparecen solos.` : `${d.queued} prospecto${d.queued === 1 ? '' : 's'} en cola: Nova verifica los emails. Los resultados aparecen solos en unos minutos.`, 'success');
+      [15000, 45000, 120000, 300000].forEach(ms => setTimeout(async () => { if (_section === 'sequence' && _seqStage === 'lista') { await load(); _renderBody(); } }, ms));
     } catch (e) { showBanner('No se pudo enviar: ' + e.message, 'error'); }
   }
   async function llFindEmail(cid) {
@@ -26595,7 +26624,7 @@ const LeadManagerModule = (() => {
     const id = _activeSeq;
     const r = await apiFetch(`${API}/lm/contacts/add-to-sequence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_ids: ids, sequence_id: id }) });
     const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Error');
-    _seqContacts = null; await load(); await _seqLoadContacts(id); return d;
+    _seqContacts = null; await load(); await _seqLoadContacts(id); if ((d.added != null ? d.added : ids.length) > 0) _llAiOffer(d.added != null ? d.added : ids.length); return d;
   }
   async function llFromSeq() {
     const id = _activeSeq, list = (_sequences || []).filter(x => x.id !== id).sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -38254,6 +38283,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <div class="cp-card" id="lm-set-cantera"><div class="cp-card__t">Cantera · motores de investigación y claves de IA</div><div id="lm-set-cantera-body"></div></div>
       <div class="cp-card"><div class="cp-card__t">${NI('zap')} Envío automático (Gmail)</div><div id="lm-send-cfg">${_sendCfg ? _sendCfgHtml() : '<div class="cp-empty2" style="padding:14px">Cargando configuración…</div>'}</div></div>
       <div class="cp-card"><div class="cp-card__t">${NI('sparkles')} Personalización con IA (Fable 5 · Haiku)</div><div id="lm-ai-cfg">${_aiCfg ? _aiCfgHtml() : '<div class="cp-empty2" style="padding:14px">Cargando…</div>'}</div></div>
+      <div class="cp-card"><div class="cp-card__t">${NI('sparkles')} Conectar Claude (MCP de Outreach)</div><div id="sg-connect"></div></div>
       <div class="cp-card"><div class="cp-card__t">Integraciones</div><div class="set-integr">
         <div class="set-integr-row"><div class="set-integr-i"><b>LinkedIn</b><span>Aceptación/respuesta se marcan manualmente (sin API oficial).</span></div><span class="set-badge set-badge--manual">Manual</span></div>
       </div></div>`;
@@ -46232,7 +46262,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    ccEmailModo, ccLiModo, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccVacToggle, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    ccEmailModo, ccLiModo, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccVacToggle, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, seqCompleteEmailApprove, seqNoEmailNav,

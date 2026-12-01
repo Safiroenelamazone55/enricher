@@ -15104,6 +15104,7 @@ require('./services/proposalRoutes').mount(app, { pool, requireAuth });
 require('./services/watchdog').mount(app, { pool, requireAuth });
 require('./services/contentRoutes').mount(app, { pool, requireAuth, express });
 require('./services/contentSocial').mount(app, { pool, requireAuth });
+require('./services/signalsService').mount(app, { pool, express, requireAuth });   // agentes de señales + columnas de IA + buscar emails con confianza mínima (Outreach)
 const _contentInsp = require('./services/contentInsp'); _contentInsp.mount(app, { pool, requireAuth });   // «Mi voz», biblioteca de inspiración y ganchos
 require('./services/mcpServer').mount(app, { pool, express, requireAuth, publicarPieza: require('./services/contentSocial').publicarPieza, insp: _contentInsp });   // servidor MCP (Claude/ChatGPT/Cursor ↔ tu LinkedIn)
 require('./services/emailHints').mount(app, { pool, requireAuth });

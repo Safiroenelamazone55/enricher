@@ -20,13 +20,13 @@ let _working = false;
 
 function queueSize() { return _queue.length + (_working ? 1 : 0); }
 
-function queueVerify(pool, userId, contactIds) {
+function queueVerify(pool, userId, contactIds, opts) {
   let added = 0;
   for (const id of contactIds) {
     const cid = Number(id);
     if (!cid || _queued.has(cid)) continue;
     _queued.add(cid);
-    _queue.push({ userId, contactId: cid });
+    _queue.push({ userId, contactId: cid, opts: opts || {} });
     added++;
   }
   if (added && !_working) _drain(pool).catch(e => console.warn('[lm-verify] drain:', e.message));
@@ -37,8 +37,8 @@ async function _drain(pool) {
   _working = true;
   try {
     while (_queue.length) {
-      const { userId, contactId } = _queue.shift();
-      try { await _verifyOne(pool, userId, contactId); }
+      const { userId, contactId, opts } = _queue.shift();
+      try { await _verifyOne(pool, userId, contactId, opts); }
       catch (e) { console.warn(`[lm-verify] contacto ${contactId}:`, e.message); }
       finally { _queued.delete(contactId); }
     }
@@ -48,7 +48,7 @@ async function _drain(pool) {
 // Ventana de reuso de intentos SMTP: dentro de estos días NO se re-sondea el mismo email.
 const ATTEMPT_TTL_DAYS = 7;
 
-async function _verifyOne(pool, userId, contactId) {
+async function _verifyOne(pool, userId, contactId, opts) {
   const { rows: [c] } = await pool.query(`
     SELECT k.id, k.user_id, k.nombre, k.apellido, k.email, k.email_status, k.empresa_nombre, k.linkedin,
            co.dominio, co.website, co.nombre AS company_nombre
@@ -109,6 +109,15 @@ async function _verifyOne(pool, userId, contactId) {
     const status = result.isCatchAll ? 'catch-all'
                  : (result.confidence === 'high' ? 'valid' : 'risky');
     const score  = result.topCandidates?.[0]?.score ?? (result.confidence === 'high' ? 85 : 60);
+    // Confianza mínima pedida (p. ej. 75): por debajo NO se agrega el email; queda guardado como candidato para revisarlo a mano.
+    if (opts && opts.minScore && Math.round(score) < opts.minScore) {
+      await pool.query(
+        `UPDATE lm_contacts SET email_status='unknown', email_score=$1, email_verified_at=NOW(), raw = jsonb_set(COALESCE(raw,'{}'::jsonb), '{email_candidato}', $2::jsonb), updated_at=NOW() WHERE id=$3`,
+        [Math.round(score), JSON.stringify({ email: best, score: Math.round(score), status }), contactId]
+      );
+      console.log(`[lm-verify] candidato ${best} para ${c.nombre} ${c.apellido} descartado: ${Math.round(score)} < ${opts.minScore}`);
+      return;
+    }
     await pool.query(
       `UPDATE lm_contacts SET email=$1, email_status=$2, email_score=$3,
               email_verified_at=NOW(), fuente='enricher', updated_at=NOW() WHERE id=$4`,
