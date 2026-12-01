@@ -19,7 +19,7 @@ const DEFAULTS = {
   },
   tracking: { aperturas: true, clics: true, respuestas: true },
   remitentes: { modo: 'equilibrado' },
-  planificacion: { li_modo: 'asistido', li_plan: 'gratis', lanzamiento_auto: false, dias: [1, 2, 3, 4, 5], cada_min: 5, zona: '', fecha_fin: '', al_finalizar: 'terminar', vacaciones_pais: '', vacaciones: [] },
+  planificacion: { email_modo: 'manual', li_modo: 'asistido', li_plan: 'gratis', li_detectar: true, lanzamiento_auto: false, dias: [1, 2, 3, 4, 5], cada_min: 5, zona: '', fecha_fin: '', al_finalizar: 'terminar', vacaciones_pais: '', vacaciones: [] },
   general: { etiquetas: [], compartir: false, baja: 'email', enlace_baja: true },
 };
 const PROGRESOS = ['continuar', 'pausar', 'finalizar'];
@@ -49,6 +49,8 @@ function sanear(c) {
   if (!['terminar', 'pausar'].includes(p.al_finalizar)) p.al_finalizar = 'terminar';
   if (!['manual', 'asistido', 'auto'].includes(p.li_modo)) p.li_modo = 'asistido';
   if (!['gratis', 'premium'].includes(p.li_plan)) p.li_plan = 'gratis';
+  if (!['manual', 'preaprobado', 'auto', 'mixto'].includes(p.email_modo)) p.email_modo = 'manual';
+  p.li_detectar = p.li_detectar !== false;   // detectar aceptaciones y respuestas de LinkedIn con la extensión (encendido por defecto, en cualquier modo)
   { const { CALENDARS } = require('./holidays');
     if (!CALENDARS[p.vacaciones_pais]) { p.vacaciones_pais = ''; p.vacaciones = []; }
     else { const validas = new Set(CALENDARS[p.vacaciones_pais].feriados.map(h => h.k)); p.vacaciones = [...new Set((p.vacaciones || []).filter(k => validas.has(k)))]; } }
@@ -161,6 +163,17 @@ async function tickFin(pool) {
   } catch (e) { console.error('[campaignConfig] fin', e.message); }
 }
 
+// Modo de envío por canal de una campaña, a partir de sus secuencias: si todas coinciden ese modo; si no, «mixto».
+const uno = arr => { const u = [...new Set(arr)]; return u.length === 1 ? u[0] : (u.length ? 'mixto' : null); };
+const modoEmail = seqs => uno((seqs || []).map(q => ['auto', 'preaprobado'].includes(q.send_mode) ? q.send_mode : 'manual')) || 'manual';
+const modoLi = seqs => uno((seqs || []).map(q => q.linkedin_auto ? (q.li_modo === 'auto' ? 'auto' : 'asistido') : 'manual')) || 'manual';
+// Tope diario de un buzón en una fecha: límite propio o calentamiento semanal (misma regla que el motor de envío). 0 = sin tope.
+function capBuzon(mb, hoy) {
+  if (mb.daily_limit > 0) return mb.daily_limit;
+  if (mb.ramp_on && mb.ramp_started_on) { const wk = Math.floor(Math.max((Date.parse(hoy) - Date.parse(mb.ramp_started_on)) / 864e5, 0) / 7); return Math.min(mb.ramp_target, mb.ramp_start + mb.ramp_step * wk); }
+  return 0;
+}
+
 function mount(app, { pool, requireAuth }) {
   ensure(pool).catch(e => console.error('[campaignConfig] esquema', e.message));
   setInterval(() => tickFin(pool), 30 * 60 * 1000).unref();
@@ -185,6 +198,16 @@ function mount(app, { pool, requireAuth }) {
     } catch (e) { console.error('[campaignConfig] senders', e.message); res.status(500).json({ error: 'No se pudieron cargar los remitentes' }); }
   });
 
+  app.get('/api/outbound-clients/:id/modos', requireAuth, async (req, res) => {
+    try {
+      const uid = req.workspaceOwnerId, cid = parseInt(req.params.id, 10) || 0;
+      const { rows: cs } = await pool.query(`SELECT id, nombre, estado, config FROM campaigns WHERE user_id=$1 AND outbound_client_id=$2 AND estado <> 'archivada' ORDER BY id DESC`, [uid, cid]);
+      if (!cs.length) return res.json({ campanas: [] });
+      const { rows: sq } = await pool.query(`SELECT campaign_id, send_mode, linkedin_auto, li_modo FROM sequences WHERE user_id=$1 AND campaign_id = ANY($2::int[])`, [uid, cs.map(c => c.id)]);
+      res.json({ campanas: cs.map(c => { const q = sq.filter(x => x.campaign_id === c.id); return { id: c.id, nombre: c.nombre, estado: c.estado, n_seq: q.length, email_modo: modoEmail(q), li_modo: modoLi(q), li_detectar: !(isObj(c.config) && isObj(c.config.planificacion) && c.config.planificacion.li_detectar === false) }; }) });
+    } catch (e) { console.error('[campaignConfig] modos', e.message); res.status(500).json({ error: 'No se pudieron cargar los modos' }); }
+  });
+
   app.get('/api/campaigns/:id/config', requireAuth, async (req, res) => {
     try {
       const c = await cargar(req, res); if (!c) return;
@@ -192,14 +215,20 @@ function mount(app, { pool, requireAuth }) {
       const cfg = sanear(merge(DEFAULTS, isObj(c.config) ? c.config : {}));
       const { rows: sel } = await pool.query(`SELECT tipo, ref_id, activo FROM campaign_senders WHERE campaign_id=$1`, [c.id]);
       const elegido = (tipo, id) => { if (!sel.length) return true; const r = sel.find(x => x.tipo === tipo && x.ref_id === id); return r ? r.activo : false; };
-      const { rows: em } = await pool.query(`SELECT id, email, provider, estado FROM lm_mailboxes WHERE user_id=$1 AND outbound_client_id=$2 ORDER BY id`, [uid, cid]);
+      const { rows: em } = await pool.query(`SELECT id, email, provider, estado, daily_limit, ramp_on, ramp_started_on::text AS ramp_started_on, ramp_start, ramp_step, ramp_target FROM lm_mailboxes WHERE user_id=$1 AND outbound_client_id=$2 ORDER BY id`, [uid, cid]);
       const { rows: wa } = await pool.query(`SELECT w.id, w.nombre, w.numero, w.estado FROM wa_connections w WHERE w.user_id=$1 AND w.archivada_at IS NULL AND (w.outbound_client_id=$2 OR EXISTS (SELECT 1 FROM wa_connection_clients x WHERE x.connection_id=w.id AND x.outbound_client_id=$2)) ORDER BY w.id`, [uid, cid]).catch(() => ({ rows: [] }));
-      const { rows: li } = await pool.query(`SELECT id, nombre, li_slug, estado, modo, plan, ultimo_visto FROM li_accounts WHERE user_id=$1 AND outbound_client_id=$2 ORDER BY id`, [uid, cid]).catch(() => ({ rows: [] }));
+      const { rows: li } = await pool.query(`SELECT id, nombre, li_slug, estado, modo, plan, ultimo_visto, inv_dia, inv_semana, msg_dia, vis_dia, inmail_dia, total_dia, ramp_activo FROM li_accounts WHERE user_id=$1 AND outbound_client_id=$2 ORDER BY id`, [uid, cid]).catch(() => ({ rows: [] }));
       const { rows: ws } = await pool.query(`SELECT window_start, window_end, send_weekends, timezone, track_opens, track_clicks FROM lm_send_settings WHERE user_id=$1`, [uid]);
       const { rows: seqs } = await pool.query(`SELECT s.id, s.nombre, s.estado, s.send_days, s.timezone, s.send_interval_min, s.send_mode, s.linkedin_auto, s.li_modo, s.li_plan, s.track_opens, s.track_clicks, (SELECT COUNT(*)::int FROM lm_contact_sequences x WHERE x.sequence_id=s.id AND x.estado='activo') AS activos FROM sequences s WHERE s.campaign_id=$1 AND s.user_id=$2 ORDER BY s.id`, [c.id, uid]);
+      // Envíos de hoy: por buzón (email) y por cuenta (LinkedIn), para ver cuánto del tope diario se ha usado
+      const tzWs = (ws[0] && ws[0].timezone) || 'America/Lima', hoyWs = new Intl.DateTimeFormat('en-CA', { timeZone: tzWs }).format(new Date());
+      const envHoy = {}, liHoy = {};
+      if (em.length) (await pool.query(`SELECT mailbox_id, COUNT(*)::int AS n FROM lm_messages WHERE user_id=$1 AND mailbox_id = ANY($2::int[]) AND estado IN ('sent','replied','bounced') AND (sent_at AT TIME ZONE $3)::date = (NOW() AT TIME ZONE $3)::date GROUP BY mailbox_id`, [uid, em.map(x => x.id), tzWs]).catch(() => ({ rows: [] }))).rows.forEach(r => { envHoy[r.mailbox_id] = r.n; });
+      if (li.length) (await pool.query(`SELECT x.account_id, COUNT(*)::int AS n FROM li_actions x JOIN li_accounts a ON a.id = x.account_id WHERE x.account_id = ANY($1::int[]) AND x.estado='done' AND x.done_at >= ((NOW() AT TIME ZONE a.tz)::date::timestamp AT TIME ZONE a.tz) GROUP BY x.account_id`, [li.map(x => x.id)]).catch(() => ({ rows: [] }))).rows.forEach(r => { liHoy[r.account_id] = r.n; });
+      cfg.planificacion.email_modo = modoEmail(seqs);   // el modo real sale de las secuencias de la campaña
       // Campaña sin configuración guardada: se parte de lo que YA tienen sus secuencias (así guardar sin tocar nada no cambia el comportamiento actual)
       { const guard = isObj(c.config) && isObj(c.config.planificacion) && c.config.planificacion.li_modo; const q0 = seqs[0];
-        if (!guard && q0) cfg.planificacion.li_modo = q0.linkedin_auto ? (q0.li_modo === 'auto' ? 'auto' : 'asistido') : 'manual';
+        if (!guard && q0) cfg.planificacion.li_modo = modoLi(seqs) === 'mixto' ? (q0.linkedin_auto ? (q0.li_modo === 'auto' ? 'auto' : 'asistido') : 'manual') : modoLi(seqs);
         if (!(isObj(c.config) && isObj(c.config.planificacion) && c.config.planificacion.li_plan) && q0) cfg.planificacion.li_plan = q0.li_plan === 'premium' ? 'premium' : 'gratis'; }
       if (!(isObj(c.config) && c.config.guardada)) {
         const q0 = seqs[0];
@@ -214,11 +243,11 @@ function mount(app, { pool, requireAuth }) {
       res.json({
         campana: { id: c.id, nombre: c.nombre, outbound_client_id: c.outbound_client_id, estado: c.estado }, config: cfg, guardada: !!(isObj(c.config) && c.config.guardada),
         remitentes: {
-          email: em.map(x => ({ id: x.id, email: x.email, proveedor: x.provider, estado: x.estado, activo: elegido('email', x.id) })),
+          email: em.map(x => ({ id: x.id, email: x.email, proveedor: x.provider, estado: x.estado, activo: elegido('email', x.id), limite: x.daily_limit || 0, cap_hoy: capBuzon(x, hoyWs), calentamiento: !!x.ramp_on && !(x.daily_limit > 0), enviados_hoy: envHoy[x.id] || 0 })),
           whatsapp: wa.map(x => ({ id: x.id, nombre: x.nombre, numero: x.numero, estado: x.estado, activo: elegido('whatsapp', x.id) })),
-          linkedin: li.map(x => ({ id: x.id, nombre: x.nombre, slug: x.li_slug, estado: x.estado, modo: x.modo, plan: x.plan, conectada: !!(x.ultimo_visto && Date.now() - new Date(x.ultimo_visto) < 300000), activo: elegido('linkedin', x.id) })),
+          linkedin: li.map(x => ({ id: x.id, nombre: x.nombre, slug: x.li_slug, estado: x.estado, modo: x.modo, plan: x.plan, conectada: !!(x.ultimo_visto && Date.now() - new Date(x.ultimo_visto) < 300000), activo: elegido('linkedin', x.id), topes: { inv: x.inv_dia, inv_sem: x.inv_semana, msg: x.msg_dia, vis: x.vis_dia, inmail: x.inmail_dia, total: x.total_dia }, calentamiento: !!x.ramp_activo, hechas_hoy: liHoy[x.id] || 0 })),
         },
-        global: ws[0] || {}, secuencias: seqs,
+        global: ws[0] || {}, secuencias: seqs, modo_li_real: modoLi(seqs), modo_email_real: modoEmail(seqs),
       });
     } catch (e) { console.error('[campaignConfig] GET', e.message); res.status(500).json({ error: 'No se pudo cargar la configuración' }); }
   });
@@ -237,6 +266,10 @@ function mount(app, { pool, requireAuth }) {
           WHERE campaign_id=$1 AND user_id=$2 AND ($8::int[] IS NULL OR id = ANY($8::int[]))`,
         [c.id, uid, maskDe(cfg.planificacion.dias), cfg.planificacion.cada_min, cfg.planificacion.zona, cfg.tracking.aperturas, cfg.tracking.clics,
           Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null]);
+      if (b.aplicar_email_modo === true && ['manual', 'preaprobado', 'auto'].includes(cfg.planificacion.email_modo)) {
+        await cx.query(`UPDATE sequences SET send_mode=$3, updated_at=NOW() WHERE campaign_id=$1 AND user_id=$2 AND ($4::int[] IS NULL OR id = ANY($4::int[]))`,
+          [c.id, uid, cfg.planificacion.email_modo, Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null]);
+      }
       await cx.query(`UPDATE sequences SET linkedin_auto=($3 <> 'manual'), li_modo=CASE WHEN $3='auto' THEN 'auto' ELSE 'asistido' END, li_plan=$4 WHERE campaign_id=$1 AND user_id=$2`, [c.id, uid, cfg.planificacion.li_modo, cfg.planificacion.li_plan]);
       if (Array.isArray(b.remitentes)) {
         await cx.query(`DELETE FROM campaign_senders WHERE campaign_id=$1`, [c.id]);

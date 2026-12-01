@@ -497,7 +497,11 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       await pool.query(`UPDATE lm_contact_sequences SET estado='terminado', paused_reason='' WHERE estado='pausado' AND paused_reason='esperando_aceptacion' AND paso_date < CURRENT_DATE - 21`);
       // (1) Lecturas de detección, solo en cuentas conectadas y activas, y solo si hay algo que esperar
       const { rows: cuentas } = await pool.query(`SELECT * FROM li_accounts WHERE estado='activa' AND ultimo_visto > NOW() - INTERVAL '10 minutes'`);
+      // Clientes que apagaron «Detectar aceptaciones y respuestas» en TODAS sus campañas vigentes (la detección va por cuenta, no por modo de ejecución)
+      const { rows: sinDet } = await pool.query(`SELECT outbound_client_id FROM campaigns WHERE outbound_client_id IS NOT NULL AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`);
+      const sinDetSet = new Set(sinDet.map(r => r.outbound_client_id));
       for (const a of cuentas) {
+        if (a.outbound_client_id && sinDetSet.has(a.outbound_client_id)) continue;
         for (const t of CHEQUEOS) {
           // Las lecturas de control (conexiones, bandeja, notificaciones) tampoco van a intervalos fijos: pasado el 70 % del período se
           // dispara con una probabilidad por minuto, así llegan en momentos distintos cada vez.
