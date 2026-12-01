@@ -46679,6 +46679,58 @@ const SlackChat = (() => {
   function _totalNoLeidos() {
     return Object.entries(_noLeidos).reduce((a, [id, n]) => a + (_mutes.has(id) ? 0 : (+n || 0)), 0);
   }
+  // ── «Visto» automático + avisos en vivo ──
+  // Abrir una conversación y MIRARLA (ventana en primer plano) la da por leída al ~1 s: los contadores bajan solos, sin tener que hacer clic en el cuadro de escribir.
+  // El divisor rojo «N mensajes nuevos» se queda para saber dónde empezaban. Un «marcar no leído» a mano NO se deshace solo.
+  let _vistoT = null;
+  const _chatVisible = () => { const b = $$('chat-messages'); return !!(b && b.offsetParent !== null); };
+  const _mirando = () => !document.hidden && document.hasFocus() && _chatVisible();
+  function _programarVisto() {
+    clearTimeout(_vistoT);
+    if (!_canal || _marcadoNL[_canal.id] || !_noLeidos[_canal.id]) return;
+    _vistoT = setTimeout(() => { if (_mirando()) marcarVisto(); }, 1200);
+  }
+  function marcarVisto() {
+    if (!_canal || _marcadoNL[_canal.id] || !_noLeidos[_canal.id]) return;
+    const canalId = _canal.id, ws = _wsAct;
+    delete _noLeidos[canalId];
+    _nlPorWs[ws] = _totalNoLeidos(); _riel(); _pintarBadgeHeader(); _pintaCanales();
+    try { if (typeof NovaToast !== 'undefined' && NovaToast.cerrar) NovaToast.cerrar(`slack:${ws}:${canalId}`); } catch (_) {}
+    apiFetch(`${API}/slack/workspaces/${ws}/canales/${canalId}/leido`, { method: 'POST' }).catch(() => {});   // el servidor avisa a tus otras ventanas
+  }
+  window.addEventListener('focus', () => _programarVisto());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) _programarVisto(); });
+  // Mensaje nuevo (aviso en vivo del servidor). Suma al contador al instante; devuelve false si ya lo estás viendo (entonces no hace falta burbuja).
+  function recibido(n) {
+    const mismo = String(n.ws) === String(_wsAct);
+    if (mismo) { _noLeidos[n.canal] = (_noLeidos[n.canal] || 0) + 1; if (n.ts) _actividad[n.canal] = n.ts; _nlPorWs[n.ws] = _totalNoLeidos(); }
+    else _nlPorWs[n.ws] = (_nlPorWs[n.ws] || 0) + 1;
+    _riel(); _pintarBadgeHeader(); if (mismo) _pintaCanales();
+    if (mismo && _canal && _canal.id === n.canal && _mirando()) { _refrescarCanal(); _programarVisto(); return false; }
+    return true;
+  }
+  // Otra ventana (o tu celular vía Nova) leyó esta conversación: aquí también deja de contar y se quita su burbuja.
+  function syncLeido(n) {
+    try { if (typeof NovaToast !== 'undefined' && NovaToast.cerrar) NovaToast.cerrar(`slack:${n.ws}:${n.canal}`); } catch (_) {}
+    if (String(n.ws) === String(_wsAct)) {
+      if (!_noLeidos[n.canal] && !_marcadoNL[n.canal]) return;
+      delete _noLeidos[n.canal]; delete _marcadoNL[n.canal];
+      _nlPorWs[n.ws] = _totalNoLeidos(); _riel(); _pintarBadgeHeader(); _pintaCanales();
+    } else _refrescarNoLeidos();
+  }
+  // Clic en una burbuja: abre el chat en esa conversación (cambiando de Slack y de sección si hace falta).
+  async function irAConv(ws, canal) {
+    try { if (typeof RChatPanel !== 'undefined' && !RChatPanel.isFullChatOpen()) RChatPanel.openFullChat(); } catch (_) {}
+    for (let i = 0; i < 50 && !$$('chat-messages'); i++) await new Promise(r => setTimeout(r, 100));
+    const listo = () => String(_wsAct) === String(ws) && _canales.length;
+    for (let i = 0; i < 30 && !listo(); i++) { if (i === 8 && !_ws.length) await load(); await new Promise(r => setTimeout(r, 150)); }
+    if (!listo()) await irA(ws);
+    const c = _canales.find(x => x.id === canal); if (!c) return;
+    const dm = !!(c.is_im || c.is_mpim);
+    if ((_seccion === 'canales' || _seccion === 'directos') && ((_seccion === 'directos') !== dm)) { _seccion = dm ? 'directos' : 'canales'; try { localStorage.setItem('slk_sec', _seccion); } catch (_) {} _riel(); }
+    abrir(canal);
+  }
+
   // Reaplica los "no leído" manuales sobre lo que devuelve el sondeo de Slack.
   function _fusionaSticky() { Object.keys(_marcadoNL).forEach(id => { _noLeidos[id] = Math.max(1, _noLeidos[id] || 0); }); }
 
@@ -46730,6 +46782,7 @@ const SlackChat = (() => {
     }));
     _riel();
     _pintarBadgeHeader();
+    _programarVisto();
   }
 
   function _vacio() {
@@ -47365,6 +47418,7 @@ const SlackChat = (() => {
       const box = document.getElementById('chat-messages');
       const alFinal = box ? (box.scrollHeight - box.scrollTop - box.clientHeight < 60) : true;
       _pinta(d.mensajes, false, !alFinal);
+      _programarVisto();
     } catch (_) {}
   }
 
@@ -47511,6 +47565,7 @@ const SlackChat = (() => {
       _ultimoTs = (d.mensajes || [])[0]?.ts || null;
       _pinta(d.mensajes || []);
       _arrancarSondeo();
+      _programarVisto();   // si la estás mirando, se da por leída
     } catch (e) {
       if (box) box.innerHTML = `<div class="chat-ch-empty">${esc(e.message)}</div>`;
     }
@@ -48989,7 +49044,7 @@ const SlackChat = (() => {
     setTimeout(async () => { try { await load(); await irA(_E.ws); await abrir(_E.canal); } catch (_) {} }, 450);
   }
 
-  return { wsMenu, embedMas, embedFmt, embedEmoji, embedMencion, embedReunion, embedAdjuntar, embedPaste, embedMic, embedQuitarArchivo, _embedIns, mas, setVista, vistaMenu, vistaToggle, iniciarLlamada, embed, embedStop, embedDraft, embedEnviar, embedAbrir, load, irA, abrir, buscar, verHilo, enviar, detener: _pararSondeo,
+  return { recibido, syncLeido, irAConv, marcarVisto, wsMenu, embedMas, embedFmt, embedEmoji, embedMencion, embedReunion, embedAdjuntar, embedPaste, embedMic, embedQuitarArchivo, _embedIns, mas, setVista, vistaMenu, vistaToggle, iniciarLlamada, embed, embedStop, embedDraft, embedEnviar, embedAbrir, load, irA, abrir, buscar, verHilo, enviar, detener: _pararSondeo,
            fmt, insertar, adjuntar, cancelAttach, hasPendingFile, grabarAudio, emojiPicker, _emojiIns,
            menuMsg, reaccionar, anclar, copiar, programarReunion, onPaste,
            menuCanal, verProyecto, verTareas, copiarNombre, archivarCanal, marcarNoLeido,
@@ -54889,7 +54944,7 @@ const RChatPanel = (() => {
     close();
   });
 
-  return { isOpen: () => _open, open, close, toggle, switchTab, toggleChannels, openFullChat, closeFullChat, openFullWa, closeFullWa };
+  return { isOpen: () => _open, isFullChatOpen: () => _fcOpen, open, close, toggle, switchTab, toggleChannels, openFullChat, closeFullChat, openFullWa, closeFullWa };
 })();
 
 // =================================================================

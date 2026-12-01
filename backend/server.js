@@ -14875,6 +14875,7 @@ app.post('/api/slack/workspaces/:id/canales/:canal/leido', requireAuth, async (r
             VALUES ($1,$2,NOW())
        ON CONFLICT (workspace_id, canal_id) DO UPDATE SET marcado_at=NOW()`,
       [w.id, req.params.canal]);
+    try { require('./services/notify').push(w.user_id, { kind: 'slack_leido', para: req.user.id, ws: w.id, canal: req.params.canal }); } catch (_) {}   // sincroniza contadores y burbujas en las demás ventanas
     res.json({ ok: true });
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
@@ -17068,6 +17069,7 @@ async function start() {
     transports: ['polling', 'websocket'],
   });
   require('./services/notify').setIO(io);
+  require('./services/slackNotifier').start({ pool, slackSvc });   // burbujas de mensajes nuevos de Slack (una consulta por Slack, no por ventana)
   app.set('io', io);   // para avisar en tiempo real desde las rutas (Inicio / «Para ti»)
 
   // Auth middleware: parse session cookie → look up user

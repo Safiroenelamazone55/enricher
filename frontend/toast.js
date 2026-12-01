@@ -19,10 +19,15 @@ const NovaToast = (() => {
   function show(o) {
     o = o || {};
     const h = _host(), kind = IC[o.kind] ? o.kind : 'info';
+    if (o.clave) h.querySelectorAll('.nt').forEach(e => { if (e.dataset.clave === o.clave) e.remove(); });   // un mensaje nuevo de la MISMA conversación reemplaza a la burbuja anterior (como WhatsApp)
     while (h.children.length >= MAX) h.firstChild.remove();
-    const el = document.createElement('div'); el.className = 'nt nt--' + kind + (o.onClick ? ' nt--go' : '');
+    const el = document.createElement('div'); el.className = 'nt nt--' + kind + (o.onClick ? ' nt--go' : ''); if (o.clave) el.dataset.clave = o.clave;
     el.innerHTML = '<span class="nt__ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + IC[kind] + '</svg></span>' +
       '<span class="nt__b"><b class="nt__t"></b><span class="nt__x"></span></span><button class="nt__c" aria-label="Cerrar">×</button>';
+    if (o.avatar) {   // foto de perfil de quien escribe; si no carga, vuelve al icono
+      const ic = el.querySelector('.nt__ic'), orig = ic.innerHTML, img = new Image(); img.className = 'nt__av'; img.alt = ''; img.referrerPolicy = 'no-referrer';
+      img.onerror = () => { ic.classList.remove('nt__ic--av'); ic.innerHTML = orig; }; img.src = o.avatar; ic.classList.add('nt__ic--av'); ic.innerHTML = ''; ic.appendChild(img);
+    }
     el.querySelector('.nt__t').textContent = o.titulo || '';
     const x = el.querySelector('.nt__x'); x.textContent = o.texto || ''; if (!o.texto) x.remove();
     let timer = null;
@@ -33,7 +38,10 @@ const NovaToast = (() => {
     el.onclick = () => { if (o.onClick) { try { o.onClick(); } catch (_) {} } close(); };
     h.appendChild(el); arm();
   }
+  // Cierra las burbujas de una clave (p. ej. al leer esa conversación en otra ventana).
+  function cerrar(clave) { document.querySelectorAll('#nt-host .nt').forEach(e => { if (e.dataset.clave === clave) { e.classList.add('nt--out'); setTimeout(() => e.remove(), 220); } }); }
   function _go(n) {
+    if (n.kind === 'slack') { try { SlackChat.irAConv(n.ws, n.canal); } catch (_) {} return; }
     if (n.kind === 'whatsapp') {
       if (typeof selectModule === 'function') selectModule('chat');
       setTimeout(() => { try { if (typeof WaChatModule !== 'undefined' && n.chat) WaChatModule.abrirChat(n.chat, n.titulo); } catch (_) {} }, 400);
@@ -49,12 +57,14 @@ const NovaToast = (() => {
     sock.on('notif', n => {
       const me = window._authUser && window._authUser.id;
       if (n.para && me && +n.para !== +me) return;
-      show({ kind: n.kind, titulo: n.titulo, texto: n.texto, onClick: () => _go(n) });
+      if (n.kind === 'slack_leido') { try { SlackChat.syncLeido(n); } catch (_) {} return; }   // otra ventana leyó una conversación: aquí también deja de contar
+      if (n.kind === 'slack') { let ver = true; try { ver = SlackChat.recibido(n) !== false; } catch (_) {} if (!ver) return; }   // si ya la estás mirando, sin burbuja
+      show({ kind: n.kind, titulo: n.titulo, texto: n.texto, avatar: n.avatar, clave: n.kind === 'slack' ? `slack:${n.ws}:${n.canal}` : undefined, onClick: () => _go(n) });
       try { if (typeof RNotifPanel !== 'undefined') RNotifPanel.load(); } catch (_) {}
     });
   }
   const t = setInterval(() => { if (window._authUser) { clearInterval(t); connect(); } }, 1500);
-  return { show, connect };
+  return { show, connect, cerrar };
 })();
 
 // Texto cortado con «…»: al pasar el cursor se muestra completo (tooltip nativo), en cualquier lista, tabla o tarjeta.

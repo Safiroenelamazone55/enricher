@@ -137,8 +137,8 @@ async function noLeidos(ws, canales) {
   return datos;
 }
 
-async function historial(ws, canal, { limit = 50, cursor } = {}) {
-  const d = await _call(token(ws), 'conversations.history', { channel: canal, limit, cursor });
+async function historial(ws, canal, { limit = 50, cursor, oldest } = {}) {
+  const d = await _call(token(ws), 'conversations.history', { channel: canal, limit, cursor, oldest });
   return { mensajes: d.messages || [], hayMas: !!d.has_more, cursor: d.response_metadata?.next_cursor || '' };
 }
 
