@@ -39,7 +39,10 @@ async function init(pool) {
     `ALTER TABLE content_pieces ADD COLUMN IF NOT EXISTS resultados JSONB NOT NULL DEFAULT '{}'`,
     `ALTER TABLE content_pieces ADD COLUMN IF NOT EXISTS aprob_estado TEXT NOT NULL DEFAULT ''`,
     `ALTER TABLE content_pieces ADD COLUMN IF NOT EXISTS aprob_nota TEXT NOT NULL DEFAULT ''`,
+    `ALTER TABLE content_pieces ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'`,
   ]) await pool.query(q);
+  await pool.query(`CREATE TABLE IF NOT EXISTS content_snippets (
+    id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, nombre TEXT NOT NULL DEFAULT '', texto TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
   await pool.query(`CREATE INDEX IF NOT EXISTS content_pieces_user_idx ON content_pieces (user_id, estado)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS content_pieces_fecha_idx ON content_pieces (user_id, fecha_plan)`);
   await pool.query(`CREATE TABLE IF NOT EXISTS content_comments (
@@ -61,8 +64,23 @@ async function init(pool) {
     expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '45 days'))`);
 }
 
-const COLS = ['client_id', 'titulo', 'estado', 'formato', 'redes', 'pilar_id', 'responsable', 'fecha_plan', 'hora_plan', 'brief', 'copy', 'notas', 'checklist', 'enlaces', 'link_publicado', 'media', 'campaign_id', 'primer_comentario', 'hashtags'];
-const JSONC = new Set(['redes', 'copy', 'checklist', 'enlaces', 'media']);
+const COLS = ['client_id', 'titulo', 'estado', 'formato', 'redes', 'pilar_id', 'responsable', 'fecha_plan', 'hora_plan', 'brief', 'copy', 'notas', 'checklist', 'enlaces', 'link_publicado', 'media', 'campaign_id', 'primer_comentario', 'hashtags', 'extra'];
+const JSONC = new Set(['redes', 'copy', 'checklist', 'enlaces', 'media', 'extra']);
+
+// Extras de un post de LinkedIn: encuesta (pregunta + 2 a 4 opciones + duración), etiquetas y si se oculta la marca del gancho.
+function extraFields(x) {
+  x = x && typeof x === 'object' ? x : {};
+  const out = {};
+  if (x.encuesta && typeof x.encuesta === 'object') {
+    const ops = (Array.isArray(x.encuesta.opciones) ? x.encuesta.opciones : []).map(o => S(o, 30)).filter(Boolean).slice(0, 4);
+    const q = S(x.encuesta.pregunta, 140);
+    if (q || ops.length) out.encuesta = { pregunta: q, opciones: ops, dias: [1, 3, 7, 14].includes(parseInt(x.encuesta.dias)) ? parseInt(x.encuesta.dias) : 3 };
+  }
+  const et = (Array.isArray(x.etiquetas) ? x.etiquetas : []).map(t => S(t, 30)).filter(Boolean).slice(0, 10);
+  if (et.length) out.etiquetas = et;
+  if (x.ocultar_gancho) out.ocultar_gancho = true;
+  return out;
+}
 
 // Normaliza el cuerpo de una pieza (lo que llega del navegador nunca se guarda tal cual).
 function pieceFields(b) {
@@ -78,7 +96,7 @@ function pieceFields(b) {
     formato: FORMATOS.includes(b.formato) ? b.formato : 'post', redes, pilar_id: parseInt(b.pilar_id) || null, responsable: S(b.responsable, 80),
     fecha_plan: /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : null, hora_plan: /^\d{2}:\d{2}$/.test(S(b.hora_plan, 5)) ? S(b.hora_plan, 5) : '',
     brief: S(b.brief, 6000), copy, notas: S(b.notas, 6000), checklist, enlaces, link_publicado: S(b.link_publicado, 500),
-    media, campaign_id: parseInt(b.campaign_id) || null, primer_comentario: S(b.primer_comentario, 2000), hashtags: S(b.hashtags, 1200),
+    media, campaign_id: parseInt(b.campaign_id) || null, primer_comentario: S(b.primer_comentario, 2000), hashtags: S(b.hashtags, 1200), extra: extraFields(b.extra),
   };
 }
 const NUM = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0; };
@@ -168,6 +186,19 @@ function mount(app, { pool, requireAuth, express }) {
     if (!r) return res.status(404).json({ error: 'Pieza no encontrada' });
     res.json(r);
   }));
+  // Snippets: textos que se repiten (firma, llamado a la acción, presentación) para insertar en un clic.
+  app.get('/api/content/snippets', A, wrap(async (req, res) => {
+    const { rows } = await pool.query('SELECT id, nombre, texto FROM content_snippets WHERE user_id=$1 ORDER BY LOWER(nombre), id', [uid(req)]);
+    res.json(rows);
+  }));
+  app.post('/api/content/snippets', A, wrap(async (req, res) => {
+    const nombre = S((req.body || {}).nombre, 60), texto = S((req.body || {}).texto, 3000);
+    if (!nombre || !texto) return res.status(400).json({ error: 'Ponle un nombre y escribe el texto' });
+    const { rows: [r] } = await pool.query('INSERT INTO content_snippets (user_id,nombre,texto) VALUES ($1,$2,$3) RETURNING id, nombre, texto', [uid(req), nombre, texto]);
+    res.json(r);
+  }));
+  app.delete('/api/content/snippets/:id', A, wrap(async (req, res) => { await pool.query('DELETE FROM content_snippets WHERE id=$1 AND user_id=$2', [req.params.id, uid(req)]); res.json({ ok: true }); }));
+
   // Resultados de una pieza ya publicada (se anotan a mano; luego alimentan Analítica e Informes).
   app.put('/api/content/pieces/:id/resultados', A, wrap(async (req, res) => {
     const b = req.body || {};

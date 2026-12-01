@@ -6,6 +6,10 @@
 // simple-post/core (scheduler/lib/oauth), también MIT. Ver backend/THIRD_PARTY_LICENSES/simple-post-LICENSE.txt.
 const crypto = require('crypto');
 const { encPass, decPass } = require('./mailboxService');
+const fs = require('fs');
+const path = require('path');
+const LI = require('./linkedinPost');
+const MEDIA_DIR = path.join(__dirname, '..', 'content_media');
 
 const RED = {
   linkedin: { nombre: 'LinkedIn', auth: 'https://www.linkedin.com/oauth/v2/authorization', token: 'https://www.linkedin.com/oauth/v2/accessToken', scope: 'openid profile email w_member_social', claves: 'Client ID y Client Secret' },
@@ -126,8 +130,19 @@ async function publicarPieza(pool, uid, pieceId, soloRedes) {
   const pub = { ...(p.publicaciones || {}) };
   const redes = (soloRedes && soloRedes.length ? soloRedes : p.redes || []).filter(r => REDES.includes(r));
   if (!redes.length) throw new Error('La pieza no tiene redes con conexión directa (LinkedIn, Instagram, Facebook o TikTok).');
+  const tieneVideo = meds.some(m => m.tipo === 'video'), extra = p.extra || {};
+  const leer = m => fs.readFileSync(path.join(MEDIA_DIR, path.basename(m.file)));
   for (const red of redes) {
-    if (pub[red] && pub[red].ok) continue;
+    if (pub[red] && pub[red].ok) {
+      // Ya salió: solo se reintenta el primer comentario si quedó pendiente.
+      if (red === 'linkedin' && pub[red].id && (p.primer_comentario || '').trim() && !(pub[red].comentario && pub[red].comentario.ok)) {
+        try {
+          const { rows: [c] } = await pool.query(`SELECT * FROM social_connections WHERE user_id=$1 AND red='linkedin' AND estado='ok' AND (client_id=$2 OR client_id IS NULL) ORDER BY (client_id IS NULL), id DESC LIMIT 1`, [uid, p.client_id]);
+          if (c) { await frescos(pool, c); await LI.comentar({ token: decPass(c.access_enc), memberId: c.ext_id, urn: pub[red].id, texto: p.primer_comentario.trim() }); pub[red].comentario = { ok: true, at: new Date().toISOString() }; }
+        } catch (e) { pub[red].comentario = { ok: false, error: S(e.message, 200), at: new Date().toISOString() }; }
+      }
+      continue;
+    }
     try {
       const { rows: [c] } = await pool.query(`SELECT * FROM social_connections WHERE user_id=$1 AND red=$2 AND estado='ok' AND (client_id=$3 OR client_id IS NULL) ORDER BY (client_id IS NULL), id DESC LIMIT 1`, [uid, red, p.client_id]);
       if (!c) throw new Error('No hay una cuenta de ' + RED[red].nombre + ' conectada para este cliente.');
@@ -135,10 +150,23 @@ async function publicarPieza(pool, uid, pieceId, soloRedes) {
       const texto = [((p.copy || {})[red] || '').trim() || p.titulo, p.hashtags, firma].filter(Boolean).join('\n\n');
       const opciones = { credentials: credencialesSdk(c) };
       if (red === 'tiktok') opciones.publishMode = 'draft';   // al buzón de TikTok: se termina de publicar en la app (la publicación directa exige auditoría)
-      const res = await post({ content: { text: texto, ...(media.length ? { media } : {}) }, platforms: [red], options: { [red]: opciones } });
-      const r = res.get(red) || {};
-      if (r.error && r.error !== 'NO_ERROR') throw new Error(S(r.message || r.error, 300));
-      pub[red] = { ok: true, id: r.id || '', url: r.url || '', at: new Date().toISOString(), cuenta: c.cuenta, borrador: red === 'tiktok' };
+      if (red === 'linkedin' && !tieneVideo) {
+        // LinkedIn: motor propio (encuesta, documento, primer comentario). Los videos siguen por el motor genérico.
+        const imgs = meds.filter(m => m.tipo === 'imagen').slice(0, 9).map(m => ({ buf: leer(m), mime: m.mime, alt: '' }));
+        const doc = meds.find(m => m.tipo === 'documento');
+        const r = await LI.publicar({ token: decPass(c.access_enc), memberId: c.ext_id, texto, encuesta: extra.encuesta, archivos: { imagenes: imgs, documento: doc ? { buf: leer(doc), titulo: (doc.nombre || '').replace(/\.pdf$/i, '') } : null } });
+        pub[red] = { ok: true, id: r.id || '', url: r.url || '', at: new Date().toISOString(), cuenta: c.cuenta };
+        const prim = (p.primer_comentario || '').trim();
+        if (prim && r.id) {
+          try { await LI.comentar({ token: decPass(c.access_enc), memberId: c.ext_id, urn: r.id, texto: prim }); pub[red].comentario = { ok: true, at: new Date().toISOString() }; }
+          catch (e) { pub[red].comentario = { ok: false, error: S(e.message, 200), at: new Date().toISOString() }; }
+        }
+      } else {
+        const res = await post({ content: { text: texto, ...(media.length ? { media } : {}) }, platforms: [red], options: { [red]: opciones } });
+        const r = res.get(red) || {};
+        if (r.error && r.error !== 'NO_ERROR') throw new Error(S(r.message || r.error, 300));
+        pub[red] = { ok: true, id: r.id || '', url: r.url || '', at: new Date().toISOString(), cuenta: c.cuenta, borrador: red === 'tiktok' };
+      }
     } catch (e) { pub[red] = { ok: false, error: S(e.message, 300), at: new Date().toISOString() }; }
   }
   const todas = (p.redes || []).filter(r => REDES.includes(r)), okTodas = todas.length > 0 && todas.every(r => pub[r] && pub[r].ok);
