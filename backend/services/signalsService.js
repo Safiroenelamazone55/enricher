@@ -430,8 +430,43 @@ async function findEmails(pool, uid, { sequence_id, ids, min_score, solo_sin_ema
   cids = [...new Set(cids)].slice(0, 5000);
   if (!cids.length) return { total: 0, queued: 0, pending: 0, nota: 'No hay prospectos para buscar (todos ya tienen email).' };
   const { rows: ok } = await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND id = ANY($2::int[]) ${solo ? "AND COALESCE(email,'')=''" : ''}`, [uid, cids]);
+  const salud = await engineHealth();
+  if (!salud.puede) return { total: ok.length, queued: 0, pending: 0, min_confidence: minScore, bloqueado: true, avisos: salud.avisos, sugerencia: 'Pídele a Claude que busque los emails en fuentes públicas con set_prospect_emails (solo agrega los de confianza ≥ ' + minScore + ' % con fuente).' };
   const { queueVerify } = require('./lmVerifyService'), q = queueVerify(pool, uid, ok.map(r => r.id), { minScore });
-  return { total: ok.length, min_confidence: minScore, ...q };
+  return { total: ok.length, min_confidence: minScore, ...q, ...(salud.avisos.length ? { avisos: salud.avisos } : {}) };
+}
+// ¿Puede el motor propio comprobar emails de verdad? Necesita conexión SMTP (puerto 25) o saldo en Reoon; se revisa cada 10 min.
+let _salud = { t: 0, v: null };
+async function engineHealth() {
+  if (_salud.v && Date.now() - _salud.t < 10 * 60e3) return _salud.v;
+  const avisos = [], net = require('net');
+  const smtp = await new Promise(res => { const s = net.connect({ host: 'gmail-smtp-in.l.google.com', port: 25, timeout: 4000 }); s.on('connect', () => { s.destroy(); res(true); }); s.on('timeout', () => { s.destroy(); res(false); }); s.on('error', () => res(false)); });
+  if (!smtp) avisos.push('El servidor no puede conectar por SMTP (puerto 25 bloqueado), así que Nova no puede comprobar si un email existe.');
+  let reoon = false; const k = process.env.REOON_API_KEY;
+  if (!k) avisos.push('No hay clave de Reoon configurada.');
+  else { try { const r = await fetch('https://emailverifier.reoon.com/api/v1/check-account-balance/?key=' + encodeURIComponent(k)), j = await r.json(); reoon = (j.remaining_daily_credits || 0) > 0 || (j.remaining_instant_credits || 0) > 0; if (!reoon) avisos.push('El saldo de Reoon (el verificador externo) está en 0.'); } catch (_) { avisos.push('No se pudo consultar el saldo de Reoon.'); } }
+  _salud = { t: Date.now(), v: { smtp, reoon, puede: smtp || reoon, avisos } }; return _salud.v;
+}
+// Claude (u otra IA) agrega emails que encontró en fuentes públicas. Solo entran con confianza >= mínimo, con una fuente (URL) y del dominio de la empresa;
+// el resto queda como candidato en el prospecto, sin agregarse. La confianza es de la fuente, no una verificación de entrega.
+async function setEmails(pool, uid, items, minScore) {
+  const min = Math.min(100, Math.max(0, int(minScore, 75))), out = { agregados: 0, candidatos: 0, rechazados: [] };
+  for (const it of (Array.isArray(items) ? items : []).slice(0, 200)) {
+    const cid = int(it.contact_id, 0), email = S(it.email, 200).toLowerCase(), conf = Math.min(100, Math.max(0, int(it.confianza, 0))), url = S(it.fuente, 500), metodo = S(it.metodo, 40) || 'publico';
+    if (!cid || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) { out.rechazados.push({ contact_id: cid, motivo: 'email no válido' }); continue; }
+    const { rows: [k] } = await pool.query(`SELECT k.id, k.email, co.dominio, co.website FROM lm_contacts k LEFT JOIN lm_companies co ON co.id=k.company_id WHERE k.id=$1 AND k.user_id=$2`, [cid, uid]);
+    if (!k) { out.rechazados.push({ contact_id: cid, motivo: 'prospecto no encontrado' }); continue; }
+    if (S(k.email, 200)) { out.rechazados.push({ contact_id: cid, motivo: 'ya tiene email' }); continue; }
+    const dom = dominioDe(k.dominio || k.website), edom = email.split('@')[1];
+    if (dom && edom !== dom && !edom.endsWith('.' + dom)) { out.rechazados.push({ contact_id: cid, motivo: 'el dominio del email no coincide con el de la empresa (' + dom + ')' }); continue; }
+    const info = { email, score: conf, metodo, fuente: url };
+    if (conf >= min && /^https?:\/\//i.test(url)) {
+      await pool.query(`UPDATE lm_contacts SET email=$1, email_status='unknown', email_score=$2, email_verified_at=NOW(), fuente='claude', raw = jsonb_set(COALESCE(raw,'{}'::jsonb), '{email_fuente}', $3::jsonb), updated_at=NOW() WHERE id=$4`, [email, conf, JSON.stringify(info), cid]); out.agregados++;
+    } else {
+      await pool.query(`UPDATE lm_contacts SET raw = jsonb_set(COALESCE(raw,'{}'::jsonb), '{email_candidato}', $1::jsonb), updated_at=NOW() WHERE id=$2`, [JSON.stringify(info), cid]); out.candidatos++;
+    }
+  }
+  return { ...out, confianza_minima: min };
 }
 async function emailStatus(pool, uid, { sequence_id, min_score }) {
   const minScore = Math.min(100, Math.max(0, int(min_score, 75))), { queueSize } = require('./lmVerifyService');
@@ -493,4 +528,4 @@ function mount(app, { pool, express, requireAuth, notify }) {
   app.get('/api/lm/contacts/find-emails/status', requireAuth, w((req, uid) => emailStatus(pool, uid, req.query)));
 }
 
-module.exports = { mount, init, CATS, SIGNALS, SIG, COLS, COL, FLUJOS, FLUJO, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };
+module.exports = { mount, init, CATS, SIGNALS, SIG, COLS, COL, FLUJOS, FLUJO, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, setEmails, engineHealth, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };

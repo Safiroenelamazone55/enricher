@@ -358,6 +358,7 @@ const SignalsModule = (() => {
   function ccFalta() { _copiar('Crea en Nova una columna de IA personalizada en mi secuencia para este caso de uso: [describe qué quieres saber de cada prospecto]. Usa create_ai_column con un prompt claro y luego complétala con get_ai_column_pending y set_ai_column_values.', 'Pedido copiado: descríbele tu caso a Claude'); }
   // Acciones rápidas desde la tabla (menú «+ Añadir» y cabecera de la columna)
   async function quickAdd(seqId, catalogId, cb) { try { const r = await _post('/lm/ai-columns', { catalog_id: catalogId, scope_type: 'sequence', scope_id: seqId }); _toast(r.columna && r.columna.modo === 'regla' ? 'Columna añadida y calculada' : 'Columna añadida. Pídele a Claude que la complete.'); if (typeof cb === 'function') cb(); } catch (e) { _toast(e.message, 'error'); } }
+  function pedirEmails(seqId) { _copiar(`Busca los emails que faltan en la secuencia ${seqId} de Nova: con list_prospects (solo_sin_email) toma los prospectos y, para cada uno, busca en fuentes públicas (web de la empresa, página de equipo, GitHub, notas de prensa, perfiles públicos) una dirección escrita de esa persona. Guarda con set_prospect_emails solo las que veas escritas, con su URL y confianza 90; si solo es una deducción por patrón, confianza 50 (no se agrega). No adivines direcciones. Al final dime cuántas agregaste y cuántas quedaron como candidatas.`, 'Pedido copiado: pégalo en tu chat con Claude (con Nova conectado)'); }
   function pedirColumna(nombre, seqId) { _copiar(`Completa en Nova la columna de IA «${nombre}» de la secuencia ${seqId}: usa list_ai_columns, get_ai_column_pending (de 10 en 10) y set_ai_column_values hasta que no falten celdas. Si no hay dato, escribe «Sin datos».`, 'Pedido copiado: pégalo en tu chat con Claude (con Nova conectado)'); }
 
   // ── Conectar Claude (Outreach) ──
@@ -398,5 +399,5 @@ const SignalsModule = (() => {
 
   function setOnChange(fn) { _onChange = fn; }
   return { mount, mountConnect, openColumns, nuevo, nuevoIA, editar, borrar, toggle, estado, filtroAg, filtroEs, ver, claude, hook, descIn, descGo, sugerir, cerrar, copia,
-    wf, wid, wlim, wq, wcat, wtipo, wq2, wqadd, wqdel, wtpl, wback, wnext, wsave, ccSel, ccView, ccQ, ccP, ccF, ccCustom, ccIns, ccUsar, ccDel, ccCrear, ccPedir, ccFalta, quickAdd, pedirColumna, cnTab, cnEj, cnQuitar, setOnChange };
+    wf, wid, wlim, wq, wcat, wtipo, wq2, wqadd, wqdel, wtpl, wback, wnext, wsave, ccSel, ccView, ccQ, ccP, ccF, ccCustom, ccIns, ccUsar, ccDel, ccCrear, ccPedir, ccFalta, quickAdd, pedirColumna, pedirEmails, cnTab, cnEj, cnQuitar, setOnChange };
 })();
