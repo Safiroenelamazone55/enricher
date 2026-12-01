@@ -20,6 +20,9 @@ const ContenidoModule = (() => {
   const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const SECC = {
     'contenido-hoy': ['Hoy', 'Lo que toca ahora: entregas, publicaciones, aprobaciones y huecos.'],
+    'contenido-voz': ['Mi voz', 'Cómo escribes: es lo que lee tu asistente antes de redactar cualquier post para que suene como tú.'],
+    'contenido-inspiracion': ['Inspiración', 'Posts de otras personas que están funcionando y los ganchos que más abren el «ver más».'],
+    'contenido-claude': ['Conectar Claude', 'Conecta Claude, ChatGPT o Cursor a Nova para que escriba, programe y analice tus posts por ti.'],
     'contenido-escribir': ['Escribir', 'Redacta un post de LinkedIn con vista previa, encuesta, documento y primer comentario; guárdalo, prográmalo o publícalo.'],
     'contenido-estrategia': ['Estrategia', 'Objetivos, audiencia, tono y reglas de cada cliente: la base de todo lo que se crea.'],
     'contenido-ideas': ['Banco de ideas', 'Anota todo lo que se te ocurra; después lo conviertes en pieza.'],
@@ -487,12 +490,15 @@ const ContenidoModule = (() => {
     _sec = sec || _sec; const id = _sec === 'contenido' ? 'contenido-body' : _sec + '-body'; _host = document.getElementById(id); if (!_host) return;
     if (!_D) { _host.innerHTML = '<div class="ct-empty">Cargando…</div>'; try { await _load(); } catch (e) { _host.innerHTML = '<div class="ct-empty">No se pudo cargar: ' + _e(e.message) + '</div>'; return; } }
     if (_sec === 'contenido-conexiones' || _sec === 'contenido-escribir') { try { _D.social = await _j('/content/social'); } catch (_) {} if (_sec === 'contenido-conexiones') _volverConexion(); }
+    if (_sec === 'contenido-voz') { try { _vz = await _j('/content/voice'); } catch (e) { _toast(e.message, 'error'); } }
+    if (_sec === 'contenido-inspiracion') { try { await _inspCarga(); } catch (e) { _toast(e.message, 'error'); } }
+    if (_sec === 'contenido-claude') { try { _cl = await _j('/content/mcp'); } catch (e) { _toast(e.message, 'error'); } }
     _pintar();
   }
   function _pintar() {
     if (!_host || !_D) return;
     const [t, s] = SECC[_sec] || SECC.contenido;
-    const vistas = { 'contenido-escribir': _vEscribir, 'contenido-hoy': _vHoy, 'contenido-estrategia': _vEstrategia, 'contenido-ideas': _vIdeas, contenido: _vTablero, 'contenido-cal': _vCal, 'contenido-campanas': _vCampanas, 'contenido-biblioteca': _vBiblioteca, 'contenido-aprobaciones': _vAprobaciones, 'contenido-publicar': _vPublicar, 'contenido-analitica': _vAnalitica, 'contenido-informes': _vInformes, 'contenido-conexiones': _vConexiones, 'contenido-clientes': _vClientes };
+    const vistas = { 'contenido-voz': _vVoz, 'contenido-inspiracion': _vInsp, 'contenido-claude': _vClaude, 'contenido-escribir': _vEscribir, 'contenido-hoy': _vHoy, 'contenido-estrategia': _vEstrategia, 'contenido-ideas': _vIdeas, contenido: _vTablero, 'contenido-cal': _vCal, 'contenido-campanas': _vCampanas, 'contenido-biblioteca': _vBiblioteca, 'contenido-aprobaciones': _vAprobaciones, 'contenido-publicar': _vPublicar, 'contenido-analitica': _vAnalitica, 'contenido-informes': _vInformes, 'contenido-conexiones': _vConexiones, 'contenido-clientes': _vClientes };
     const sx = _host.querySelector('.ct-board') ? _host.querySelector('.ct-board').scrollLeft : 0, sy = _host.closest('.app-main') ? _host.closest('.app-main').scrollTop : 0;
     _host.innerHTML = `<div class="ct"><div class="ct-hd"><h2>${_e(t)}</h2><p>${_e(s)}</p></div>${(vistas[_sec] || _vTablero)()}</div>`;
     const b = _host.querySelector('.ct-board'); if (b) b.scrollLeft = sx; const am = _host.closest('.app-main'); if (am) am.scrollTop = sy;
@@ -946,7 +952,122 @@ const ContenidoModule = (() => {
   function _wRepintar() { const h = document.getElementById('cw'); if (!h) return; const ta = document.getElementById('cw-ta'), pos = ta ? ta.selectionStart : 0, foco = document.activeElement === ta; h.innerHTML = _wHtml(); if (foco) { const t = document.getElementById('cw-ta'); t.focus(); t.selectionStart = t.selectionEnd = pos; } }
   function _vEscribir() { if (!_w) _w = _wNuevo(); return `<div class="cw" id="cw">${_wHtml()}</div>`; }
 
+  // ══ MI VOZ · INSPIRACIÓN · CONECTAR CLAUDE ══
+  // Claude (por MCP) escribe los posts; Nova le da tu voz y lo que está funcionando. Estas tres pantallas alimentan y controlan eso.
+  let _vz = null, _ins = { items: [], q: '', orden: 'reacciones', solo: false, tab: 'posts', cargado: false }, _hooks = null, _cl = null, _clTab = 'claude';
+  const _copiaPrompt = (txt, ok) => _copiar(txt, ok || 'Copiado: pégalo en Claude');
+
+  // ── Mi voz ──
+  const VZ_CAMPOS = [['nicho', 'A qué te dedicas / de qué hablas', 'Ej. Prospección B2B para agencias y consultoras', 1], ['audiencia', 'A quién le escribes', 'Ej. Fundadores y gerentes comerciales de pymes de servicios', 1], ['objetivo', 'Qué quieres lograr con LinkedIn', 'Ej. Que me escriban prospectos calificados', 1],
+    ['tono', 'Cómo escribes', 'Ej. Directo, cercano, sin jerga; frases cortas; algo de humor', 1], ['evitar', 'Qué nunca debe aparecer', 'Ej. «Sinergia», promesas exageradas, emojis en exceso', 1], ['idioma', 'Idioma', 'es, en…', 0], ['llamado_a_la_accion', 'Cómo sueles cerrar', 'Ej. Una pregunta a la audiencia o «escríbeme “ICP”»', 0], ['firma', 'Firma o texto fijo al final', 'Opcional', 0]];
+  function _vVoz() {
+    if (!_vz) return '<div class="ct-empty">Cargando…</div>';
+    const v = _vz.voz, pasos = _vz.pasos || [], hechos = pasos.filter(Boolean).length;
+    const paso = (ok, t) => `<span class="vz-step${ok ? ' is-ok' : ''}">${ok ? '✓' : '○'} ${t}</span>`;
+    const chips = (k, ph) => `<div class="cw-tags vz-chips">${(v[k] || []).map((t, i) => `<span class="cw-tag">${_e(t)}<button type="button" onclick="ContenidoModule.vzChipDel('${k}',${i})" aria-label="Quitar">×</button></span>`).join('')}<input class="cw-tagin" placeholder="${(v[k] || []).length ? '' : ph}" maxlength="80" onkeydown="ContenidoModule.vzChip(event,'${k}',this)"></div>`;
+    return `<div class="vz"><div class="vz-prog"><b>${hechos} de 4</b>${paso(pasos[0], 'Nicho y audiencia')}${paso(pasos[1], 'Pilares')}${paso(pasos[2], 'Tono')}${paso(pasos[3], 'Ejemplos')}</div>
+      <p class="ct-hint">Esto es lo que lee Claude antes de escribir cualquier post para que suene como tú. Cuanto más concreto, mejor. Se guarda cuando pulsas «Guardar».</p>
+      <div class="vz-grid">${VZ_CAMPOS.map(([k, l, ph, grande]) => `<label class="ct-lbl${grande ? ' vz-w' : ''}">${l}${grande ? `<textarea class="ct-ta" rows="2" maxlength="1500" placeholder="${_e(ph)}" oninput="ContenidoModule.vzSet('${k}',this.value)">${_e(v[k])}</textarea>` : `<input class="ct-in" maxlength="1500" placeholder="${_e(ph)}" value="${_e(v[k])}" oninput="ContenidoModule.vzSet('${k}',this.value)">`}</label>`).join('')}</div>
+      <div class="ct-lbl">Pilares de contenido (los 3 a 5 temas de los que hablas siempre)${chips('pilares', 'Escribe un pilar y Enter')}</div>
+      <div class="ct-lbl">Palabras clave de tu nicho (para buscar inspiración)${chips('temas', 'Ej. ICP, prospección, LinkedIn y Enter')}</div>
+      <div class="ct-lbl">Tus mejores posts (pega el texto completo; Claude imita el estilo)</div>
+      ${(v.ejemplos || []).map((t, i) => `<div class="vz-ej"><textarea class="ct-ta" rows="4" maxlength="3000" placeholder="Texto completo de un post tuyo que funcionó" oninput="ContenidoModule.vzEj(${i},this.value)">${_e(t)}</textarea><button type="button" class="cw-x" onclick="ContenidoModule.vzEjDel(${i})" aria-label="Quitar">×</button></div>`).join('')}
+      ${(v.ejemplos || []).length < 6 ? '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.vzEjAdd()">+ Añadir un post de ejemplo</button>' : ''}
+      <div class="vz-save"><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.vzGuardar(this)">Guardar mi voz</button></div></div>`;
+  }
+  function vzSet(k, val) { _vz.voz[k] = val; }
+  function vzChip(ev, k, el) { if (ev.key !== 'Enter' && ev.key !== ',') return; ev.preventDefault(); const t = el.value.trim().replace(/,$/, ''); if (!t || (_vz.voz[k] || []).includes(t) || (_vz.voz[k] || []).length >= (k === 'pilares' ? 8 : 12)) return; (_vz.voz[k] = _vz.voz[k] || []).push(t); _pintar(); setTimeout(() => { const a = _host.querySelectorAll('.vz-chips input'); (a[k === 'pilares' ? 0 : 1] || {}).focus?.(); }, 20); }
+  function vzChipDel(k, i) { _vz.voz[k].splice(i, 1); _pintar(); }
+  function vzEj(i, val) { _vz.voz.ejemplos[i] = val; }
+  function vzEjAdd() { _vz.voz.ejemplos.push(''); _pintar(); setTimeout(() => { const a = _host.querySelectorAll('.vz-ej textarea'); a[a.length - 1]?.focus(); }, 20); }
+  function vzEjDel(i) { _vz.voz.ejemplos.splice(i, 1); _pintar(); }
+  async function vzGuardar(btn) {
+    if (btn) btn.disabled = true;
+    try { const v = _vz.voz; v.ejemplos = (v.ejemplos || []).filter(t => (t || '').trim()); _vz = await _post('/content/voice', v, 'PUT'); _pintar(); _toast('Voz guardada'); } catch (e) { _toast(e.message, 'error'); if (btn) btn.disabled = false; }
+  }
+
+  // ── Inspiración y ganchos ──
+  async function _inspCarga() {
+    const p = new URLSearchParams({ orden: _ins.orden, limit: '60' }); if (_ins.q.trim()) p.set('q', _ins.q.trim()); if (_ins.solo) p.set('guardados', '1');
+    _ins.items = await _j('/content/inspiration?' + p.toString()); _ins.cargado = true;
+    if (!_hooks) { try { _hooks = await _j('/content/hooks'); } catch (_) { _hooks = []; } }
+  }
+  function _inCard(r) {
+    const largo = r.texto.length > 420, id = r.id;
+    return `<article class="in-card"><header><span class="cw-av" style="--h:${_hue(r.autor || 'x')}">${_e(_ini(r.autor || '?'))}</span><div><b>${_e(r.autor || 'Autor sin nombre')}</b>${r.autor_titulo ? `<small>${_e(r.autor_titulo)}</small>` : ''}</div>
+        <button type="button" class="in-star${r.guardado ? ' on' : ''}" title="${r.guardado ? 'Quitar de guardados' : 'Guardar'}" onclick="ContenidoModule.inGuardar(${id},${!r.guardado})">${r.guardado ? '★' : '☆'}</button></header>
+      ${(r.temas || []).length ? `<div class="in-tags">${r.temas.map(t => `<span>${_e(t)}</span>`).join('')}</div>` : ''}
+      <div class="in-txt" id="in-t-${id}">${_e(largo ? r.texto.slice(0, 420) + '…' : r.texto).replace(/\n/g, '<br>')}</div>${largo ? `<button type="button" class="cw-lk" onclick="ContenidoModule.inMas(${id})">Ver todo</button>` : ''}
+      ${r.por_que ? `<div class="in-why"><b>Por qué funciona</b> ${_e(r.por_que)}</div>` : ''}
+      <footer><span title="Reacciones">👍 ${_n(r.reacciones)}</span><span title="Comentarios">💬 ${_n(r.comentarios)}</span><span title="Reposts">🔁 ${_n(r.reposts)}</span>${r.url ? `<a class="ct-link" href="${_e(r.url)}" target="_blank" rel="noopener">Abrir</a>` : ''}<span class="cw-grow"></span>
+        <button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.inRemix(${id})">Pedir remix a Claude</button><button type="button" class="cw-x" onclick="ContenidoModule.inBorrar(${id})" aria-label="Eliminar">×</button></footer></article>`;
+  }
+  function _vInsp() {
+    const tabs = `<span class="cw-seg"><button type="button" class="${_ins.tab === 'posts' ? 'on' : ''}" onclick="ContenidoModule.inTab('posts')">Posts que funcionan</button><button type="button" class="${_ins.tab === 'ganchos' ? 'on' : ''}" onclick="ContenidoModule.inTab('ganchos')">Ganchos</button></span>`;
+    if (_ins.tab === 'ganchos') {
+      return `<div class="ct-bar">${tabs}</div><p class="ct-hint">Patrones de primera línea que suelen funcionar. Úsalos de punto de partida: se rellenan con tus datos reales. Claude también los consulta al escribir.</p>
+        <div class="hk-grid">${(_hooks || []).map(h => `<article class="hk"><b>${_e(h.nombre)}</b><code>${_e(h.plantilla)}</code><p>${_e(h.ejemplo_es)}</p><small>${_e(h.cuando)}</small><div class="hk-a"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.hkUsar('${_e(h.id)}')">Usar en Escribir</button></div></article>`).join('')}</div>`;
+    }
+    const lista = _ins.items.map(_inCard).join('') || `<div class="ct-empty">Todavía no hay posts guardados. Pídele a Claude: «busca posts recientes con mucha interacción sobre mi tema y guárdalos», o añade uno a mano.</div>`;
+    return `<div class="ct-bar">${tabs}<input type="search" class="ct-search" placeholder="Buscar por texto, autor o tema…" value="${_e(_ins.q)}" oninput="ContenidoModule.inBuscar(this.value)">
+        <span class="cw-seg"><button type="button" class="${_ins.orden === 'reacciones' ? 'on' : ''}" onclick="ContenidoModule.inOrden('reacciones')">Más reacciones</button><button type="button" class="${_ins.orden === 'recientes' ? 'on' : ''}" onclick="ContenidoModule.inOrden('recientes')">Recientes</button></span>
+        <label class="ct-chk" style="display:inline-flex"><input type="checkbox" ${_ins.solo ? 'checked' : ''} onchange="ContenidoModule.inSolo(this.checked)"><span>Solo guardados</span></label><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.inNuevo()">+ Añadir post</button></div>
+      <p class="ct-hint">Tu biblioteca de posts de otras personas que están funcionando. Nova no copia LinkedIn: los posts llegan cuando Claude los encuentra por ti en la web o cuando los añades tú.</p><div class="in-grid">${lista}</div>`;
+  }
+  let _inT = null;
+  function inBuscar(v) { _ins.q = v; clearTimeout(_inT); _inT = setTimeout(async () => { try { await _inspCarga(); _pintar(); const i = _host.querySelector('.ct-search'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } } catch (e) { _toast(e.message, 'error'); } }, 300); }
+  async function inOrden(o) { _ins.orden = o; try { await _inspCarga(); } catch (_) {} _pintar(); }
+  async function inSolo(on) { _ins.solo = on; try { await _inspCarga(); } catch (_) {} _pintar(); }
+  function inTab(t) { _ins.tab = t; _pintar(); }
+  function inMas(id) { const r = _ins.items.find(x => x.id === id), el = document.getElementById('in-t-' + id); if (r && el) { el.innerHTML = _e(r.texto).replace(/\n/g, '<br>'); el.nextElementSibling?.remove(); } }
+  async function inGuardar(id, on) { try { const r = await _post('/content/inspiration/' + id + '/guardar', { guardado: on }, 'PUT'); const i = _ins.items.findIndex(x => x.id === id); if (i >= 0) _ins.items[i] = r; _pintar(); } catch (e) { _toast(e.message, 'error'); } }
+  async function inBorrar(id) { if (!confirm('¿Quitar este post de la biblioteca?')) return; try { await _j('/content/inspiration/' + id, { method: 'DELETE' }); _ins.items = _ins.items.filter(x => x.id !== id); _pintar(); } catch (e) { _toast(e.message, 'error'); } }
+  function inRemix(id) { _copiaPrompt(`Hazle un remix al post de inspiración #${id} con mi voz: léelo con get_inspiration, mi voz con get_voice, no copies sus frases (usa solo la idea y la estructura), dame 2 versiones y crea la que elija con create_draft. No publiques nada sin mi confirmación.`, 'Pedido copiado: pégalo en tu chat con Claude'); }
+  function hkUsar(id) { const h = (_hooks || []).find(x => x.id === id); if (!h) return; _w = _wNuevo(); _w.texto = h.plantilla + '\n\n'; if (typeof window._novaSwitchTab === 'function') window._novaSwitchTab('contenido-escribir'); setTimeout(() => { const ta = document.getElementById('cw-ta'); if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; } }, 80); }
+  function inNuevo() {
+    document.getElementById('ct-mini')?.remove(); const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.style.zIndex = 10050; m.onclick = e => { if (e.target === m) m.remove(); };
+    const f = (id, l, ph, tipo) => `<label class="ct-lbl">${l}<input id="in-f-${id}" class="ct-in" ${tipo === 'n' ? 'type="number" min="0"' : ''} placeholder="${_e(ph || '')}"></label>`;
+    m.innerHTML = `<div class="fin-pi-box ct-mbox ct-mbox--w"><div class="fin-pi-box__hd"><h3>Añadir un post que funciona</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body ct-form">
+      <label class="ct-lbl">Texto completo del post<textarea id="in-f-texto" class="ct-ta" rows="7" placeholder="Pega aquí el texto del post"></textarea></label>
+      <div class="ct-row3">${f('autor', 'Autor', 'Nombre')}${f('autor_titulo', 'Cargo', 'Opcional')}${f('url', 'Enlace', 'https://…')}</div>
+      <div class="ct-row3">${f('reacciones', 'Reacciones', '', 'n')}${f('comentarios', 'Comentarios', '', 'n')}${f('reposts', 'Reposts', '', 'n')}</div>
+      ${f('temas', 'Temas (separados por coma)', 'ICP, prospección')}<label class="ct-lbl">Por qué crees que funciona<textarea id="in-f-por_que" class="ct-ta" rows="2" placeholder="Gancho, estructura, formato…"></textarea></label></div>
+      <div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--ghost btn--sm" onclick="document.getElementById('ct-mini').remove()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="ContenidoModule.inGuardarNuevo()">Guardar</button></div></div></div>`;
+    document.body.appendChild(m); setTimeout(() => document.getElementById('in-f-texto')?.focus(), 30);
+  }
+  async function inGuardarNuevo() {
+    const g = id => (document.getElementById('in-f-' + id) || {}).value || '', b = {}; ['texto', 'autor', 'autor_titulo', 'url', 'reacciones', 'comentarios', 'reposts', 'por_que'].forEach(k => { b[k] = g(k); }); b.temas = g('temas').split(',').map(s => s.trim()).filter(Boolean);
+    try { await _post('/content/inspiration', b); document.getElementById('ct-mini')?.remove(); await _inspCarga(); _pintar(); _toast('Post guardado en la biblioteca'); } catch (e) { _toast(e.message, 'error'); }
+  }
+
+  // ── Conectar Claude (MCP) ──
+  const EJEMPLOS = [['Escribir un post con lo que funciona', 'Escribe un post de LinkedIn sobre [mi tema] usando mi voz y lo que está funcionando ahora en ese tema. Dame 3 versiones con ganchos distintos y crea la que elija como borrador.'], ['Encontrar ganchos', 'Encuentra 3 ganchos que estén funcionando en LinkedIn sobre [mi tema] y redacta un borrador de cada uno.'], ['Guardar inspiración', 'Busca en la web 5 posts recientes de LinkedIn con mucha interacción sobre [mi tema] y guárdalos en mi biblioteca de inspiración con por qué funcionan.'], ['Revisar mi rendimiento', '¿Cómo me fue este mes en LinkedIn y qué debería publicar después?'], ['Planificar la semana', 'Propón 3 posts para esta semana según mis pilares, créalos como borradores y dime qué día y hora programar cada uno.']];
+  function _clPasos(url) {
+    const caja = t => `<div class="cl-code"><code>${_e(t)}</code><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.copiarTxt(${_e(JSON.stringify(t))})">Copiar</button></div>`;
+    if (_clTab === 'claude') return `<ol class="cl-ol"><li>En Claude abre <b>Ajustes → Conectores</b>.</li><li>Pulsa <b>Añadir conector personalizado</b>, ponle de nombre «Nova» y pega la dirección del servidor.</li><li>Pulsa <b>Conectar</b>, inicia sesión en Nova si te lo pide y pulsa <b>Permitir</b>.</li><li>Abre un chat nuevo y pide, por ejemplo: «escribe un post sobre mi tema con lo que funciona».</li></ol>`;
+    if (_clTab === 'code') return `<p class="ct-hint">En una terminal:</p>${caja('claude mcp add --transport http nova ' + url)}<p class="ct-hint">Luego, dentro de Claude Code, escribe <b>/mcp</b>, elige «nova» y completa el inicio de sesión en el navegador.</p>`;
+    if (_clTab === 'chatgpt') return `<ol class="cl-ol"><li>En ChatGPT abre <b>Ajustes → Conectores</b> y activa el <b>modo desarrollador</b>.</li><li>Crea un conector nuevo con la dirección del servidor y el nombre «Nova».</li><li>Elige inicio de sesión <b>OAuth</b>, conecta y pulsa <b>Permitir</b> en Nova.</li></ol>`;
+    if (_clTab === 'cursor') return `<p class="ct-hint">Añade esto a tu <b>mcp.json</b> de Cursor:</p>${caja(JSON.stringify({ mcpServers: { nova: { url } } }))}<p class="ct-hint">Cursor abrirá el navegador para que inicies sesión y pulses Permitir.</p>`;
+    return `<p class="ct-hint">Cualquier cliente MCP con conexión remota (Streamable HTTP) y OAuth sirve: usa la dirección del servidor y deja que se registre solo. No hay claves que copiar.</p>`;
+  }
+  function _vClaude() {
+    if (!_cl) return '<div class="ct-empty">Cargando…</div>';
+    const url = _cl.url, TABS = [['claude', 'Claude'], ['code', 'Claude Code'], ['chatgpt', 'ChatGPT'], ['cursor', 'Cursor'], ['otro', 'Otro cliente']];
+    const grupos = [['Tu cuenta y tu voz', ['get_profile', 'get_voice', 'update_voice', 'get_post_performance']], ['Borradores', ['list_drafts', 'get_draft', 'create_draft', 'update_draft', 'delete_draft', 'list_snippets', 'create_snippet']], ['Programar y publicar', ['get_calendar', 'schedule_post', 'publish_post']], ['Inspiración: lo que funciona', ['search_inspiration', 'get_inspiration', 'save_inspiration', 'list_hook_patterns']]];
+    return `<div class="cl"><section class="cl-hero"><div><h3>Maneja tu LinkedIn hablando con tu IA</h3><p>Conecta Claude, ChatGPT o Cursor a Nova. Tu asistente lee tu voz y lo que está funcionando, escribe los posts, los guarda como borradores y los programa. <b>Nada se publica sin que tú lo confirmes en la conversación.</b> No necesitas ninguna clave de IA: escribe tu propio Claude.</p>
+        <label class="ct-lbl">Dirección del servidor</label><div class="cl-code"><code>${_e(url)}</code><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.copiarTxt('${_e(url)}')">Copiar</button></div></div></section>
+      <section class="cl-card"><h4>1 · Conecta tu asistente</h4><div class="cw-seg">${TABS.map(([k, l]) => `<button type="button" class="${_clTab === k ? 'on' : ''}" onclick="ContenidoModule.clTab('${k}')">${l}</button>`).join('')}</div><div class="cl-steps">${_clPasos(url)}</div></section>
+      <section class="cl-card"><h4>2 · Pídele lo que necesites</h4><div class="cl-ex">${EJEMPLOS.map(([t, p], i) => `<div class="cl-ex__i"><b>${_e(t)}</b><p>«${_e(p)}»</p><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.clEj(${i})">Copiar pedido</button></div>`).join('')}</div></section>
+      <section class="cl-card"><h4>Apps con acceso a tu Nova</h4>${(_cl.apps || []).length ? (_cl.apps || []).map(a => `<div class="cl-app"><span><b>${_e(a.client_name || 'Aplicación')}</b><small>Conectada ${_e(_fecha(a.created_at))}${a.last_used_at ? ' · último uso ' + _e(_fecha(a.last_used_at)) : ' · sin usar todavía'}</small></span><button type="button" class="btn btn--ghost btn--sm ct-del" onclick="ContenidoModule.clQuitar(${a.id})">Quitar acceso</button></div>`).join('') : '<div class="cw-none">Ninguna app conectada todavía.</div>'}</section>
+      <section class="cl-card"><h4>Qué puede hacer (${(_cl.herramientas || []).length} herramientas)</h4>${grupos.map(([t, ns]) => `<details class="ct-det"><summary>${_e(t)} · ${ns.length}</summary>${ns.map(n => { const h = (_cl.herramientas || []).find(x => x.nombre === n); return h ? `<div class="cl-tool"><code>${_e(n)}</code><span>${_e(h.descripcion)}</span></div>` : ''; }).join('')}</details>`).join('')}
+        <p class="ct-hint">Próximamente: comentar en posts de tu nicho y conectar con personas, con los mismos topes de seguridad de FLOW.</p></section></div>`;
+  }
+  function clTab(k) { _clTab = k; _pintar(); }
+  function clEj(i) { _copiaPrompt(EJEMPLOS[i][1], 'Pedido copiado: pégalo en tu chat con Claude'); }
+  async function clQuitar(id) { if (!confirm('¿Quitar el acceso de esta app? Tendrá que volver a conectarse.')) return; try { await _j('/content/mcp/' + id, { method: 'DELETE' }); _cl = await _j('/content/mcp'); _pintar(); _toast('Acceso quitado'); } catch (e) { _toast(e.message, 'error'); } }
+
   return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
-    wTexto, wGancho, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub };
+    wTexto, wGancho, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
+    vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
 })();
