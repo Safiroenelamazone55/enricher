@@ -44536,7 +44536,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
             ${enrol && !enrol.error ? stat(enrol.added, 'añadidos a la secuencia') : ''}
           </div>
           ${enrol && enrol.error ? `<div class="lm-imp-err">Se importaron, pero no se pudieron añadir a la secuencia: ${esc(enrol.error)}</div>` : ''}
-          ${enrol && enrol.misma_empresa && enrol.misma_empresa.length ? `<div class="lm-imp-err">${enrol.misma_empresa.length} no se añadieron: ya hay otro contacto activo de la misma empresa en esta secuencia.</div>` : ''}
+          ${enrol && !enrol.error && enrol.en_espera_rotacion > 0 ? `<div class="lm-imp-note"><b>${enrol.en_espera_rotacion}</b> de esos contactos comparten empresa con otro y quedaron <b>en espera</b>: tienes activada la «Rotación por empresa» en esta secuencia, así que se van activando de uno en uno. Puedes desactivarla en Ajustes de la secuencia.</div>` : (enrol && !enrol.error && enrol.skipped_company && enrol.skipped_company.length ? `<div class="lm-imp-err">${enrol.skipped_company.length} no se añadieron: ya hay otro contacto de la misma empresa en esta secuencia.</div>` : (enrol && !enrol.error && enrol.misma_empresa && enrol.misma_empresa.length ? `<div class="lm-imp-note"><b>${enrol.misma_empresa.length}</b> comparten empresa con otro contacto de la lista. <b>Se añadieron todos</b> y se contactan en paralelo; si prefieres que se vayan activando de uno en uno, activa «Rotación por empresa» en Ajustes de la secuencia.</div>` : ''))}
           ${d.errors && d.errors.length ? `<div class="lm-imp-err">${d.errors.length} fila(s) con error — ${esc(d.errors.slice(0, 3).join(' · '))}</div>` : ''}
         </div>
       </div>
