@@ -25475,7 +25475,7 @@ const LeadManagerModule = (() => {
     if (!steps.some(x => x.id === _sfl.sel)) _sfl.sel = steps.length ? steps[0].id : 0;
     const st = steps.find(x => x.id === _sfl.sel);
     box.innerHTML = `<div class="sfl-top"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.seqFlowClose()">← Volver a la secuencia</button><b class="sfl-title">${esc(s0 ? s0.nombre : '')}</b>${s0 ? _seqBadge(s0.estado) : ''}<span class="sfl-sp"></span><button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.openStepDrawer(${_sfl.seq})">+ Añadir paso</button></div>
-      <div class="sfl-main"><div class="sfl-canvas"><div class="sfl-start">Inicio</div>${steps.length ? _sedBuildRows(steps).map(r => r.type === 'branch' ? _sedBranchHtml(r, steps, (st, idx, prevDia) => _sflNode(st, idx, prevDia != null ? { dia: prevDia } : steps[idx - 1])) : _sflNode(steps[r.idx], r.idx, steps[r.idx - 1])).join('') : `<div class="sfl-empty">Esta secuencia aún no tiene pasos.</div>`}<div class="sfl-link"><button type="button" class="sfl-plus" onclick="LeadManagerModule.openStepDrawer(${_sfl.seq})">+</button></div><div class="sfl-start">Fin</div></div>
+      <div class="sfl-main"><div class="sfl-canvas"><div class="sfl-start">Inicio</div>${steps.length ? (() => { let _pv = null; return _sedBuildRows(steps).map(r => { if (r.type === 'branch') { const h = _sedBranchHtml(r, steps, (st, idx, prevDia) => _sflNode(st, idx, prevDia != null ? { dia: prevDia } : steps[idx - 1]), _pv); _pv = Math.max(_pv || 0, _rowMaxDia(r, steps)); return h; } _pv = Number(steps[r.idx].dia) || 0; return _sflNode(steps[r.idx], r.idx, steps[r.idx - 1]); }).join(''); })() : `<div class="sfl-empty">Esta secuencia aún no tiene pasos.</div>`}<div class="sfl-link"><button type="button" class="sfl-plus" onclick="LeadManagerModule.openStepDrawer(${_sfl.seq})">+</button></div><div class="sfl-start">Fin</div></div>
       <div class="sfl-panel">${_sflPanel(st)}</div></div>`;
   }
   function seqFlowOpen(seqId) {
@@ -26633,52 +26633,79 @@ const LeadManagerModule = (() => {
         ${vs ? `<div class="sed-node__vs">${vs.map((v, k) => `<span>${String.fromCharCode(65 + k)} · ${esc(v.nombre || 'Versión ' + String.fromCharCode(65 + k))}</span>`).join('')}</div>` : ''}
       </div>`;
   }
-  // Agrupa los pasos planos en filas: nodos sueltos, o bifurcaciones (2+ pasos que
-  // comparten cond_step_id con valores de `cond` distintos) — para dibujarlas como
-  // árbol estilo Lemlist en vez de una fila con una etiqueta de texto suelta.
+  // Agrupa los pasos planos en filas: nodos sueltos, o bifurcaciones Sí / No. Un paso puede colgar de VARIAS condiciones a la vez
+  // (ramas anidadas de un template: «si abrió el email → si aceptó la invitación»): se arma un árbol, cada vía con sus propias filas.
+  // Los pasos de una misma condición (mismo paso de referencia + misma señal) forman UNA bifurcación aunque se intercalen por día con los de otras vías.
+  const _COND_NEG = ['not_opened', 'not_clicked', 'no_reply', 'no_email'];
+  const _condBaseF = c => String(c || '').replace(/^not_/, '').replace(/^no_reply$/, 'replied').replace(/^no_email$/, 'has_email');
+  // Todas las condiciones de un paso, de la más externa a la más interna (la propia).
+  function _stepConds(st) {
+    const out = (Array.isArray(st && st.conds) ? st.conds : []).filter(c => c && c.cond).map(c => ({ cond: c.cond, ref: c.step_id || null, dias: c.dias || 0 }));
+    if (st && st.cond) out.push({ cond: st.cond, ref: st.cond_step_id || null, dias: st.cond_dias || 0 });
+    return out;
+  }
   function _sedBuildRows(steps) {
-    // Todos los pasos consecutivos que cuelgan de OTRO paso (cond_step_id) se reparten en
-    // vías, una por (paso del que cuelgan + condición): así cada camino sigue su propia
-    // línea (Sí aceptó / No aceptó / Email sin respuesta) y no se mezclan en una columna.
-    const rows = []; let i = 0;
-    while (i < steps.length) {
-      if (steps[i].cond_step_id) {
-        let j = i; const lanesMap = new Map();
-        while (j < steps.length && steps[j].cond_step_id) {
-          const key = steps[j].cond_step_id + '|' + (steps[j].cond || '_');
-          if (!lanesMap.has(key)) lanesMap.set(key, { cond: steps[j].cond || '_', refId: steps[j].cond_step_id, idxs: [] });
-          lanesMap.get(key).idxs.push(j); j++;
-        }
-        if (lanesMap.size >= 2) { rows.push({ type: 'branch', lanes: [...lanesMap.values()] }); i = j; continue; }
+    const ent = steps.map((st, idx) => ({ idx, path: _stepConds(st).filter(c => c.ref || _condBaseF(c.cond) === 'has_email') }));
+    const grp = entries => {
+      const out = [], groups = new Map();
+      for (const e of entries) {
+        if (!e.path.length) { out.push({ type: 'node', idx: e.idx }); continue; }
+        const c = e.path[0], k = (c.ref || 0) + '|' + _condBaseF(c.cond);
+        let g = groups.get(k);
+        if (!g) { g = { ref: c.ref, dias: c.dias || 0, yes: [], no: [], cy: '', cn: '' }; groups.set(k, g); out.push({ type: 'grp', g }); }
+        const rest = { idx: e.idx, path: e.path.slice(1) };
+        if (_COND_NEG.includes(c.cond)) { g.no.push(rest); g.cn = g.cn || c.cond; } else { g.yes.push(rest); g.cy = g.cy || c.cond; }
       }
-      rows.push({ type: 'node', idx: i }); i++;
+      return out.flatMap(r => {
+        if (r.type === 'node') return [r];
+        const g = r.g, lanes = [];
+        if (g.yes.length) lanes.push({ cond: g.cy, refId: g.ref, dias: g.dias, rows: grp(g.yes) });
+        if (g.no.length) lanes.push({ cond: g.cn, refId: g.ref, dias: g.dias, rows: grp(g.no) });
+        return lanes.length >= 2 ? [{ type: 'branch', refId: g.ref, dias: g.dias, lanes }] : lanes[0].rows;   // una sola vía: se ven los pasos con su etiqueta de condición
+      });
+    };
+    const rows = []; let i = 0;
+    while (i < ent.length) {
+      if (!ent[i].path.length) { rows.push({ type: 'node', idx: ent[i].idx }); i++; continue; }
+      let j = i; while (j < ent.length && ent[j].path.length) j++;
+      rows.push(...grp(ent.slice(i, j))); i = j;
     }
     return rows;
   }
-  function _sedBranchQ(canal) { return canal === 'linkedin' ? 'Si la invitación fue aceptada' : canal === 'email' ? 'Si respondió el email' : 'Si se cumple la condición'; }
+  function _rowMaxDia(row, steps) { return row.type === 'node' ? (Number(steps[row.idx].dia) || 0) : Math.max(0, ...row.lanes.map(l => Math.max(0, ...l.rows.map(r => _rowMaxDia(r, steps))))); }
+  // Texto de la pregunta de una bifurcación: «Si abrió el email en el plazo de 4 días».
+  function _sedBranchQ(cond, canal, dias) {
+    const t = _stepCondText(cond, canal) || 'se cumple la condición';
+    return t.charAt(0).toUpperCase() + t.slice(1) + (dias > 0 ? ` en el plazo de ${dias} ${dias === 1 ? 'día' : 'días'}` : '');
+  }
   function _sedLaneTag(cond, canal) {
     const pos = _COND_POS.includes(cond);
     const raw = _stepCondText(cond, canal);
-    const txt = (cond === 'replied' || cond === 'opened' || cond === 'clicked') ? 'Sí' : (cond === 'no_reply' || cond === 'not_opened' || cond === 'not_clicked') ? 'No' : raw.replace(/^si /i, '').replace(/^NO /, 'No ');
+    const txt = (cond === 'replied' || cond === 'opened' || cond === 'clicked' || cond === 'has_email') ? 'Sí' : (cond === 'no_reply' || cond === 'not_opened' || cond === 'not_clicked' || cond === 'no_email') ? 'No' : raw.replace(/^si /i, '').replace(/^NO /, 'No ');
     return { bg: pos ? '#E7F6EC' : '#FBE8E8', fg: pos ? '#15803D' : '#B3261E', txt: txt || (pos ? 'Sí' : 'No') };
   }
-  function _sedBranchHtml(row, steps, nodeFn) {
-    nodeFn = nodeFn || ((st, idx, prevDia) => _sedNode(st, idx, steps, prevDia));
-    const n = row.lanes.length, refIds = [...new Set(row.lanes.map(l => l.refId))];
-    const ref0 = steps.find(x => x.id === refIds[0]);
-    // Una sola pregunta si todas las vías cuelgan del mismo paso; si no, un rótulo general.
-    const q = refIds.length === 1 ? _sedBranchQ(ref0 ? ref0.canal : 'email') : 'Cada vía sigue su propia línea';
+  // Filas de UNA vía: los nodos cuelgan del anterior de su vía; una bifurcación interna sale del último paso y su espera cuenta desde ahí.
+  function _sedLaneRows(rows, steps, nodeFn, start) {
+    let prev = start, html = '';
+    for (const r of rows) {
+      if (r.type === 'node') { html += nodeFn(steps[r.idx], r.idx, prev); prev = Number(steps[r.idx].dia) || 0; }
+      else { html += _sedBranchHtml(r, steps, nodeFn, prev); prev = Math.max(prev == null ? 0 : prev, _rowMaxDia(r, steps)); }
+    }
+    return html;
+  }
+  function _sedBranchHtml(row, steps, nodeFn, prevDia) {
+    nodeFn = nodeFn || ((st, idx, pd) => _sedNode(st, idx, steps, pd));
+    const n = row.lanes.length, ref = steps.find(x => x.id === row.refId), refCanal = ref ? ref.canal : 'email';
+    const base = prevDia != null ? prevDia : (ref ? Number(ref.dia) || 0 : 0);
+    const posCond = (row.lanes.find(l => !_COND_NEG.includes(l.cond)) || row.lanes[0]).cond;
+    const q = _sedBranchQ(posCond, refCanal, row.dias);
     const pos = k => ((k + 0.5) / n * 100).toFixed(2) + '%';
     const drops = () => row.lanes.map((_, k) => `<span class="sed-branch__drop" style="left:${pos(k)}"></span>`).join('') + `<span class="sed-branch__bar" style="left:${pos(0)};right:${(100 - parseFloat(pos(n - 1))).toFixed(2)}%"></span>`;
     const laneHtml = row.lanes.map(l => {
-      const ref = steps.find(x => x.id === l.refId), refCanal = ref ? ref.canal : 'email';
       const tag = _sedLaneTag(l.cond, refCanal);
-      // Con varias fuentes, la etiqueta dice de qué paso viene la condición.
-      const src = refIds.length > 1 && ref ? ' · ' + _sedTitle(ref).split('·')[0].trim() : '';
-      let prev = ref ? Number(ref.dia) || 0 : null;
-      const nodes = l.idxs.map(idx => { const h = nodeFn(steps[idx], idx, prev); prev = Number(steps[idx].dia) || 0; return h; }).join('');
-      return `<div class="sed-branch__lane"><span class="sed-branch__tag" style="background:${tag.bg};color:${tag.fg}">${esc(tag.txt + src)}</span>
-        <div>${nodes}</div></div>`;
+      const wide = l.rows.some(r => r.type === 'branch');
+      return `<div class="sed-branch__lane${wide ? ' sed-branch__lane--wide' : ''}"><span class="sed-branch__tag" style="background:${tag.bg};color:${tag.fg}">${esc(tag.txt)}</span>
+        <div>${_sedLaneRows(l.rows, steps, nodeFn, base + (l.dias || 0))}</div></div>`;
     }).join('');
     return `<div class="sed-branch">
       <div class="sed-branch__q"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="18" cy="19" r="2.2"/><circle cx="6" cy="19" r="2.2"/><path d="M6 7.2v9.6M6 12c0-3 4-3 8-3h2"/></svg><span>${esc(q)}</span></div>
@@ -26687,12 +26714,30 @@ const LeadManagerModule = (() => {
       <div class="sed-branch__join">${drops()}</div>
     </div>`;
   }
+  // Espera que se ve en cada paso (la de su vía, no la del paso anterior del arreglo): sirve para editarla igual que se muestra.
+  function _sedPrevMap(steps) {
+    const m = new Map(), nodeFn = (st, idx, pd) => { m.set(st.id, pd); return ''; };
+    let prev = null;
+    for (const r of _sedBuildRows(steps)) {
+      if (r.type === 'branch') { _sedBranchHtml(r, steps, nodeFn, prev); prev = Math.max(prev || 0, _rowMaxDia(r, steps)); }
+      else { m.set(steps[r.idx].id, null); prev = Number(steps[r.idx].dia) || 0; }
+    }
+    return m;
+  }
+  function _sedLaneGap(steps, stepId) {
+    const i = steps.findIndex(x => x.id === stepId), pd = _sedPrevMap(steps).get(stepId);
+    return pd != null ? Math.max(0, (Number(steps[i].dia) || 0) - pd) : _sedGap(steps, i);
+  }
   function _sedFlow(id, s, steps) {
     const cli = _clientName(s.outbound_client_id) || '—';
     const ini = String(cli).trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '·';
     const sch = _seqTzChip(s);
     const rows = _sedBuildRows(steps);
-    const rowsHtml = rows.map(r => r.type === 'branch' ? _sedBranchHtml(r, steps) : `<div class="sed-col">${_sedNode(steps[r.idx], r.idx, steps)}</div>`).join('');
+    let _prev = null;
+    const rowsHtml = rows.map(r => {
+      if (r.type === 'branch') { const h = _sedBranchHtml(r, steps, null, _prev); _prev = Math.max(_prev || 0, _rowMaxDia(r, steps)); return h; }
+      const h = `<div class="sed-col">${_sedNode(steps[r.idx], r.idx, steps)}</div>`; _prev = Number(steps[r.idx].dia) || 0; return h;
+    }).join('');
     return `<div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">
         <div class="sed-col"><div class="sed-start" onclick="LeadManagerModule.openSequenceDrawer(${id})" title="Cambiar remitente, horario y cadencia de la secuencia">
           <div class="sed-start__c"><small>Remitente</small><span class="sed-start__av" title="${esc(cli)}">${esc(ini)}</span></div>
@@ -27018,14 +27063,19 @@ const LeadManagerModule = (() => {
     const prev = idx ? steps[idx - 1] : null;
     try { await _putStepPatch(st, { cond, cond_step_id: prev ? prev.id : null }); _sedSel = st.id; await load(); showBanner('Condición aplicada al paso', 'success'); } catch (e) { showBanner(e.message, 'error'); }
   }
+  async function stepQuitarExternas(stepId) {
+    const st = _seqSteps(_activeSeq).find(x => x.id === stepId); if (!st) return;
+    if (!confirm('¿Quitar las condiciones externas de este paso? Dejará de depender de las ramas de arriba.')) return;
+    try { await _putStepPatch(st, { conds: [] }); showBanner('Condiciones quitadas', 'success'); await load(); openStepDrawer(st.sequence_id, stepId); } catch (e) { showBanner(e.message, 'error'); }
+  }
   async function _putStepPatch(st, patch) {
-    const b = { sequence_id: st.sequence_id, dia: st.dia, canal: st.canal, titulo: st.titulo || '', asunto: st.asunto || '', plantilla: st.plantilla || '', variants: Array.isArray(st.variants) ? st.variants : [], variant_mode: st.variant_mode || 'off', variant_field: st.variant_field || '', orden: st.orden || 0, hora: st.hora || '', cond: st.cond || '', cond_step_id: st.cond_step_id || null, accion: st.accion || '', cc_off: !!st.cc_off, reply_to_prev: !!st.reply_to_prev, post_dias: st.post_dias || '', reaccion: st.reaccion || '', reply_to_step_id: st.reply_to_step_id || null, ...patch };
+    const b = { sequence_id: st.sequence_id, dia: st.dia, canal: st.canal, titulo: st.titulo || '', asunto: st.asunto || '', plantilla: st.plantilla || '', variants: Array.isArray(st.variants) ? st.variants : [], variant_mode: st.variant_mode || 'off', variant_field: st.variant_field || '', orden: st.orden || 0, hora: st.hora || '', cond: st.cond || '', cond_step_id: st.cond_step_id || null, cond_dias: st.cond_dias || 0, conds: Array.isArray(st.conds) ? st.conds : [], accion: st.accion || '', cc_off: !!st.cc_off, reply_to_prev: !!st.reply_to_prev, post_dias: st.post_dias || '', reaccion: st.reaccion || '', reply_to_step_id: st.reply_to_step_id || null, ...patch };
     const r = await apiFetch(`${API}/sequence-steps/${st.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Error');
   }
   function sedDelay(ev, stepId) {
     const steps = _seqSteps(_activeSeq), i = steps.findIndex(x => x.id === stepId); if (i < 0) return;
-    const gap = _sedGap(steps, i);
+    const gap = _sedLaneGap(steps, stepId);
     _sedPop(ev, `<div class="sed-dl"><small>Esperar durante</small><div class="sed-dl__r"><button onclick="LeadManagerModule.sedDlStep(-1)">−</button><input id="sed-dl-n" type="number" min="0" value="${gap}" oninput="LeadManagerModule.sedDlStep(0)"><button onclick="LeadManagerModule.sedDlStep(1)">+</button><span>días</span></div>
       <label class="sed-dl__sw"><input type="checkbox" id="sed-dl-now"${gap ? '' : ' checked'} onchange="LeadManagerModule.sedDlNow(this.checked)"> Enviar inmediatamente</label>
       <button class="btn btn--primary btn--sm" style="width:100%;margin-top:8px" onclick="LeadManagerModule.sedDlApply(${stepId})">Aplicar</button></div>`, 240);
@@ -27034,7 +27084,7 @@ const LeadManagerModule = (() => {
   function sedDlNow(on) { const n = document.getElementById('sed-dl-n'); if (n && on) n.value = 0; if (n && !on && !(parseInt(n.value) > 0)) n.value = 1; }
   async function sedDlApply(stepId) {
     const steps = _seqSteps(_activeSeq), i = steps.findIndex(x => x.id === stepId); if (i < 0) return;
-    const want = Math.max(0, parseInt(document.getElementById('sed-dl-n')?.value) || 0), delta = want - _sedGap(steps, i);
+    const want = Math.max(0, parseInt(document.getElementById('sed-dl-n')?.value) || 0), delta = want - _sedLaneGap(steps, stepId);
     document.getElementById('sed-pop')?.remove();
     if (!delta) return;
     try { await _sedApi(`/sequences/${_activeSeq}/steps/shift`, { from_id: stepId, delta }); await load(); } catch (e) { showBanner(e.message, 'error'); }
@@ -27049,7 +27099,7 @@ const LeadManagerModule = (() => {
   async function sedDup(stepId) {
     const steps = _seqSteps(_activeSeq), i = steps.findIndex(x => x.id === stepId); if (i < 0) return; const st = steps[i];
     try {
-      const row = await _sedApi('/sequence-steps', { sequence_id: st.sequence_id, dia: st.dia, orden: st.orden || 0, canal: st.canal, titulo: st.titulo ? st.titulo + ' (copia)' : '', asunto: st.asunto || '', plantilla: st.plantilla || '', variants: Array.isArray(st.variants) ? st.variants : [], variant_mode: st.variant_mode || 'off', variant_field: st.variant_field || '', hora: st.hora || '', cond: st.cond || '', cond_step_id: st.cond_step_id || null, accion: st.accion || '', cc_off: !!st.cc_off, post_dias: st.post_dias || '', reaccion: st.reaccion || '' });
+      const row = await _sedApi('/sequence-steps', { sequence_id: st.sequence_id, dia: st.dia, orden: st.orden || 0, canal: st.canal, titulo: st.titulo ? st.titulo + ' (copia)' : '', asunto: st.asunto || '', plantilla: st.plantilla || '', variants: Array.isArray(st.variants) ? st.variants : [], variant_mode: st.variant_mode || 'off', variant_field: st.variant_field || '', hora: st.hora || '', cond: st.cond || '', cond_step_id: st.cond_step_id || null, cond_dias: st.cond_dias || 0, conds: Array.isArray(st.conds) ? st.conds : [], accion: st.accion || '', cc_off: !!st.cc_off, post_dias: st.post_dias || '', reaccion: st.reaccion || '' });
       const ids = steps.map(x => x.id); ids.splice(i + 1, 0, row.id);
       await _sedApi(`/sequences/${_activeSeq}/steps/reorder`, { ids });
       _sedSel = row.id; await load();
@@ -30250,28 +30300,34 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       const en0 = c0 && (c0.sequences || []).find(s => s.id === st.sequence_id);
       if (en0 && String(en0.skip_canales || '').split(',').includes(st.canal)) return false;
     }
-    const cd = (st && st.cond) || ''; if (!cd) return true;
-    const sig = st.cond_step_id ? ((_seqSignals || {})[cid] || {})[st.cond_step_id] : null;
-    if (['opened', 'not_opened', 'clicked', 'not_clicked'].includes(cd)) {
-      const o = !!(sig && sig.o), cl = !!(sig && sig.c);
-      return cd === 'opened' ? o : cd === 'not_opened' ? !o : cd === 'clicked' ? cl : !cl;
+    // Todas las condiciones del paso deben cumplirse a la vez (las externas de una rama anidada + la propia).
+    for (const c of _stepConds(st)) {
+      const base = _condBaseF(c.cond), neg = _COND_NEG.includes(c.cond), sigs = (_seqSignals || {})[cid] || {};
+      let v;
+      if (base === 'has_email') { const k = (_contacts || []).find(x => x.id === cid); v = !!(k && k.email); }
+      else {
+        const sig = c.ref ? sigs[c.ref] : null, dec = c.ref && c.dias > 0 ? (sigs._dec || {})[c.ref + ':' + base] : undefined;   // con plazo: la decisión que el motor ya tomó
+        v = dec !== undefined ? !!dec : base === 'opened' ? !!(sig && sig.o) : base === 'clicked' ? !!(sig && sig.c) : (sig ? !!sig.r : _respondedC(cid));
+      }
+      if (neg ? v : !v) return false;
     }
-    const r = sig ? !!sig.r : _respondedC(cid);
-    return cd === 'replied' ? r : cd === 'no_reply' ? !r : true;
+    return true;
   }
   // ── Condición del paso: etiquetas y opciones según el canal del paso de referencia ──
-  const _COND_POS = ['replied', 'opened', 'clicked'];
+  const _COND_POS = ['replied', 'opened', 'clicked', 'has_email'];
   function _stepCondText(cd, refCanal) {
     const li = refCanal === 'linkedin';
     return { replied: li ? 'si aceptó la conexión' : 'si respondió', no_reply: li ? 'si NO aceptó la conexión' : 'si NO respondió',
-             opened: 'si abrió el email', not_opened: 'si NO abrió el email', clicked: 'si hizo clic', not_clicked: 'si NO hizo clic' }[cd] || '';
+             opened: 'si abrió el email', not_opened: 'si NO abrió el email', clicked: 'si hizo clic', not_clicked: 'si NO hizo clic', has_email: 'si tiene email', no_email: 'si NO tiene email' }[cd] || '';
   }
   function _stepCondBadge(st) {
-    if (!st || !st.cond) return '';
-    const ref = (_seqSteps(_activeSeq) || []).find(x => x.id === st.cond_step_id);
-    const txt = _stepCondText(st.cond, ref && ref.canal);
-    const pos = _COND_POS.includes(st.cond);
-    return `<span class="lm-vb" style="background:${pos ? '#E7F6EC' : '#FEF3C7'};color:${pos ? '#15803D' : '#B45309'}" title="Este paso solo se hace ${esc(txt)}${ref ? ' (según el paso del día ' + ref.dia + ')' : ''}">${esc(txt)}</span>`;
+    const cs = _stepConds(st); if (!cs.length) return '';
+    const steps = _seqSteps(_activeSeq) || [];
+    return cs.map(c => {
+      const ref = steps.find(x => x.id === c.ref), txt = _stepCondText(c.cond, ref && ref.canal), pos = _COND_POS.includes(c.cond);
+      const plazo = c.dias > 0 ? ` en el plazo de ${c.dias} ${c.dias === 1 ? 'día' : 'días'}` : '';
+      return `<span class="lm-vb" style="background:${pos ? '#E7F6EC' : '#FEF3C7'};color:${pos ? '#15803D' : '#B45309'}" title="Este paso solo se hace ${esc(txt + plazo)}${ref ? ' (según el paso del día ' + ref.dia + ')' : ''}${cs.length > 1 ? '. Deben cumplirse las ' + cs.length + ' condiciones del paso.' : ''}">${esc(txt + (c.dias > 0 ? ' · ' + c.dias + ' d' : ''))}</span>`;
+    }).join('');
   }
   // ¿Se puede medir esa señal? Las respuestas por email necesitan el buzón conectado con lectura; las aperturas y clics,
   // además, que el email lo envíe Nova; las respuestas de WhatsApp, el WhatsApp del cliente conectado.
@@ -41318,6 +41374,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
           ${st && st.cond && !st.cond_step_id ? '<option value="" selected>En general (cualquier respuesta de la secuencia)</option>' : ''}
           ${existing.filter(x => !st || x.id !== st.id).map((x, i, arr) => `<option value="${x.id}"${st && st.cond_step_id ? (String(st.cond_step_id) === String(x.id) ? ' selected' : '') : (!st && i === arr.length - 1 ? ' selected' : '')}>Día ${x.dia} · ${esc(_TOUCH[x.canal] ? _TOUCH[x.canal][0] : x.canal)}${_accionLabel(x.canal, x.accion) ? ' · ' + esc(_accionLabel(x.canal, x.accion)) : ''}${x.titulo ? ' — ' + esc(x.titulo) : ''}</option>`).join('')}
         </select></label>
+        <label class="fin-cfg-field fin-pi-full" id="step-cond-dias-wrap" style="display:${st && st.cond && _condBaseF(st.cond) !== 'has_email' ? 'flex' : 'none'}"><span class="fin-cfg-lbl">En el plazo de (días)</span><input class="form-input" type="number" min="0" max="90" id="step-cond-dias" value="${st && st.cond_dias ? st.cond_dias : 0}"><span class="seq-drip-hint">0 = se mira al llegar al paso. Con un plazo (p. ej. 4) solo cuenta lo que pasó dentro de esos días, y la decisión se toma una vez, cuando el contacto llega a esta rama.</span></label>
+        ${st && (st.conds || []).length ? `<div class="fin-pi-full stp-outer"><b>Además, este paso solo se hace si:</b> ${_stepCondBadge({ conds: st.conds })}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.stepQuitarExternas(${st.id})">Quitar estas condiciones</button><span class="seq-drip-hint">Vienen de una rama anidada del template. Si las quitas, el paso solo dependerá de la condición de arriba.</span></div>` : ''}
         <div class="fin-pi-full step-sec-h"><span class="step-sec-n">2</span> El mensaje — qué se envía <span class="sp"></span><button type="button" class="seq-days-preset" id="step-prev-btn" onclick="LeadManagerModule.stepPreview(${seqId})">👁 Vista previa</button></div>
         <div id="step-preview" class="fin-pi-full" style="display:none"></div>
         ${(() => { const sq = (_sequences || []).find(x => x.id === seqId); const cli = (_clients || []).find(c => c.id === sq?.outbound_client_id); const cc = cli?.cc_email || ''; return cc ? `<label class="step-opt fin-pi-full" id="step-cc-wrap" title="Desmárcalo para que este paso salga sin copia"><input type="checkbox" id="step-cc" ${st?.cc_off ? '' : 'checked'} style="width:auto"><span class="step-opt__t">CC del cliente</span><span class="step-opt__m">${esc(cc)}</span></label>` : ''; })()}
@@ -41430,6 +41488,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const cur = sel.value;
     sel.innerHTML = _stepCondOptsHtml(refStep ? refStep.canal : '', cur);   // las opciones cambian según el canal del paso elegido
     if (wrap) wrap.style.display = sel.value ? 'flex' : 'none';
+    { const dw = $('step-cond-dias-wrap'); if (dw) dw.style.display = sel.value && _condBaseF(sel.value) !== 'has_email' ? 'flex' : 'none'; }
     if (hint) {
       const av = _stepCondAvail(refStep ? refStep.canal : (_stepFormSteps[_stepFormSteps.length - 1] || {}).canal || '');
       const cli = esc(av.cli);
@@ -41721,7 +41780,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const asunto = ((d.variants[0] && d.variants[0].asunto) || '').trim();
     const ccBox = $('step-cc');
     const replyBox = $('step-reply');
-    const body = { sequence_id: seqId, dia, canal: $('step-canal')?.value || 'email', titulo: $('step-titulo')?.value.trim() || '', asunto, plantilla, variants, variant_mode: d.mode === 'idioma' ? 'segment' : d.mode, variant_field: d.mode === 'idioma' ? 'idioma' : d.field, orden: dia, hora: $('step-hora')?.value || '', cond: $('step-cond')?.value || '', cond_step_id: $('step-cond')?.value ? ($('step-cond-ref')?.value || null) : null, accion: $('step-accion')?.value || '',
+    const body = { sequence_id: seqId, dia, canal: $('step-canal')?.value || 'email', titulo: $('step-titulo')?.value.trim() || '', asunto, plantilla, variants, variant_mode: d.mode === 'idioma' ? 'segment' : d.mode, variant_field: d.mode === 'idioma' ? 'idioma' : d.field, orden: dia, hora: $('step-hora')?.value || '', cond: $('step-cond')?.value || '', cond_step_id: $('step-cond')?.value ? ($('step-cond-ref')?.value || null) : null, cond_dias: $('step-cond')?.value ? Math.max(0, parseInt($('step-cond-dias')?.value) || 0) : 0, accion: $('step-accion')?.value || '',
       post_dias: $('step-post-dias')?.value || '', reaccion: $('step-reaccion')?.value || '', cc_off: ccBox ? !ccBox.checked : false, reply_to_prev: !!(replyBox && replyBox.checked), reply_to_step_id: (replyBox && replyBox.checked) ? (($('step-reply-to') || {}).value || null) : null };
     const btn = $('step-save'); if (btn) btn.disabled = true;
     try {
@@ -46124,7 +46183,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqNoEmailMenu, seqNoEmailSkip, seqNoEmailInvalid, seqNoEmailRemove, seqNoEmailAccepted,
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
-    rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, seqMarkStepOutcome,
+    rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
     cmtGenerate, cmtCopy, cmtCopyPrompt, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,

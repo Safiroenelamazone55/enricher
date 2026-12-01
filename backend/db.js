@@ -829,6 +829,17 @@ async function initDb() {
     // cualquier parte de la secuencia). Con valor: la condición mira la señal de
     // ESE paso puntual — ver _stepResponded en sendEngine.js.
     await pool.query(`ALTER TABLE sequence_steps ADD COLUMN IF NOT EXISTS cond_step_id INTEGER REFERENCES sequence_steps(id) ON DELETE SET NULL;`);
+    // Ramas anidadas (templates con «Si abrió… → Si aceptó…»): condiciones EXTERNAS que también deben cumplirse (todas a la vez, Y).
+    // [{ cond, step_id, dias }] de la más externa a la más interna; la condición del propio paso (cond/cond_step_id) es la más interna.
+    // cond_dias = plazo de la condición del paso («si abrió en el plazo de 4 días»); 0 = sin plazo (se mira al momento).
+    await pool.query(`ALTER TABLE sequence_steps ADD COLUMN IF NOT EXISTS conds JSONB NOT NULL DEFAULT '[]'::jsonb;`);
+    await pool.query(`ALTER TABLE sequence_steps ADD COLUMN IF NOT EXISTS cond_dias INTEGER NOT NULL DEFAULT 0;`);
+    // Decisión de una condición con plazo: se toma UNA vez por contacto (al llegar a la rama) y no cambia aunque la señal cambie después,
+    // como en un nodo «Sí/No» de lemlist. Evita que alguien termine con pasos de las dos ramas.
+    await pool.query(`CREATE TABLE IF NOT EXISTS lm_branch_decisions (
+      contact_id INTEGER NOT NULL, step_id INTEGER NOT NULL, signal TEXT NOT NULL, value BOOLEAN NOT NULL, decided_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (contact_id, step_id, signal)
+    );`);
     // Zona horaria del prospecto por secuencia (IANA, p. ej. America/New_York) → ventana de envío sugerida.
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT '';`);
     // Arranque escalonado (drip): nº de contactos nuevos a arrancar por día al enrolar. 0 = todos el mismo día.

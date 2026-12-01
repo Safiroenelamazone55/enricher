@@ -365,34 +365,83 @@ async function _stepResponded(pool, contactId, stepId) {
   }
   return false;
 }
-// Ramificación por respuesta — MISMA regla que el frontend (_stepCondMatch en
-// app.js): '' = para todos; 'replied' = solo si respondió/aceptó LinkedIn;
-// 'no_reply' = solo si NO respondió. Sin cond_step_id: "respondió" es GLOBAL
-// (disposition='respondio' O aceptó LinkedIn en cualquier parte — igual que
-// antes, se mantiene por compatibilidad con pasos ya creados). CON
-// cond_step_id: mira la señal de ESE paso puntual (_stepResponded arriba).
-async function _condMatch(pool, step, enr) {
-  const cd = (step && step.cond) || '';
-  if (!cd) return true;
-  // Señales de aperturas/clics del email de OTRO paso (solo emails enviados por Nova llevan seguimiento).
-  if (['opened', 'not_opened', 'clicked', 'not_clicked'].includes(cd)) {
-    if (!step.cond_step_id) return true;
-    const { rows: [ev] } = await pool.query(
-      `SELECT COALESCE(BOOL_OR(e.tipo='open'), false) AS o, COALESCE(BOOL_OR(e.tipo='click'), false) AS c
-         FROM lm_messages m JOIN lm_message_events e ON e.message_id = m.id
-        WHERE m.contact_id=$1 AND m.step_id=$2`, [enr.contact_id, step.cond_step_id]);
-    const o = !!(ev && ev.o), c = !!(ev && ev.c);
-    return cd === 'opened' ? o : cd === 'not_opened' ? !o : cd === 'clicked' ? c : !c;
+// Ramificación por condición — MISMA regla que el frontend (_stepCondMatch en app.js).
+// Un paso puede llevar VARIAS condiciones que deben cumplirse a la vez (Y): las externas en step.conds (ramas anidadas de un template:
+// «si abrió el email → si aceptó la invitación») y la propia (cond / cond_step_id / cond_dias), que es la más interna.
+//   · 'opened' / 'not_opened' / 'clicked' / 'not_clicked': señal del email de OTRO paso (solo emails enviados por Nova llevan seguimiento).
+//   · 'replied' / 'no_reply': respondió / aceptó la conexión. Sin cond_step_id es GLOBAL (disposition='respondio' O aceptó LinkedIn en cualquier parte).
+//   · 'has_email' / 'no_email': el contacto tiene (o no) email.
+// Plazo (dias > 0, «en el plazo de 4 días»): la señal solo cuenta si ocurrió dentro del plazo (email) y la decisión se toma UNA vez por contacto
+// (lm_branch_decisions) cuando llega a la rama: no cambia aunque la señal cambie después.
+// Modos: 'live' (por defecto: usa la decisión guardada o mira ahora, sin guardar) · 'look' (para elegir el siguiente paso: una condición con plazo
+// aún sin decidir se da por POSIBLE, porque se decide al llegar) · 'exec' (al ejecutar el paso: mira ahora y GUARDA la decisión).
+const _NEG = new Set(['not_opened', 'not_clicked', 'no_reply', 'no_email']);
+const _condBase = c => String(c || '').replace(/^not_/, '').replace(/^no_reply$/, 'replied').replace(/^no_email$/, 'has_email');
+const _KNOWN = new Set(['opened', 'clicked', 'replied', 'has_email']);
+const _condList = step => { const out = Array.isArray(step && step.conds) ? step.conds.filter(c => c && c.cond) : []; if (step && step.cond) out.push({ cond: step.cond, step_id: step.cond_step_id || null, dias: step.cond_dias || 0 }); return out; };
+const _isWindowed = step => _condList(step).some(c => c.dias > 0 && c.step_id);
+async function _ensureConds(pool, step) {
+  if (!step || !step.id || step.conds !== undefined) return;
+  const { rows: [r] } = await pool.query('SELECT conds, cond_dias FROM sequence_steps WHERE id=$1', [step.id]);
+  step.conds = (r && r.conds) || []; if (step.cond_dias === undefined) step.cond_dias = (r && r.cond_dias) || 0;
+}
+// Valor «positivo» de una señal (abrió, hizo clic, respondió, tiene email), o null si no se puede medir (la condición entonces no restringe).
+async function _signalNow(pool, base, stepId, enr, dias) {
+  if (base === 'has_email') {
+    let e = enr.email;
+    if (e === undefined) { const { rows: [k] } = await pool.query('SELECT email FROM lm_contacts WHERE id=$1', [enr.contact_id]); e = k && k.email; }
+    return !!(e && String(e).trim());
   }
-  const responded = step.cond_step_id
-    ? await _stepResponded(pool, enr.contact_id, step.cond_step_id)
-    : (['respondio','interesado'].includes(enr.disposition) || !!enr.li_aceptado_at);
-  return cd === 'replied' ? responded : cd === 'no_reply' ? !responded : true;
+  if (base === 'opened' || base === 'clicked') {
+    if (!stepId) return null;
+    const tipo = base === 'opened' ? 'open' : 'click';
+    const { rows: [ev] } = await pool.query(
+      `SELECT COALESCE(BOOL_OR(e.tipo=$3 AND ($4::int <= 0 OR m.sent_at IS NULL OR e.created_at <= m.sent_at + ($4::int || ' days')::interval)), false) AS v
+         FROM lm_messages m JOIN lm_message_events e ON e.message_id = m.id
+        WHERE m.contact_id=$1 AND m.step_id=$2`, [enr.contact_id, stepId, tipo, dias || 0]);
+    return !!(ev && ev.v);
+  }
+  return stepId ? await _stepResponded(pool, enr.contact_id, stepId) : (['respondio', 'interesado'].includes(enr.disposition) || !!enr.li_aceptado_at);
+}
+async function _condOne(pool, c, enr, mode) {
+  const base = _condBase(c.cond); if (!_KNOWN.has(base)) return true;
+  const stepId = c.step_id || null, dias = parseInt(c.dias) || 0;
+  let val;
+  if (dias > 0 && stepId) {
+    const { rows: [d] } = await pool.query('SELECT value FROM lm_branch_decisions WHERE contact_id=$1 AND step_id=$2 AND signal=$3', [enr.contact_id, stepId, base]);
+    if (d) val = d.value;
+    else if (mode === 'look') return true;
+    else {
+      val = await _signalNow(pool, base, stepId, enr, dias);
+      if (val !== null && mode === 'exec') await pool.query('INSERT INTO lm_branch_decisions (contact_id, step_id, signal, value) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [enr.contact_id, stepId, base, val]);
+    }
+  } else val = await _signalNow(pool, base, stepId, enr, dias);
+  if (val === null) return true;
+  return _NEG.has(c.cond) ? !val : val;
+}
+async function _condMatch(pool, step, enr, mode) {
+  await _ensureConds(pool, step);
+  for (const c of _condList(step)) if (!(await _condOne(pool, c, enr, mode || 'live'))) return false;
+  return true;
 }
 // Primer índice desde fromIdx (inclusive) cuya condición aplica al contacto, o -1.
-async function _nextEffIdx(pool, steps, enr, fromIdx) {
-  for (let i = Math.max(0, fromIdx); i < steps.length; i++) if (await _condMatch(pool, steps[i], enr)) return i;
+async function _nextEffIdx(pool, steps, enr, fromIdx, mode) {
+  for (let i = Math.max(0, fromIdx); i < steps.length; i++) if (await _condMatch(pool, steps[i], enr, mode)) return i;
   return -1;
+}
+// Tras saltar un paso que no aplica: con ramas de plazo, el paso al que se salta espera lo que dicta el template (diferencia de días entre ambos), no sale de inmediato.
+async function _saltarA(pool, enr, steps, curIdx, skipIdx, conSalida) {
+  const cur = steps[curIdx], tgt = steps[skipIdx];
+  if (cur && tgt && (_isWindowed(cur) || _isWindowed(tgt))) {
+    const d = Math.max(0, (tgt.dia || 1) - (cur.dia || 1));
+    if (d > 0) {
+      const base = _todayUTC(); base.setUTCDate(base.getUTCDate() + d);
+      const when = _rollFwd(base, _sanSendDays(enr.send_days)).toISOString();
+      await pool.query(`UPDATE lm_contact_sequences SET paso=$1, next_action_at=$3 WHERE id=$2`, [skipIdx + 1, enr.enr_id, when]);
+      return;
+    }
+  }
+  await pool.query(conSalida ? `UPDATE lm_contact_sequences SET paso=$1, next_action_at=NOW() WHERE id=$2` : `UPDATE lm_contact_sequences SET paso=$1 WHERE id=$2`, [skipIdx + 1, enr.enr_id]);
 }
 
 async function _pauseEnrollment(pool, enr, reason, taskNote) {
@@ -439,7 +488,7 @@ async function _maybeActivateNextInRotation(pool, enr) {
 async function _advance(pool, enr, steps, curIdx) {
   // Salta los pasos cuya condición ('replied'/'no_reply') no aplique al contacto —
   // ramificación automática, mismo criterio que _effIdx en el frontend.
-  const nextIdx = await _nextEffIdx(pool, steps, enr, curIdx + 1);
+  const nextIdx = await _nextEffIdx(pool, steps, enr, curIdx + 1, 'look');
   const next = nextIdx >= 0 ? steps[nextIdx] : null;
   if (!next) {
     await pool.query(
@@ -579,7 +628,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   } catch (e) { console.warn('[send-engine] exclusiones:', e.message); }
 
   const { rows: steps } = await pool.query(
-    `SELECT id, dia, canal, titulo, plantilla, espera_dias, variants, variant_mode, variant_field, asunto, cc_off, reply_to_prev, reply_to_step_id, cond, cond_step_id
+    `SELECT id, dia, canal, titulo, plantilla, espera_dias, variants, variant_mode, variant_field, asunto, cc_off, reply_to_prev, reply_to_step_id, cond, cond_step_id, conds, cond_dias
        FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`,
     [enr.sequence_id]
   );
@@ -594,10 +643,10 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   // (p. ej. "solo si no respondió" y justo respondió), el motor lo saltaba
   // igual y mandaba el correo de todas formas — acá se corrige el paso YA MISMO
   // (sin enviar nada en este tick) y se reintenta en el próximo (60s).
-  if (!(await _condMatch(pool, step, enr))) {
-    const skipIdx = await _nextEffIdx(pool, steps, enr, curIdx);
+  if (!(await _condMatch(pool, step, enr, 'exec'))) {
+    const skipIdx = await _nextEffIdx(pool, steps, enr, curIdx, 'exec');
     if (skipIdx < 0) await pool.query(`UPDATE lm_contact_sequences SET estado='terminado', next_action_at=NULL WHERE id=$1`, [enr.enr_id]);
-    else await pool.query(`UPDATE lm_contact_sequences SET paso=$1, next_action_at=NOW() WHERE id=$2`, [skipIdx + 1, enr.enr_id]);
+    else await _saltarA(pool, enr, steps, curIdx, skipIdx, true);
     return false;
   }
 
@@ -903,7 +952,7 @@ async function advancePastStep(pool, userId, contactId, sequenceId, stepId) {
     [userId, contactId, sequenceId]);
   if (!enr) return false;
   const { rows: steps } = await pool.query(
-    `SELECT id, dia, canal, espera_dias, cond, cond_step_id FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`,
+    `SELECT id, dia, canal, espera_dias, cond, cond_step_id, conds, cond_dias FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`,
     [sequenceId]);
   const curIdx = steps.findIndex(x => x.id === stepId);
   if (curIdx < 0) return false;
@@ -1226,17 +1275,17 @@ async function _draftPreapprovedBatch(pool, seen, onlyContactId) {
       // Lista de exclusión: si la empresa/contacto quedó excluido DESPUÉS de inscribirse (o entró por otra vía), no se redacta ni el borrador.
       try { if (await require('./exclusions').isEnrollmentExcluded(pool, enr)) { await _pauseEnrollment(pool, enr, 'excluida', null); continue; } } catch (e) { console.warn('[draft] exclusiones:', e.message); }
       const { rows: steps } = await pool.query(
-        `SELECT id, dia, canal, titulo, plantilla, espera_dias, variants, variant_mode, variant_field, asunto, cc_off, cond, cond_step_id
+        `SELECT id, dia, canal, titulo, plantilla, espera_dias, variants, variant_mode, variant_field, asunto, cc_off, cond, cond_step_id, conds, cond_dias
            FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [enr.sequence_id]);
       const curIdx0 = (enr.paso || 1) - 1;
       let step = steps[curIdx0];
       // Mismo auto-salto que _tickWorkspace: si el paso donde está ya no aplica
       // (ramificación por respuesta), corrige el paso YA y no redacta un borrador
       // que no debería salir — la próxima pasada retoma desde el paso correcto.
-      if (step && !(await _condMatch(pool, step, enr))) {
-        const skipIdx = await _nextEffIdx(pool, steps, enr, curIdx0);
+      if (step && !(await _condMatch(pool, step, enr, 'exec'))) {
+        const skipIdx = await _nextEffIdx(pool, steps, enr, curIdx0, 'exec');
         if (skipIdx < 0) await pool.query(`UPDATE lm_contact_sequences SET estado='terminado', next_action_at=NULL WHERE id=$1`, [enr.enr_id]);
-        else await pool.query(`UPDATE lm_contact_sequences SET paso=$1 WHERE id=$2`, [skipIdx + 1, enr.enr_id]);
+        else await _saltarA(pool, enr, steps, curIdx0, skipIdx, false);
         continue;
       }
       if (!step || step.canal !== 'email') continue;
@@ -1437,4 +1486,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt };
+module.exports = { _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt };

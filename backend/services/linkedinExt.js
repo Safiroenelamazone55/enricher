@@ -383,12 +383,12 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     const se = sendEngine();
     try {
       if (ac.tipo === 'invite') {
-        const { rows: steps } = await pool.query(`SELECT id, dia, canal, espera_dias, cond, cond_step_id FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [ac.sequence_id]);
+        const { rows: steps } = await pool.query(`SELECT id, dia, canal, espera_dias, cond, cond_step_id, conds, cond_dias FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [ac.sequence_id]);
         const cur = steps.findIndex(x => x.id === ac.step_id);
         const { rows: [k] } = await pool.query(`SELECT disposition, li_aceptado_at FROM lm_contacts WHERE id=$1`, [ac.contact_id]);
         const later = steps.slice(cur + 1);
-        const eff = await se.nextEffIdx(pool, steps, { contact_id: ac.contact_id, disposition: k && k.disposition, li_aceptado_at: k && k.li_aceptado_at }, cur + 1);
-        if (cur >= 0 && eff < 0 && later.some(x => x.cond === 'replied') && !(k && k.li_aceptado_at)) {
+        const eff = await se.nextEffIdx(pool, steps, { contact_id: ac.contact_id, disposition: k && k.disposition, li_aceptado_at: k && k.li_aceptado_at }, cur + 1, 'look');
+        if (cur >= 0 && eff < 0 && later.some(x => x.cond === 'replied' || (x.conds || []).some(c => c && c.cond === 'replied')) && !(k && k.li_aceptado_at)) {
           await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason='esperando_aceptacion', paso_date=CURRENT_DATE WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3 AND estado='activo'`, [ac.user_id, ac.contact_id, ac.sequence_id]);
           return;
         }
@@ -521,7 +521,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       // (2b) Pasos de LinkedIn de secuencias con «LinkedIn automático»
       const { rows: pend } = await pool.query(`
         SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, s.drip_per_day, s.timezone AS seq_tz, s.outbound_client_id, s.campaign_id, s.send_days, s.nombre AS seq_nombre,
-               st.id AS step_id, st.accion, st.plantilla, st.asunto, st.post_dias, st.reaccion, s.li_plan, st.variants, st.variant_mode, st.variant_field, st.canal, st.cond, st.cond_step_id,
+               st.id AS step_id, st.accion, st.plantilla, st.asunto, st.post_dias, st.reaccion, s.li_plan, st.variants, st.variant_mode, st.variant_field, st.canal, st.cond, st.cond_step_id, st.conds, st.cond_dias,
                k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.idioma, k.idiomas, k.company_id, k.disposition, k.li_aceptado_at
           FROM lm_contact_sequences cs
           JOIN sequences s ON s.id = cs.sequence_id AND s.estado = 'activa' AND s.linkedin_auto
@@ -544,7 +544,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           cupoEntrada.set(ck, cupoEntrada.get(ck) - 1);
         }
         // ¿El paso aplica a esta persona (condición de aceptó / respondió)? Si no, se salta
-        if (!(await se.condMatch(pool, { cond: e.cond, cond_step_id: e.cond_step_id }, { contact_id: e.contact_id, disposition: e.disposition, li_aceptado_at: e.li_aceptado_at }))) { await se.advancePastStep(pool, e.user_id, e.contact_id, e.sequence_id, e.step_id); continue; }
+        if (!(await se.condMatch(pool, { cond: e.cond, cond_step_id: e.cond_step_id, conds: e.conds || [], cond_dias: e.cond_dias || 0 }, { contact_id: e.contact_id, disposition: e.disposition, li_aceptado_at: e.li_aceptado_at }, 'exec'))) { await se.advancePastStep(pool, e.user_id, e.contact_id, e.sequence_id, e.step_id); continue; }
         if (e.accion === 'comentario' && !process.env.ANTHROPIC_API_KEY) continue;   // sin clave de IA: se hace a mano (la secuencia muestra el aviso)
         if (e.accion === 'inmail' && e.li_plan !== 'premium') continue;              // campaña con cuenta gratuita: InMail a mano
         const slug = slugDe(e.linkedin);

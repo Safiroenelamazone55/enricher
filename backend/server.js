@@ -4980,7 +4980,10 @@ function _sanSendDays(v) { const s = String(v || ''); return (/^[01]{7}$/.test(s
 function _sanHora(v) { const s = String(v || '').trim(); const m = s.match(/^(\d{1,2}):(\d{2})$/); if (!m) return ''; const h = +m[1], mi = +m[2]; return (h >= 0 && h < 24 && mi >= 0 && mi < 60) ? String(h).padStart(2, '0') + ':' + m[2] : ''; }
 // Condición de rama de un paso: '' (todos) | 'replied' (respondió/aceptó) | 'no_reply' (no respondió).
 // + señales de email de un paso concreto: abrió / no abrió / hizo clic / no hizo clic (requieren cond_step_id de un paso de email enviado por Nova)
-function _sanCond(v) { return ['replied', 'no_reply', 'opened', 'not_opened', 'clicked', 'not_clicked'].includes(v) ? v : ''; }
+function _sanCond(v) { return ['replied', 'no_reply', 'opened', 'not_opened', 'clicked', 'not_clicked', 'has_email', 'no_email'].includes(v) ? v : ''; }
+// Condiciones externas de un paso (ramas anidadas): [{ cond, step_id, dias }], de la más externa a la más interna.
+function _sanConds(v) { return (Array.isArray(v) ? v : []).slice(0, 6).map(c => ({ cond: _sanCond(c && c.cond), step_id: parseInt(c && c.step_id) || null, dias: Math.max(0, Math.min(90, parseInt(c && c.dias) || 0)) })).filter(c => c.cond); }
+const _sanCondDias = v => Math.max(0, Math.min(90, parseInt(v) || 0));
 // Acción del paso dentro del canal (invitación con/sin nota, mensaje, follow, comentario…)
 function _sanAccion(v) { return ['invite_nota', 'invite', 'mensaje', 'inmail', 'follow', 'comentario', 'like', 'visita', 'llamada', 'voicemail', 'inicial', 'seguimiento', 'valor', 'cierre'].includes(v) ? v : ''; }
 // Antigüedad máxima aceptable de la publicación, en días (0 = sin límite).
@@ -5100,23 +5103,29 @@ function _ctplVars(t) {
 }
 function _ctplFlatten(pasos) {
   const steps = [], avisos = [];
+  // condición del template → [valor del «Sí», valor del «No», de qué paso depende]
   const COND = {
     email_opened: ['opened', 'not_opened', 'email'], email_clicked: ['clicked', 'not_clicked', 'email'], email_replied: ['replied', 'no_reply', 'email'],
-    invite_accepted: ['replied', 'no_reply', 'invite'], replied: ['replied', 'no_reply', null],
+    invite_accepted: ['replied', 'no_reply', 'invite'], replied: ['replied', 'no_reply', null], has_email: ['has_email', 'no_email', null],
   };
-  let anidadas = 0;
-  const walk = (items, off, ctx, depth) => {
+  // ctx.cond = condición MÁS INTERNA de la rama; ctx.path = las externas (todas deben cumplirse a la vez). Así un paso dentro de
+  // «Sí abrió el email → No aceptó la invitación» exige las dos cosas, y los pasos de ramas hermanas nunca se mezclan.
+  const walk = (items, off, ctx) => {
     let day = off;
     for (const it of items || []) {
       if (it.k === 'cond') {
-        const m = COND[it.cond];
-        const condOff = day + (Number(it.dias) || 0);
-        if (!m) avisos.push('Condición «' + (it.texto || it.cond) + '» no existe en Nova: sus dos ramas quedaron sin condición.');
-        if (depth > 0 && m) anidadas++;
-        const ref = m && m[2] ? (m[2] === 'email' ? ctx.lastEmail : ctx.lastInvite) : null;
-        const mk = (val) => m ? { cond: val, ref: ref == null ? null : ref } : { cond: '', ref: null };
-        const a = walk(it.si, condOff, { ...ctx, ...mk(m && m[0]) }, depth + 1);
-        const b = walk(it.no, condOff, { ...ctx, ...mk(m && m[1]) }, depth + 1);
+        const m = COND[it.cond], dias = Math.max(0, Number(it.dias) || 0), condOff = day + dias;
+        let a, b;
+        if (!m) {
+          avisos.push('Condición «' + (it.texto || it.cond) + '» no existe en Nova: sus dos ramas quedaron sin condición.');
+          a = walk(it.si, condOff, ctx); b = walk(it.no, condOff, ctx);
+        } else {
+          const ref = m[2] ? (m[2] === 'email' ? ctx.lastEmail : ctx.lastInvite) : null;
+          if (m[2] && ref == null) avisos.push('«' + (it.texto || it.cond) + '» mira un ' + (m[2] === 'email' ? 'email' : 'paso de invitación') + ' que no hay antes en el flujo: se aplicó en general.');
+          const path = ctx.cond ? ctx.path.concat([ctx.cond]) : ctx.path;
+          const mk = val => ({ ...ctx, path, cond: { cond: val, ref: ref == null ? null : ref, dias } });
+          a = walk(it.si, condOff, mk(m[0])); b = walk(it.no, condOff, mk(m[1]));
+        }
         day = Math.max(a, b, condOff);
         continue;
       }
@@ -5124,8 +5133,9 @@ function _ctplFlatten(pasos) {
       day = first ? 0 : day + (Number(it.espera) || 0);
       const v = (it.versiones || []).filter(x => x && (x.cuerpo || x.asunto));
       const base = v[0] || { asunto: '', cuerpo: '' };
-      const tipo = it.tipo;
-      const o = { dia: 1 + Math.floor(day + 1e-9), canal: 'task', accion: '', titulo: it.nombre || '', asunto: '', plantilla: _ctplVars(base.cuerpo), cond: ctx.cond || '', condRef: ctx.ref == null ? null : ctx.ref, replyRef: null, variants: [], tipo };
+      const tipo = it.tipo, cc = ctx.cond;
+      const o = { dia: 1 + Math.floor(day + 1e-9), canal: 'task', accion: '', titulo: it.nombre || '', asunto: '', plantilla: _ctplVars(base.cuerpo), cond: cc ? cc.cond : '', condRef: cc && cc.ref != null ? cc.ref : null, condDias: cc ? cc.dias : 0,
+        conds: ctx.path.map(c => ({ cond: c.cond, ref: c.ref, dias: c.dias })), replyRef: null, variants: [], tipo };
       if (tipo === 'email') { o.canal = 'email'; o.asunto = _ctplVars(base.asunto); o.accion = steps.some(s => s.tipo === 'email') ? 'seguimiento' : 'inicial'; if (o.accion === 'seguimiento') o.replyRef = steps.findIndex(s => s.tipo === 'email' && s.accion === 'inicial'); }
       else if (tipo === 'invite') { o.canal = 'linkedin'; o.accion = o.plantilla ? 'invite_nota' : 'invite'; }
       else if (tipo === 'visit') { o.canal = 'linkedin'; o.accion = 'visita'; }
@@ -5141,10 +5151,68 @@ function _ctplFlatten(pasos) {
     }
     return day;
   };
-  walk(pasos, 0, { cond: '', ref: null, lastEmail: null, lastInvite: null }, 0);
-  if (anidadas) avisos.push(anidadas + ' condición(es) anidada(s): cada paso conserva solo la condición de su rama más interna.');
-  return { steps, avisos };
+  walk(pasos, 0, { path: [], cond: null, lastEmail: null, lastInvite: null });
+  // Los pasos se guardan ordenados por día (como los lee el motor); los índices de referencia (condRef/replyRef/conds) siguen al paso, no a la posición.
+  const orden = steps.map((st, i) => ({ st, i })).sort((x, y) => (x.st.dia - y.st.dia) || (x.i - y.i));
+  const nuevoIdx = new Map(orden.map((o, k) => [o.i, k]));
+  const remap = r => (r == null || r < 0 ? r : nuevoIdx.get(r));
+  const out = orden.map(({ st }) => ({ ...st, condRef: remap(st.condRef), replyRef: remap(st.replyRef), conds: st.conds.map(c => ({ ...c, ref: remap(c.ref) })) }));
+  return { steps: out, avisos };
 }
+// Inserta los pasos aplanados de un template en una secuencia (con sus condiciones encadenadas y plazos).
+async function _ctplInsertSteps(cx, uid, seqId, steps) {
+  const ids = [];
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    const { rows: [r] } = await cx.query(`INSERT INTO sequence_steps (user_id, sequence_id, dia, canal, titulo, plantilla, orden, variants, variant_mode, variant_field, asunto, accion, reply_to_prev, cond, cond_dias)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'',$10,$11,$12,$13,$14) RETURNING id`,
+      [uid, seqId, s.dia, s.canal, s.titulo || '', s.plantilla || '', i + 1, JSON.stringify(s.variants || []), s.variants && s.variants.length > 1 ? 'random' : 'off', s.asunto || '', s.accion || '', s.accion === 'seguimiento', s.cond || '', s.condDias || 0]);
+    ids.push(r.id);
+  }
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    const cref = s.condRef != null ? ids[s.condRef] : null, rref = s.replyRef != null && s.replyRef >= 0 ? ids[s.replyRef] : null;
+    const cs = (s.conds || []).map(c => ({ cond: c.cond, step_id: c.ref != null ? ids[c.ref] : null, dias: c.dias || 0 }));
+    if (cref || rref || cs.length) await cx.query(`UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2, conds=$4::jsonb WHERE id=$3`, [cref, rref, ids[i], JSON.stringify(cs)]);
+  }
+  return ids;
+}
+// Reconstruir los pasos de una secuencia creada desde un template (para las copias hechas antes de que las ramas anidadas y los plazos se entendieran bien).
+// Solo si sigue en borrador y sin contactos. Los textos que ya editaste (mensaje, asunto, variantes) se conservan; cambia la estructura de ramas, esperas y condiciones.
+app.post('/api/lm/sequences/:id/rebuild-from-template', requireAuth, async (req, res) => {
+  const uid = req.workspaceOwnerId, cx = await pool.connect();
+  try {
+    const { rows: [sq] } = await cx.query(`SELECT id, nombre, estado, notas FROM sequences WHERE id=$1 AND user_id=$2`, [parseInt(req.params.id, 10) || 0, uid]);
+    if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
+    const m = String(sq.notas || '').match(/Copiada del template «([^»]+)»/);
+    if (!m) return res.status(400).json({ error: 'Esta secuencia no se creó desde un template' });
+    if (sq.estado !== 'draft') return res.status(400).json({ error: 'Solo se puede reconstruir una secuencia en borrador' });
+    const { rows: [n] } = await cx.query(`SELECT COUNT(*)::int AS n FROM lm_contact_sequences WHERE sequence_id=$1`, [sq.id]);
+    if (n.n > 0) return res.status(400).json({ error: 'La secuencia ya tiene contactos inscritos: no se reconstruye para no cambiarles el camino' });
+    const { rows: [t] } = await cx.query(`SELECT * FROM lm_campaign_templates WHERE titulo=$1 AND (user_id IS NULL OR user_id=$2) ORDER BY (user_id IS NULL), id DESC LIMIT 1`, [m[1], uid]);
+    if (!t) return res.status(404).json({ error: 'No encontré el template «' + m[1] + '»' });
+    const { steps, avisos } = _ctplFlatten(Array.isArray(t.pasos) ? t.pasos : []);
+    const { rows: viejos } = await cx.query(`SELECT canal, accion, titulo, plantilla, asunto, variants, variant_mode FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [sq.id]);
+    const sig = x => [x.canal, x.accion || '', x.titulo || ''].join('|'), cola = new Map();
+    viejos.forEach(v => { const k = sig(v); (cola.get(k) || cola.set(k, []).get(k)).push(v); });
+    let conservados = 0;
+    steps.forEach(s => {
+      const v = (cola.get(sig({ canal: s.canal, accion: s.accion, titulo: s.titulo })) || []).shift();
+      if (v && ((v.plantilla || '').trim() || (v.asunto || '').trim() || (Array.isArray(v.variants) && v.variants.length))) {
+        if ((v.plantilla || '') !== (s.plantilla || '') || (v.asunto || '') !== (s.asunto || '') || JSON.stringify(v.variants || []) !== JSON.stringify(s.variants || [])) conservados++;
+        s.plantilla = v.plantilla || ''; s.asunto = v.asunto || ''; s.variants = Array.isArray(v.variants) ? v.variants : [];
+      }
+    });
+    await cx.query('BEGIN');
+    await cx.query(`DELETE FROM sequence_steps WHERE sequence_id=$1`, [sq.id]);
+    await _ctplInsertSteps(cx, uid, sq.id, steps);
+    const notas = String(sq.notas || '').replace(/\nAvisos de la copia:[\s\S]*$/, '') + (avisos.length ? '\nAvisos de la copia: ' + avisos.join(' ') : '');
+    await cx.query(`UPDATE sequences SET notas=$1 WHERE id=$2`, [notas, sq.id]);
+    await cx.query('COMMIT');
+    res.json({ ok: true, pasos: steps.length, avisos, textos_editados_conservados: conservados });
+  } catch (e) { await cx.query('ROLLBACK').catch(() => {}); console.error('[rebuild-from-template]', e.message); res.status(500).json({ error: 'No se pudo reconstruir: ' + e.message }); }
+  finally { cx.release(); }
+});
 app.post('/api/lm/campaign-templates/:id/use', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId, b = req.body || {};
   const cx = await pool.connect();
@@ -5170,19 +5238,7 @@ app.post('/api/lm/campaign-templates/:id/use', requireAuth, async (req, res) => 
     const sNombre = await _conCodigoSec(campId, String(b.sequence_nombre || t.titulo).trim().slice(0, 140), null);
     const { rows: [sq] } = await cx.query(`INSERT INTO sequences (user_id, outbound_client_id, campaign_id, nombre, objetivo, estado, timezone, send_days, daily_limit, send_mode, send_interval_min, auto_activar, notas, idioma_faltante)
       VALUES ($1,$2,$3,$4,'','draft',$5,'1111100',0,'manual',10,false,$6,'base') RETURNING id`, [uid, clientId, campId, sNombre, oc.timezone || '', 'Copiada del template «' + t.titulo + '». Revisa los textos y las variables antes de activarla.']);
-    const ids = [];
-    for (let i = 0; i < steps.length; i++) {
-      const s = steps[i];
-      const { rows: [r] } = await cx.query(`INSERT INTO sequence_steps (user_id, sequence_id, dia, canal, titulo, plantilla, orden, variants, variant_mode, variant_field, asunto, accion, reply_to_prev, cond)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'',$10,$11,$12,$13) RETURNING id`,
-        [uid, sq.id, s.dia, s.canal, s.titulo || '', s.plantilla || '', i + 1, JSON.stringify(s.variants || []), s.variants && s.variants.length > 1 ? 'random' : 'off', s.asunto || '', s.accion || '', s.accion === 'seguimiento', s.cond || '']);
-      ids.push(r.id);
-    }
-    for (let i = 0; i < steps.length; i++) {
-      const s = steps[i];
-      const cref = s.condRef != null ? ids[s.condRef] : null, rref = s.replyRef != null && s.replyRef >= 0 ? ids[s.replyRef] : null;
-      if (cref || rref) await cx.query(`UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2 WHERE id=$3`, [cref, rref, ids[i]]);
-    }
+    await _ctplInsertSteps(cx, uid, sq.id, steps);
     if (avisos.length) await cx.query(`UPDATE sequences SET notas = notas || $1 WHERE id=$2`, ['\nAvisos de la copia: ' + avisos.join(' '), sq.id]);
     await cx.query(`UPDATE lm_campaign_templates SET copias = copias + 1 WHERE id=$1`, [t.id]);
     await cx.query('COMMIT');
@@ -5584,6 +5640,10 @@ app.get('/api/lm/sequences/:id/signals', requireAuth, async (req, res) => {
         out[cid][sId] = { r, o: !!(m && m.o), c: !!(m && m.c) };
       }
     }
+    try {
+      const { rows: dec } = await pool.query('SELECT contact_id, step_id, signal, value FROM lm_branch_decisions WHERE contact_id = ANY($1::int[]) AND step_id = ANY($2::int[])', [cids, stepIds]);
+      dec.forEach(d => { if (out[d.contact_id]) (out[d.contact_id]._dec = out[d.contact_id]._dec || {})[d.step_id + ':' + d.signal] = d.value; });
+    } catch (_) {}
     res.json(out);
   } catch (err) { console.error('[signals]', err.message); res.status(500).json({ error: 'Error al calcular señales' }); }
 });
@@ -5768,8 +5828,11 @@ const _lmDispositionHandler = async (req, res) => {
           const seqName = sqRow[0]?.nombre || `#${sq}`;
           const steps = (await pool.query(`SELECT id, cond, canal, titulo, dia FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC`, [sq, uid])).rows;
           let fr = -1;
-          if (pref) fr = steps.findIndex(s => (s.cond || '') === 'replied' && s.canal === pref);
-          if (fr < 0) fr = steps.findIndex(s => (s.cond || '') === 'replied');
+          const _anidada = (await pool.query(`SELECT 1 FROM sequence_steps WHERE sequence_id=$1 AND jsonb_array_length(conds) > 0 LIMIT 1`, [sq])).rowCount > 0;   // ramas anidadas (template): la decisión se toma al llegar a la rama, sin saltos
+          if (!_anidada) {
+            if (pref) fr = steps.findIndex(s => (s.cond || '') === 'replied' && s.canal === pref);
+            if (fr < 0) fr = steps.findIndex(s => (s.cond || '') === 'replied');
+          }
           const { rows: prevRow } = await pool.query(`SELECT paso, estado FROM lm_contact_sequences WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3`, [uid, cid, sq]);
           const pasoPrev = prevRow[0]?.paso || null;
           // Normalmente solo se avanza. Excepción: si el contacto está en el paso «solo si NO aceptó» (p. ej. el InMail) y el paso «aceptó»
@@ -8352,7 +8415,7 @@ async function _pendingNoEmailRows(pool, userId, seqId) {
   const seq = seqRows[0];
   if (!seq || seq.send_mode !== 'preaprobado') return [];
   const { rows: steps } = await pool.query(
-    `SELECT id, dia, canal, titulo, plantilla, variants, variant_mode, variant_field, asunto, cond, cond_step_id
+    `SELECT id, dia, canal, titulo, plantilla, variants, variant_mode, variant_field, asunto, cond, cond_step_id, conds, cond_dias
        FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [seqId]);
   if (!steps.length) return [];
   const { rows: enrs } = await pool.query(`
@@ -8370,7 +8433,7 @@ async function _pendingNoEmailRows(pool, userId, seqId) {
   const out = [];
   for (const enr of enrs) {
     const curIdx0 = (enr.paso || 1) - 1;
-    const effIdx = (await condMatch(pool, steps[curIdx0], enr)) ? curIdx0 : await nextEffIdx(pool, steps, enr, curIdx0);
+    const effIdx = (await condMatch(pool, steps[curIdx0], enr, 'look')) ? curIdx0 : await nextEffIdx(pool, steps, enr, curIdx0, 'look');
     if (effIdx < 0) continue;
     const step = steps[effIdx];
     if (!step || step.canal !== 'email') continue; // no está bloqueado por email — le toca otro canal
@@ -12065,7 +12128,8 @@ app.post('/api/campaigns/:id/duplicate', requireAuth, async (req, res) => {
       }
       for (const st of steps) {
         const c = st.cond_step_id ? map.get(st.cond_step_id) : null, r = st.reply_to_step_id ? map.get(st.reply_to_step_id) : null;
-        if (c || r) await cx.query('UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2 WHERE id=$3', [c || null, r || null, map.get(st.id)]);
+        const cs = (Array.isArray(st.conds) ? st.conds : []).map(x => ({ cond: x.cond, step_id: map.get(x.step_id) || null, dias: x.dias || 0 })).filter(x => x.cond);
+        if (c || r || cs.length || st.cond_dias) await cx.query('UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2, conds=$4::jsonb, cond_dias=$5 WHERE id=$3', [c || null, r || null, map.get(st.id), JSON.stringify(cs), st.cond_dias || 0]);
       }
       const nn = await _conCodigoSec(nc.id, s.nombre, ns.id);
       if (nn !== ns.nombre) await cx.query('UPDATE sequences SET nombre=$1 WHERE id=$2', [nn, ns.id]);
@@ -12091,25 +12155,50 @@ app.post('/api/campaigns/:id/save-template', requireAuth, async (req, res) => {
     if (!st.length) return res.status(400).json({ error: 'La secuencia no tiene pasos.' });
     const TIPO = s => s.canal === 'linkedin' ? ({ invite: 'invite', invite_nota: 'invite', visita: 'visit', mensaje: 'message', inmail: 'inmail' }[s.accion] || 'message') : (s.canal === 'email' ? 'email' : (s.canal === 'whatsapp' ? 'whatsapp' : (s.canal === 'call' ? 'call' : 'task')));
     const byId = new Map(st.map(s => [s.id, s]));
-    const POS = { opened: 1, clicked: 1, replied: 1 }, NEG = { not_opened: 1, not_clicked: 1, no_reply: 1 };
-    const KEY = (s) => {
-      const ref = byId.get(s.cond_step_id);
-      const base = String(s.cond || '').replace(/^not_/, '').replace(/^no_reply$/, 'replied');
+    const POS = { opened: 1, clicked: 1, replied: 1, has_email: 1 }, NEG = { not_opened: 1, not_clicked: 1, no_reply: 1, no_email: 1 };
+    const baseDe = c => String(c || '').replace(/^not_/, '').replace(/^no_reply$/, 'replied').replace(/^no_email$/, 'has_email');
+    const KEYOF = c => {
+      const ref = byId.get(c.ref), base = baseDe(c.cond);
+      if (base === 'has_email') return 'has_email';
       if (ref && ref.canal === 'email') return 'email_' + (base === 'opened' ? 'opened' : base === 'clicked' ? 'clicked' : 'replied');
       if (ref && ref.canal === 'linkedin' && /invite/.test(ref.accion || '')) return 'invite_accepted';
       return 'replied';
     };
-    const items = []; let prevDia = 1, last = null;
-    st.forEach((s, i) => {
-      const vs = Array.isArray(s.variants) ? s.variants.filter(v => v && (v.cuerpo || v.asunto)) : [];
-      const step = { k: 'step', id: 'stp_' + s.id, tipo: TIPO(s), nombre: s.titulo || '', espera: i === 0 ? 0 : Math.max(0, (s.dia || 1) - prevDia), versiones: vs.length ? vs.map(v => ({ asunto: v.asunto || '', cuerpo: v.cuerpo || '' })) : [{ asunto: s.asunto || '', cuerpo: s.plantilla || '' }] };
-      prevDia = s.dia || 1;
-      if ((POS[s.cond] || NEG[s.cond]) && s.cond_step_id) {
-        const gk = KEY(s) + ':' + s.cond_step_id;
-        if (last && last.gk === gk) last.item[POS[s.cond] ? 'si' : 'no'].push(step);
-        else { const item = { k: 'cond', cond: KEY(s), dias: 0, texto: '', si: [], no: [] }; item[POS[s.cond] ? 'si' : 'no'].push(step); items.push(item); last = { gk, item }; }
-      } else { items.push(step); last = null; }
-    });
+    // condiciones de un paso, de la más externa a la más interna
+    const pathDe = s => {
+      const out = (Array.isArray(s.conds) ? s.conds : []).filter(c => c && (POS[c.cond] || NEG[c.cond])).map(c => ({ cond: c.cond, ref: c.step_id, dias: c.dias || 0 }));
+      if (s.cond && (POS[s.cond] || NEG[s.cond])) out.push({ cond: s.cond, ref: s.cond_step_id, dias: s.cond_dias || 0 });
+      return out;
+    };
+    const stepItem = (s) => { const vs = Array.isArray(s.variants) ? s.variants.filter(v => v && (v.cuerpo || v.asunto)) : [];
+      return { k: 'step', id: 'stp_' + s.id, tipo: TIPO(s), nombre: s.titulo || '', espera: 0, versiones: vs.length ? vs.map(v => ({ asunto: v.asunto || '', cuerpo: v.cuerpo || '' })) : [{ asunto: s.asunto || '', cuerpo: s.plantilla || '' }], _dia: s.dia || 1 }; };
+    const maxDia = items => items.reduce((m, it) => Math.max(m, it.k === 'step' ? it._dia : Math.max(maxDia(it.si), maxDia(it.no), 0)), 0);
+    // Agrupa por condición (mismo paso de referencia + misma señal = un nodo con «Sí» y «No»), de forma recursiva; la espera se mide dentro de cada rama.
+    const build = entries => {
+      const items = [], grupos = new Map();
+      for (const e of entries) {
+        if (!e.path.length) { items.push(stepItem(e.step)); continue; }
+        const c = e.path[0], key = (c.ref || 0) + '|' + baseDe(c.cond);
+        let g = grupos.get(key);
+        if (!g) { g = { c, si: [], no: [], node: { k: 'cond', cond: KEYOF(c), dias: c.dias || 0, texto: '', si: [], no: [], _ref: c.ref } }; grupos.set(key, g); items.push(g.node); }
+        (POS[c.cond] ? g.si : g.no).push({ step: e.step, path: e.path.slice(1) });
+      }
+      grupos.forEach(g => { g.node.si = build(g.si); g.node.no = build(g.no); });
+      return items;
+    };
+    // La espera de un paso se mide dentro de su vía: el primer paso de una rama cuenta desde el último paso anterior (más el plazo de la condición), los demás desde el anterior de su vía.
+    const fill = (items, startDia) => {
+      let prev = startDia;
+      for (const it of items) {
+        if (it.k === 'step') { it.espera = prev == null ? 0 : Math.max(0, it._dia - prev); prev = it._dia; continue; }
+        const base = prev != null ? prev : ((byId.get(it._ref) || {}).dia || 1), ini = base + (it.dias || 0);
+        fill(it.si, ini); fill(it.no, ini);
+        prev = Math.max(base, maxDia([it]));
+      }
+    };
+    const limpia = items => items.map(it => { if (it.k === 'step') { const { _dia, ...r } = it; return r; } const { _ref, ...r } = it; return { ...r, si: limpia(it.si), no: limpia(it.no) }; });
+    const arbol = build(st.map(s => ({ step: s, path: pathDe(s) }))); fill(arbol, null);
+    const items = limpia(arbol);
     const solo = st.every(s => s.canal === 'email');
     const titulo = String(b.titulo || '').trim().slice(0, 140) || String(c.nombre || '').replace(_RE_COD, '').trim();
     const { rows: [u] } = await pool.query('SELECT name FROM users WHERE id=$1', [(req.user && req.user.id) || 0]);
@@ -12271,7 +12360,8 @@ app.post('/api/sequences/:id/duplicate', requireAuth, async (req, res) => {
     // las referencias entre pasos (condición y "responder al hilo de…") deben apuntar a las COPIAS, no a los pasos originales
     for (const st of steps) {
       const c = st.cond_step_id ? map.get(st.cond_step_id) : null, r = st.reply_to_step_id ? map.get(st.reply_to_step_id) : null;
-      if (c || r) await cx.query('UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2 WHERE id=$3', [c || null, r || null, map.get(st.id)]);
+      const cs = (Array.isArray(st.conds) ? st.conds : []).map(x => ({ cond: x.cond, step_id: map.get(x.step_id) || null, dias: x.dias || 0 })).filter(x => x.cond);
+        if (c || r || cs.length || st.cond_dias) await cx.query('UPDATE sequence_steps SET cond_step_id=$1, reply_to_step_id=$2, conds=$4::jsonb, cond_dias=$5 WHERE id=$3', [c || null, r || null, map.get(st.id), JSON.stringify(cs), st.cond_dias || 0]);
     }
     await cx.query('COMMIT');
     { const _nn = await _conCodigoSec(ns.campaign_id, ns.nombre, ns.id); if (_nn !== ns.nombre) { await pool.query('UPDATE sequences SET nombre=$1 WHERE id=$2', [_nn, ns.id]); ns.nombre = _nn; } }
@@ -12417,13 +12507,23 @@ app.post('/api/sequences/:id/steps/reorder', requireAuth, async (req, res) => {
 app.post('/api/sequences/:id/steps/shift', requireAuth, async (req, res) => {
   try {
     const fromId = parseInt((req.body || {}).from_id), delta = parseInt((req.body || {}).delta) || 0;
-    const { rows } = await pool.query('SELECT id, dia FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC', [req.params.id, req.workspaceOwnerId]);
+    const { rows } = await pool.query('SELECT id, dia, cond, cond_step_id, cond_dias, conds FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC', [req.params.id, req.workspaceOwnerId]);
     const i = rows.findIndex(r => r.id === fromId);
     if (i < 0) return res.status(404).json({ error: 'Paso no encontrado' });
+    // La espera se mide dentro de la VÍA del paso (rama Sí / No): mover un paso mueve a lo que cuelga de su misma vía y a lo que va después de las ramas, no a las vías hermanas.
+    const NEG = ['not_opened', 'not_clicked', 'no_reply', 'no_email'], base = c => String(c || '').replace(/^not_/, '').replace(/^no_reply$/, 'replied').replace(/^no_email$/, 'has_email');
+    const key = (id, c) => (id || 0) + '|' + base(c) + '|' + (NEG.includes(c) ? 'n' : 'p');
+    const path = r => { const o = (Array.isArray(r.conds) ? r.conds : []).filter(c => c && c.cond).map(c => key(c.step_id, c.cond)); if (r.cond && (r.cond_step_id || base(r.cond) === 'has_email')) o.push(key(r.cond_step_id, r.cond)); return o; };
+    const P = path(rows[i]), eq = q => q.length === P.length && P.every((x, k) => q[k] === x), under = q => q.length >= P.length && P.every((x, k) => q[k] === x);
+    let prevDia = 1, hermano = false;
+    for (let k = 0; k < i; k++) { const q = path(rows[k]); if (eq(q)) { prevDia = hermano ? Math.max(prevDia, rows[k].dia) : rows[k].dia; hermano = true; } }
+    if (!hermano) {   // primer paso de su vía: cuenta desde el último paso anterior que no es de una vía hermana + el plazo de la condición
+      let anc = 1; for (let k = 0; k < i; k++) { const q = path(rows[k]); if (q.length < P.length && q.every((x, m) => P[m] === x)) anc = Math.max(anc, rows[k].dia); }
+      prevDia = anc + (P.length && rows[i].cond_dias > 0 ? rows[i].cond_dias : 0);
+    }
     // un paso no puede quedar antes del anterior: se limita el retroceso a la espera actual
-    const prevDia = i ? rows[i - 1].dia : 1;
     const d = Math.max(delta, prevDia - rows[i].dia);
-    if (d) for (let k = i; k < rows.length; k++) await pool.query('UPDATE sequence_steps SET dia=GREATEST(1, dia + $1) WHERE id=$2', [d, rows[k].id]);
+    if (d) for (let k = i; k < rows.length; k++) { const q = path(rows[k]); if (k === i || under(q) || !q.length) await pool.query('UPDATE sequence_steps SET dia=GREATEST(1, dia + $1) WHERE id=$2', [d, rows[k].id]); }
     res.json({ ok: true, delta: d });
   } catch (e) { console.error('[steps shift]', e.message); res.status(500).json({ error: 'No se pudo cambiar la espera' }); }
 });
@@ -12553,9 +12653,9 @@ app.post('/api/sequence-steps', requireAuth, async (req, res) => {
       `SELECT id FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [b.sequence_id]);
     const oldCount = before.length;
     const { rows } = await pool.query(`
-      INSERT INTO sequence_steps (user_id,sequence_id,dia,canal,titulo,plantilla,variants,variant_mode,variant_field,orden,hora,cond,cond_step_id,accion,asunto,cc_off,reply_to_prev,post_dias,reaccion,reply_to_step_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *
-    `, [req.workspaceOwnerId, b.sequence_id, parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null]);
+      INSERT INTO sequence_steps (user_id,sequence_id,dia,canal,titulo,plantilla,variants,variant_mode,variant_field,orden,hora,cond,cond_step_id,accion,asunto,cc_off,reply_to_prev,post_dias,reaccion,reply_to_step_id,conds,cond_dias)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb,$22) RETURNING *
+    `, [req.workspaceOwnerId, b.sequence_id, parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, JSON.stringify(_sanConds(b.conds)), _sanCondDias(b.cond_dias)]);
 
     // Si el paso nuevo quedó AL FINAL de la secuencia, los contactos que ya estaban
     // "terminado" (no había más pasos cuando acabaron el suyo) se quedarían atascados
@@ -12629,8 +12729,8 @@ app.put('/api/sequence-steps/:id', requireAuth, async (req, res) => {
   const canal = STEP_CANALES.includes(b.canal) ? b.canal : 'email';
   try {
     const { rows } = await pool.query(`
-      UPDATE sequence_steps SET dia=$1,canal=$2,titulo=$3,plantilla=$4,variants=$5,variant_mode=$6,variant_field=$7,orden=$8,hora=$9,cond=$10,cond_step_id=$11,accion=$12,asunto=$13,cc_off=$14,reply_to_prev=$15,post_dias=$16,reaccion=$17,reply_to_step_id=$20 WHERE id=$18 AND user_id=$19 RETURNING *
-    `, [parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), req.params.id, req.workspaceOwnerId, (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null]);
+      UPDATE sequence_steps SET dia=$1,canal=$2,titulo=$3,plantilla=$4,variants=$5,variant_mode=$6,variant_field=$7,orden=$8,hora=$9,cond=$10,cond_step_id=$11,accion=$12,asunto=$13,cc_off=$14,reply_to_prev=$15,post_dias=$16,reaccion=$17,reply_to_step_id=$20,conds=COALESCE($21::jsonb, conds),cond_dias=COALESCE($22::int, cond_dias) WHERE id=$18 AND user_id=$19 RETURNING *
+    `, [parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), req.params.id, req.workspaceOwnerId, (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, b.conds === undefined ? null : JSON.stringify(_sanConds(b.conds)), b.cond_dias === undefined ? null : _sanCondDias(b.cond_dias)]);
     if (!rows.length) return res.status(404).json({ error: 'Paso no encontrado' });
 
     // Los borradores por aprobar de este paso toman el copy nuevo (ver syncStepDrafts: no toca lo aprobado, programado, enviado ni lo editado a mano).
