@@ -47607,7 +47607,7 @@ const SlackChat = (() => {
     const box = $$(targetId);
     if (!box) return;
     const orden = [...msgs].reverse();     // Slack devuelve del mas nuevo al mas viejo
-    if (!orden.length) { box.innerHTML = `<div class="chat-ch-empty">Sin mensajes en este canal.</div>`; return; }
+    if (!orden.length) { box.innerHTML = `<div class="chat-ch-empty">No hay mensajes que mostrar.<small style="display:block;margin-top:6px;opacity:.75">Si este Slack es de plan gratuito, Slack solo entrega los últimos 90 días: lo anterior no se puede leer desde Nova.</small></div>`; return; }
     let dia = '';
     // El hilo ahora vive en su propio panel lateral (header propio con "Hilo" y ✕,
     // ver #chat-thread) — antes esta barra "‹ Volver" hacía falta porque abrir un
@@ -48404,7 +48404,7 @@ const SlackChat = (() => {
     // "cambio de canal" (hay que limpiar) de "refresco del mismo" (no hay que limpiar).
     box.dataset.canal = String((_mCanal && _mCanal.id) || '');
     const orden = [...msgs].reverse();
-    if (!orden.length) { box.innerHTML = `<div class="chat-ch-empty">Sin mensajes en este canal.</div>`; return; }
+    if (!orden.length) { box.innerHTML = `<div class="chat-ch-empty">No hay mensajes que mostrar.<small style="display:block;margin-top:6px;opacity:.75">Si este Slack es de plan gratuito, Slack solo entrega los últimos 90 días: lo anterior no se puede leer desde Nova.</small></div>`; return; }
     let dia = '';
     let html = '';
     let prevUser = null, prevF = null;
