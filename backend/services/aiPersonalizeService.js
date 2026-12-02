@@ -100,7 +100,7 @@ async function _personalizeOne(pool, job) {
 
   const { rows: [c] } = await pool.query(`
     SELECT k.id, k.nombre, k.apellido, k.email, k.cargo, k.seniority, k.departamento,
-           k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.target_tier, k.contact_priority,
+           k.empresa_nombre, k.ciudad, k.pais, k.linkedin, co.target_tier, k.contact_priority,
            k.buyer_role, co.nombre AS company_nombre, co.industria, co.tamano, co.website,
            co.descripcion, co.tecnologias, co.funding, co.pais AS company_pais
       FROM lm_contacts k
@@ -257,6 +257,25 @@ async function _callModel(model, tier, cfg, contact, baseAsunto, baseCuerpo) {
 // Se registra en lm_ai_drafts con status='comment' para que el presupuesto
 // mensual siga siendo honesto, sin ensuciar la bandeja de borradores.
 // ─────────────────────────────────────────────────────────────────────
+// Arma la instrucción para copiar (no llama a ninguna IA): contacto de Nova o, si aún no está guardado, nombre y titular leídos de LinkedIn.
+async function promptComentario(pool, userId, { contactId, sequenceId, clienteId, prompt, post, identidadIncluida, nombre, titular }) {
+  let c = null;
+  if (contactId) ({ rows: [c] } = await pool.query(`
+    SELECT k.id, k.nombre, k.apellido, k.cargo, k.seniority, k.departamento, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, co.target_tier,
+           k.contact_priority, k.buyer_role, k.outbound_client_id, co.nombre AS company_nombre, co.industria, co.tamano, co.website,
+           co.descripcion, co.tecnologias, co.funding, co.pais AS company_pais
+      FROM lm_contacts k LEFT JOIN lm_companies co ON co.id = k.company_id WHERE k.id=$1 AND k.user_id=$2`, [contactId, userId]));
+  const { rows: [yo] } = await pool.query(`SELECT li_cargo, li_empresa, li_que_hace, nombre FROM outbound_clients
+     WHERE user_id=$1 AND id = COALESCE($2::int, $3::int, (SELECT outbound_client_id FROM sequences WHERE id=$4))`, [userId, clienteId || null, (c && c.outbound_client_id) || null, sequenceId || null]);
+  // La instrucción del paso puede traer variables ({{nombre}}, {% if %}): se rellenan con los datos del contacto.
+  if (c && /\{[{%]/.test(prompt || '')) {
+    const se = require('./sendEngine');
+    prompt = se.renderTemplate(prompt, await se.attachCustom(pool, { ...c, contact_id: c.id, user_id: userId }, userId));
+  }
+  const autor = c ? _contactFacts(c) : [nombre && 'Nombre: ' + nombre, titular && 'Titular: ' + titular].filter(Boolean).join('\n');
+  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
+}
+
 async function generateComment(pool, userId, { contactId, stepId, sequenceId, prompt, post, identidadIncluida }) {
   const cfg = await getSettings(pool, userId);
   if (cfg.enabled === false) throw new Error('IA desactivada en configuración');
@@ -268,7 +287,7 @@ async function generateComment(pool, userId, { contactId, stepId, sequenceId, pr
 
   const { rows: [c] } = await pool.query(`
     SELECT k.id, k.nombre, k.apellido, k.cargo, k.seniority, k.departamento,
-           k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.target_tier, k.contact_priority,
+           k.empresa_nombre, k.ciudad, k.pais, k.linkedin, co.target_tier, k.contact_priority,
            k.buyer_role, k.outbound_client_id, co.nombre AS company_nombre, co.industria,
            co.tamano, co.website, co.descripcion, co.tecnologias, co.funding, co.pais AS company_pais
       FROM lm_contacts k
@@ -307,53 +326,34 @@ async function generateComment(pool, userId, { contactId, stepId, sequenceId, pr
            spent_month: cfg.spent_month + cost, monthly_budget_usd: Number(cfg.monthly_budget_usd) };
 }
 
-async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida) {
-  let Anthropic;
-  try { Anthropic = require('@anthropic-ai/sdk'); }
-  catch { throw new Error('Falta @anthropic-ai/sdk (npm install en backend)'); }
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error('Falta ANTHROPIC_API_KEY en el entorno');
-  const client = new Anthropic();
+const IDIOMA_COMENTARIO =
+  'Escribe el comentario en el MISMO idioma de la publicación, siempre. Si el post está en ' +
+  'inglés, el comentario va en inglés; si está en catalán, en catalán. No mezcles idiomas ' +
+  'ni traduzcas el post.';
+// Reglas de la casa (valen para cualquier campaña), compartidas por la IA de Nova y la instrucción para copiar en otra IA.
+// La instrucción del paso aporta el CONTEXTO (por qué se comenta), no el tema.
+const REGLAS_COMENTARIO =
+  `Escribes comentarios en publicaciones de LinkedIn en nombre de un profesional. ${IDIOMA_COMENTARIO} ` +
+  `El objetivo es acercarse al autor de forma natural, que te note. NO es demostrar experiencia, ` +
+  `ni dar cátedra, ni vender.\n\n` +
+  `REGLA PRINCIPAL: el comentario se adapta a LO QUE ES la publicación, nunca al revés. ` +
+  `Si es un logro o una buena noticia, felicita por algo concreto de lo que consiguió. ` +
+  `Si es una opinión, opina de verdad (puedes estar de acuerdo o no). ` +
+  `Si cuenta un problema, un aprendizaje o un dato, reacciona a eso. ` +
+  `Si es personal, responde como persona. ` +
+  `Nunca metas a la fuerza un tema del sector o del trabajo de quien comenta: si la publicación ` +
+  `no va de eso, el comentario tampoco.\n\n` +
+  `LONGITUD: UNA sola frase. Dos únicamente si la primera queda coja — nunca más. Apunta a 25 palabras.\n\n` +
+  `TONO: como escribe una persona real, no una marca. Directo, natural, sin rodeos ni preámbulos. ` +
+  `Nada de estructura de ensayo, de "En mi experiencia..." de relleno, ni de sonar a plantilla.\n\n` +
+  `PROHIBIDO: elogios vacíos sin decir de qué ("¡Gran post!", "Totalmente de acuerdo", "Muy interesante"), ` +
+  `resumir o repetir lo que ya dijo el autor, vender, mencionar productos, servicios o herramientas, ` +
+  `pedir una llamada o un café, hashtags, emojis, y cualquier placeholder tipo {{...}}.`;
 
-  // El idioma del comentario SIEMPRE lo manda la publicación — el ajuste global de idioma
-  // de la IA (cfg.idioma) no aplica aquí: comentar en español un post en inglés delata que
-  // es automático. La traducción al español va aparte, solo para que Jenny lo revise.
-  const idioma =
-    'Escribe el comentario en el MISMO idioma de la publicación, siempre. Si el post está en ' +
-    'inglés, el comentario va en inglés; si está en catalán, en catalán. No mezcles idiomas ' +
-    'ni traduzcas el post.';
-
-  // Reglas de la casa (valen para cualquier campaña). La instrucción del paso aporta
-  // el CONTEXTO (por qué se comenta), no el tema — forzar un tema produce comentarios
-  // que desencajan cuando el post no va de eso (ej. un logro personal).
-  const system =
-    `Escribes comentarios en publicaciones de LinkedIn en nombre de un profesional. ${idioma} ` +
-    `El objetivo es acercarse al autor de forma natural, que te note. NO es demostrar experiencia, ` +
-    `ni dar cátedra, ni vender.\n\n` +
-    `REGLA PRINCIPAL: el comentario se adapta a LO QUE ES la publicación, nunca al revés. ` +
-    `Si es un logro o una buena noticia, felicita por algo concreto de lo que consiguió. ` +
-    `Si es una opinión, opina de verdad (puedes estar de acuerdo o no). ` +
-    `Si cuenta un problema, un aprendizaje o un dato, reacciona a eso. ` +
-    `Si es personal, responde como persona. ` +
-    `Nunca metas a la fuerza un tema del sector o del trabajo de quien comenta: si la publicación ` +
-    `no va de eso, el comentario tampoco.\n\n` +
-    `LONGITUD: UNA sola frase. Dos únicamente si la primera queda coja — nunca más. Apunta a 25 palabras.\n\n` +
-    `TONO: como escribe una persona real, no una marca. Directo, natural, sin rodeos ni preámbulos. ` +
-    `Nada de estructura de ensayo, de "En mi experiencia..." de relleno, ni de sonar a plantilla.\n\n` +
-    `PROHIBIDO: elogios vacíos sin decir de qué ("¡Gran post!", "Totalmente de acuerdo", "Muy interesante"), ` +
-    `resumir o repetir lo que ya dijo el autor, vender, mencionar productos, servicios o herramientas, ` +
-    `pedir una llamada o un café, hashtags, emojis, y cualquier placeholder tipo {{...}}.\n\n` +
-    `Devuelve ÚNICAMENTE un objeto JSON válido, sin fences ni texto alrededor, con esta forma exacta:\n` +
-    `{"comentario": "...", "idioma": "es", "traduccion_es": ""}\n` +
-    `· comentario: el texto listo para pegar, en el idioma de la publicación, sin comillas alrededor.\n` +
-    `· idioma: código ISO de dos letras del idioma en el que escribiste el comentario.\n` +
-    `· traduccion_es: si ese idioma NO es español, la traducción al español del comentario ` +
-    `(solo para que la revise quien lo va a publicar; no se publica). Si es español, cadena vacía.`;
-
-  // Identidad del perfil desde el que se comenta (ficha del cliente outbound). Sin ella el
-  // modelo se inventa un rol, así que se le dice explícitamente que no lo haga.
-  // Si el prompt ya trae el bloque (lo compone el frontend para que la usuaria lo vea y
-  // lo copie completo), no se antepone otra vez.
-  const yoBloque = identidadIncluida ? ''
+// Identidad del perfil desde el que se comenta (ficha del cliente outbound). Sin ella el modelo se inventa un rol, así que se le
+// dice explícitamente que no lo haga. Si el prompt ya trae el bloque (lo compone el frontend), no se antepone otra vez.
+function _bloqueYo(yo, identidadIncluida) {
+  return identidadIncluida ? ''
     : (yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace))
     ? `QUIÉN SOY (el perfil de LinkedIn desde el que comento):\n` +
       [['Cargo', yo.li_cargo], ['Empresa', yo.li_empresa], ['A qué se dedica', yo.li_que_hace]]
@@ -365,6 +365,40 @@ async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncl
     : `QUIÉN SOY: no está configurada la identidad del perfil desde el que comento. ` +
       `Escribe sin atribuirte ningún cargo, empresa ni experiencia: reacciona a la publicación ` +
       `como lector, sin inventarte quién eres.`;
+}
+
+// Instrucción completa para pegar en cualquier IA (ChatGPT, Claude, Gemini…): sin API ni costo.
+function instruccionComentario({ yo, prompt, autor, post, identidadIncluida }) {
+  const yoBloque = _bloqueYo(yo, identidadIncluida);
+  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') +
+    `INSTRUCCIÓN PARA ESTE COMENTARIO:\n${String(prompt || '').trim() || '(sin instrucción específica: comenta de forma natural y relevante)'}\n\n` +
+    (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') +
+    `PUBLICACIÓN:\n"""\n${String(post || '').trim().slice(0, 8000)}\n"""\n\n` +
+    // Si la instrucción del paso ya define su formato de salida, manda el suyo (no se le añade otro que lo contradiga).
+    (/\bSALIDA\b/.test(prompt || '') ? 'Responde ahora con el comentario.'
+      : 'Devuélveme SOLO el comentario listo para pegar: sin comillas, sin explicaciones y sin varias opciones. ' +
+        'Si no está en español, añade debajo una línea «--- no publicar ---» y su traducción al español.');
+}
+
+async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida) {
+  let Anthropic;
+  try { Anthropic = require('@anthropic-ai/sdk'); }
+  catch { throw new Error('Falta @anthropic-ai/sdk (npm install en backend)'); }
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error('Falta ANTHROPIC_API_KEY en el entorno');
+  const client = new Anthropic();
+
+  // El idioma del comentario SIEMPRE lo manda la publicación (el ajuste global de idioma no aplica aquí).
+  // La traducción al español va aparte, solo para revisarla.
+  const system =
+    `${REGLAS_COMENTARIO}\n\n` +
+    `Devuelve ÚNICAMENTE un objeto JSON válido, sin fences ni texto alrededor, con esta forma exacta:\n` +
+    `{"comentario": "...", "idioma": "es", "traduccion_es": ""}\n` +
+    `· comentario: el texto listo para pegar, en el idioma de la publicación, sin comillas alrededor.\n` +
+    `· idioma: código ISO de dos letras del idioma en el que escribiste el comentario.\n` +
+    `· traduccion_es: si ese idioma NO es español, la traducción al español del comentario ` +
+    `(solo para que la revise quien lo va a publicar; no se publica). Si es español, cadena vacía.`;
+
+  const yoBloque = _bloqueYo(yo, identidadIncluida);
 
   const user =
     (yoBloque ? `${yoBloque}\n\n` : '') +
@@ -450,4 +484,6 @@ async function enrichCompany(query) {
   };
 }
 
-module.exports = { queuePersonalize, queueSize, getSettings, generateComment, enrichCompany, RATES };
+module.exports = {
+  promptComentario, instruccionComentario,
+  queuePersonalize, queueSize, getSettings, generateComment, enrichCompany, RATES };

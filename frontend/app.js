@@ -30916,7 +30916,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const cliId = (_contacts.find(x => x.id === cid) || {}).outbound_client_id;
     const promptCompleto = _liRoleText(seqId, cliId) + '\n\n' + (st.plantilla || '');
     return `<div class="cp-taskbar__tpl cp-cmt">
-      <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario con IA</span>
+      <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario de LinkedIn</span>
         ${(_contacts.find(x => x.id === cid) || {}).linkedin
           ? `<button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.seqOpenLinkedIn(${cid})" title="Abrir el perfil al costado para buscar la publicación">${NI('linkedin')} Abrir perfil</button>` : ''}
       </div>
@@ -30928,15 +30928,18 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       })()}
       <div class="cp-cmt__lrow">
         <label class="cp-cmt__l" for="cp-cmt-prompt">Prompt completo <span>— QUIÉN SOY sale del cliente; el resto, del paso. Puedes ajustarlo solo para esta vez</span></label>
-        <button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.cmtCopyPrompt()" title="Copia el prompt entero tal como se le envía a la IA">${NI('copy')} Copiar prompt</button>
       </div>
       <textarea class="form-input cp-cmt__ta cp-cmt__ta--prompt" id="cp-cmt-prompt" rows="9" placeholder="Ej. Comento para acercarme antes de escribirle. Que encaje con el post sea del tema que sea.">${esc(promptCompleto)}</textarea>
       <label class="cp-cmt__l" for="cp-cmt-post">Publicación de LinkedIn <span>— pega aquí el texto del post</span></label>
       <textarea class="form-input cp-cmt__ta" id="cp-cmt-post" rows="4" placeholder="Pega aquí la publicación que quieres comentar…">${esc(_cpCmt.post)}</textarea>
       <div class="cp-cmt__row">
-        <button class="btn btn--primary btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})">${NI('sparkles')} Generar comentario</button>
+        <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopyPrompt(${cid},${seqId})" title="Reglas, quién eres, tu instrucción y la publicación: para pegar en ChatGPT, Claude o Gemini">${NI('copy')} Copiar para mi IA</button>
+        <button class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
         <a class="cp-cmt__cfg" href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Editar la instrucción del paso</a>
       </div>
+      <div class="cp-cmt__lrow"><label class="cp-cmt__l" for="cp-cmt-resp">Respuesta de tu IA <span>— pégala para copiarla limpia y dejarla en el historial</span></label>
+        <button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.cmtUsar(${cid})">${NI('copy')} Copiar y registrar</button></div>
+      <textarea class="form-input cp-cmt__ta" id="cp-cmt-resp" rows="2" placeholder="Pega aquí el comentario que te devolvió la IA…"></textarea>
       <div id="cp-cmt-out">${_cpCmtOutHtml()}</div>
     </div>`;
   }
@@ -30989,9 +30992,26 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       const b = document.getElementById('cp-cmt-go'); if (b) b.disabled = false;
     }
   }
-  function cmtCopyPrompt() {
-    const txt = ($('cp-cmt-prompt')?.value || '').trim(); if (!txt) return;
-    const ok = () => showBanner('✓ Prompt completo copiado', 'success');
+  async function cmtCopyPrompt(cid, seqId) {
+    const prompt = ($('cp-cmt-prompt')?.value || '').trim(), post = ($('cp-cmt-post')?.value || '').trim();
+    if (!post) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
+    if (_cpCmt) _cpCmt.post = post;
+    try {
+      const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, identidad_incluida: true }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.texto) throw new Error(d.error || 'No se pudo armar la instrucción');
+      const ok = () => showBanner('✓ Copiado. Pégalo en tu IA', 'success');
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(d.texto).then(ok).catch(() => _seqDoCopyFallback(d.texto, ok));
+      else _seqDoCopyFallback(d.texto, ok);
+    } catch (e) { showBanner(e.message, 'error'); }
+  }
+  // Comentario escrito por una IA externa: se copia sin la traducción y queda en el historial del contacto.
+  function cmtUsar(cid) {
+    // Se copia solo el comentario: fuera la numeración y la traducción («--- no publicar ---» o «Español:»).
+    const txt = ($('cp-cmt-resp')?.value || '').trim().split(/\n[ \t>*]*(?:-{3}\s*no publicar|(?:2\)\s*)?(?:copia en )?español\s*:)/i)[0].trim().replace(/^1\)\s*/, '').replace(/^["“”']+|["“”']+$/g, '');
+    if (!txt) { showBanner('Pega primero la respuesta de tu IA', 'error'); $('cp-cmt-resp')?.focus(); return; }
+    if (_cpCmt) _cpCmt.cid = cid;
+    const ok = () => { showBanner('✓ Comentario copiado y registrado en el contacto', 'success'); _cmtLog(txt); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok).catch(() => _seqDoCopyFallback(txt, ok));
     else _seqDoCopyFallback(txt, ok);
   }
@@ -46283,7 +46303,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
     rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
-    cmtGenerate, cmtCopy, cmtCopyPrompt, seqDoNoActivity,
+    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,
     seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,

@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.11.9';
+const VERSION = '0.12.0';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -74,7 +74,18 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
     })().catch(() => send({ hayPerfil: false }));
     return true;
   }
-  const RUTAS = { prospecto: '/ext/prospecto', prospecto_guardar: '/ext/prospecto/guardar', prospecto_campana: '/ext/prospecto/campana', prospecto_datos: '/ext/prospecto/datos', prefs: '/ext/prefs' };
+  // Comentar: leer las publicaciones de la pestaña (solo lo que ya está en pantalla) y abrir «Actividad» de la persona cuando ella lo pide
+  if (m.cmd === 'publicaciones_leer' || m.cmd === 'publicaciones_abrir') {
+    (async () => {
+      let id = _s.tab && _s.tab.id;
+      if (!id) { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); id = t && t.id; }
+      if (!id) return send({ actividad: false });
+      if (m.cmd === 'publicaciones_abrir') { const s = String((m.datos || {}).slug || ''); if (!s) return send({ ok: false }); await chrome.tabs.update(id, { url: 'https://www.linkedin.com/in/' + encodeURIComponent(s) + '/recent-activity/all/' }); return send({ ok: true }); }
+      chrome.tabs.sendMessage(id, { cmd: 'publicaciones' }, r => send(chrome.runtime.lastError || !r ? { actividad: false, sinPagina: true } : r));
+    })().catch(() => send({ actividad: false }));
+    return true;
+  }
+  const RUTAS = { instruccion: '/ext/instruccion', prospecto: '/ext/prospecto', prospecto_guardar: '/ext/prospecto/guardar', prospecto_campana: '/ext/prospecto/campana', prospecto_datos: '/ext/prospecto/datos', prefs: '/ext/prefs' };
   if (RUTAS[m.cmd]) { api(RUTAS[m.cmd], m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   return false;
 });

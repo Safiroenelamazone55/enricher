@@ -213,14 +213,49 @@
   // del paso), devuelve «omitida · sin_publicacion» y Nova hace el plan B (seguir el perfil).
   const POST_SEL = () => SEL('post') || '[data-urn^="urn:li:activity"], .feed-shared-update-v2, div.occludable-update';
   const edadDias = t => {
-    const m = norm(t).match(/(\d+)\s*(s|seg|min|m|h|d|sem|w|mes|mo|a|y|yr|año)\b/);
+    const m = norm(t).match(/(\d+)\s*(s|seg|min|m|h|d|sem|w|meses|mes|mo|a|y|yr|año)\b/);
     if (!m) return null; const n = Number(m[1]), u = m[2];
-    return /^(s|seg|min|h)$/.test(u) ? 0 : u === 'm' ? 0 : /^(d)$/.test(u) ? n : /^(sem|w)$/.test(u) ? n * 7 : /^(mes|mo)$/.test(u) ? n * 30 : n * 365;
+    return /^(s|seg|min|h)$/.test(u) ? 0 : u === 'm' ? 0 : /^(d)$/.test(u) ? n : /^(sem|w)$/.test(u) ? n * 7 : /^(meses|mes|mo)$/.test(u) ? n * 30 : n * 365;
   };
+  // ── Estructura actual de «Actividad» (clases ofuscadas): cada publicación es un elemento de lista con el texto en [data-testid="expandable-text-box"] ──
+  const postsLista = () => [...document.querySelectorAll('main [role="listitem"]')].filter(e => e.querySelector('[data-testid="expandable-text-box"]'));
+  const cifra = s => {
+    const m = String(s || '').trim().match(/^([\d.,]+)\s*([km])?/i); if (!m) return 0;
+    if (m[2]) return Math.round(parseFloat(m[1].replace(',', '.')) * (/k/i.test(m[2]) ? 1000 : 1000000)) || 0;
+    return Number(m[1].replace(/[.,]/g, '')) || 0;
+  };
+  function datosPost(c) {
+    const lineas = String(c.innerText || '').split('\n').map(s => s.replace(/​/g, '').trim()).filter(Boolean);
+    if (/^(feed post|publicaci[oó]n del feed|publicaci[oó]n en el feed)$/i.test(lineas[0] || '')) lineas.shift();
+    // «X reposted this / likes this / commented on…» arriba = actividad AJENA, no una publicación suya
+    const ajeno = /(reposted this|likes? this|loves this|celebrates this|supports this|finds this|commented on|replied to|reacted to|compartió|volvió a publicar|ha publicado de nuevo|recomienda|le gusta|le encanta|comentó|ha comentado|respondió|reaccionó)/i.test(lineas[0] || '');
+    const lEdad = lineas.slice(0, 8).find(l => /^\d+\s*[a-zñ]+\.?\s*•/i.test(l)) || '';
+    const box = c.querySelector('[data-testid="expandable-text-box"]');
+    const texto = String((box && box.innerText) || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
+    const btn = re => [...c.querySelectorAll('button[aria-label]')].find(b => re.test(b.getAttribute('aria-label') || ''));
+    const reac = btn(/reaction button|bot[oó]n de reacci|^react|^reaccionar/i), com = btn(/^(comment|comentar)/i);
+    return { ajeno, autor: ajeno ? '' : (lineas[0] || ''), titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
+  }
+  const esActividad = () => /^\/in\/[^/]+\/recent-activity/.test(location.pathname);
+  // Lee lo que ya está cargado en pantalla (sin clics): las publicaciones propias de la persona, para elegir cuál comentar
+  function leerPublicaciones() {
+    const m = location.pathname.match(/^\/in\/([^/?#]+)/);
+    if (!m || !esActividad()) return { actividad: false };
+    const seleccion = String((window.getSelection && window.getSelection()) || '').trim().slice(0, 6000);
+    const posts = postsLista().map(datosPost).filter(p => !p.ajeno && p.texto.length >= 20).slice(0, 12);
+    return { actividad: true, slug: decodeURIComponent(m[1]).toLowerCase(), posts, seleccion: seleccion.length >= 30 ? seleccion : '' };
+  }
   async function buscarPost(a) {
     const maxDias = Number((a.params && a.params.post_dias) || 0);
     for (let i = 0; i < 8; i++) {
-      const ps = [...document.querySelectorAll(POST_SEL())].filter(vis);
+      const nuevos = postsLista().filter(vis);
+      for (const p of nuevos) {
+        const d = datosPost(p);
+        if (d.ajeno) continue;
+        if (maxDias > 0 && d.dias != null && d.dias > maxDias) return null;
+        return p;
+      }
+      const ps = nuevos.length ? [] : [...document.querySelectorAll(POST_SEL())].filter(vis);
       for (const p of ps) {
         const cab = norm((p.querySelector('.update-components-header, .feed-shared-actor__description--minimal') || {}).innerText || '');
         if (/\b(likes this|loves this|celebrates this|supports this|finds this|commented on|le gusta esto|comentó|comentaron)\b/.test(cab)) continue;   // actividad AJENA, no una publicación suya
@@ -234,7 +269,7 @@
     }
     return null;
   }
-  const textoPost = p => { const t = p.querySelector('.update-components-text, .feed-shared-update-v2__description, .feed-shared-text, .break-words'); return String((t && t.innerText) || p.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000); };
+  const textoPost = p => { const t = p.querySelector('[data-testid="expandable-text-box"], .update-components-text,.feed-shared-update-v2__description, .feed-shared-text, .break-words'); return String((t && t.innerText) || p.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 6000); };
 
   async function reaccionar(a, asistido) {
     if (!/\/in\//.test(location.pathname)) return R('omitida', 'perfil_no_encontrado');
@@ -244,7 +279,9 @@
     const trig = p.querySelector(SEL('reaccionBoton') || 'button.react-button__trigger, button[aria-label^="React"], button[aria-label^="Reaccionar"]') || findBtn(T('like'), p);
     if (!trig) return R('fallo', 'sin_boton_reaccion', 'No encontré el botón de reaccionar', { snapshot: snapshot() });
     if (trig.getAttribute('aria-pressed') === 'true') return R('omitida', 'ya_reaccionado', 'Ya había reaccionado a esa publicación');
-    const hecho = () => trig.getAttribute('aria-pressed') === 'true' || /unlike|quitar|reacted|has reaccionado/.test(textOf(trig));
+    const estadoNuevo = () => { const l = trig.getAttribute('aria-label') || ''; return /(reaction button state|estado del bot[oó]n de reacci[oó]n)\s*:/i.test(l) && !/no reaction|sin reacci|ninguna reacci/i.test(l); };
+    if (estadoNuevo()) return R('omitida', 'ya_reaccionado', 'Ya había reaccionado a esa publicación');
+    const hecho = () => trig.getAttribute('aria-pressed') === 'true' || estadoNuevo() || /unlike|quitar|reacted|has reaccionado/.test(textOf(trig));
     const cual = String(a.texto || '').trim();
     const pal = (CFG && CFG.reacciones && CFG.reacciones[cual]) || null;
     if (asistido) { trig.scrollIntoView({ block: 'center' }); trig.style.outline = '3px solid #316BFE'; return await esperarUsuario(hecho, 'Reacciona a la publicación' + (cual && pal ? ' (' + cual.replace('_', ' ') + ')' : '') + '.'); }
@@ -452,6 +489,15 @@
   function leerPerfil() {
     const m = location.pathname.match(/^\/in\/([^/?#]+)/);
     if (!m) return { hayPerfil: false };
+    // En «Actividad» el primer título de la página es «All activity»: el nombre sale de sus publicaciones o del título de la pestaña
+    if (esActividad()) {
+      const slug = decodeURIComponent(m[1]).toLowerCase().replace(/\/+$/, '');
+      const propia = postsLista().map(datosPost).find(p => !p.ajeno && p.autor);
+      const deTitulo = (String(document.title).replace(/^\(\d+\+?\)\s*/, '').match(/^(?:activity|actividad)\s*\|\s*([^|]+?)\s*\|/i) || [])[1] || '';
+      const nombre = deTitulo || (propia && propia.autor) || '';
+      if (!nombre) return { hayPerfil: false, slug, cargando: true };
+      return { hayPerfil: true, actividad: true, slug, nombre, titular: (propia && propia.titular) || '', empresa: '', ubicacion: '', grado: '', foto: '' };
+    }
     const main = document.querySelector('main');
     if (!main) return { hayPerfil: false, slug: decodeURIComponent(m[1]).toLowerCase(), cargando: true };
     const h = [...main.querySelectorAll('h1, h2')].find(e => (e.innerText || '').trim().length > 1);
@@ -480,6 +526,7 @@
       return true;
     }
     if (m && m.cmd === 'perfil') { try { send(leerPerfil()); } catch (e) { send({ hayPerfil: false, error: String((e && e.message) || e) }); } return false; }
+    if (m && m.cmd === 'publicaciones') { try { send(leerPublicaciones()); } catch (e) { send({ actividad: false, error: String((e && e.message) || e) }); } return false; }
     if (!m || m.cmd !== 'ejecutar') return false;
     (async () => {
       window.__novaEjecutando = true; marca('ejecutar ' + (m.accion && m.accion.tipo));

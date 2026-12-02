@@ -43,7 +43,7 @@
       else { h.style.removeProperty('margin-right'); setTimeout(() => h.style.removeProperty('transition'), 250); }
     };
     const abrirIframe = () => {
-      if (!frame) { frame = el('iframe', { src: chrome.runtime.getURL('sidepanel.html?p=2') }); panel.appendChild(frame); }
+      if (!frame) { frame = el('iframe', { src: chrome.runtime.getURL('sidepanel.html?p=2'), allow: 'clipboard-write' }); panel.appendChild(frame); }
       panel.classList.add('open'); tab.style.display = 'none'; empujar(true);
     };
     // Lo normal: panel de 500 px pegado a la derecha (el mismo ancho que el de lemlist) que empuja la página a la izquierda.

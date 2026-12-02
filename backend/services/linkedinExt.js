@@ -1154,6 +1154,25 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       res.json({ ...f, cliente: cl || null, prefs, secuencias: secs.map(s => ({ id: s.id, nombre: s.nombre, estado: s.estado, campana: s.campana || '', cliente: s.cliente || '', del_cliente: s.cliente_id != null && s.cliente_id === a.outbound_client_id })) });
     } catch (e) { console.error('[li] prospecto', e.message); res.status(500).json({ error: 'Error' }); }
   });
+  // Comentario manual: instrucción lista para pegar en cualquier IA, con la publicación leída en pantalla y la del paso «Comentar» de su secuencia.
+  app.post('/api/li/ext/instruccion', liAuth, async (req, res) => {
+    try {
+      const a = req.liAcc, b = req.body || {}, post = String(b.post || '').trim().slice(0, 8000);
+      if (post.length < 10) return res.json({ error: 'Elige o pega primero la publicación' });
+      const slug = slugLimpio(b.slug), f = slug ? await fichaContacto(a.user_id, slug) : null, k = f && f.contacto;
+      let paso = null;
+      if (k) ({ rows: [paso] } = await pool.query(
+        `SELECT s.id AS sequence_id, s.nombre AS seq_nombre, s.outbound_client_id, st.plantilla
+           FROM lm_contact_sequences cs JOIN sequences s ON s.id=cs.sequence_id
+           JOIN LATERAL (SELECT ss.*, ROW_NUMBER() OVER (ORDER BY ss.dia, ss.orden, ss.id) AS n FROM sequence_steps ss WHERE ss.sequence_id=cs.sequence_id) st ON st.accion='comentario'
+          WHERE cs.user_id=$1 AND cs.contact_id=$2 AND cs.estado <> 'finalizado'
+          ORDER BY (cs.estado='activo') DESC, (st.n = cs.paso) DESC, (st.n > cs.paso) DESC, st.n LIMIT 1`, [a.user_id, k.id]));
+      const prompt = String((paso && paso.plantilla) || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+      const { promptComentario } = require('./aiPersonalizeService');
+      const r = await promptComentario(pool, a.user_id, { contactId: k ? k.id : 0, sequenceId: paso && paso.sequence_id, clienteId: a.outbound_client_id, prompt, post, nombre: String(b.nombre || '').slice(0, 200), titular: String(b.titular || '').slice(0, 300) });
+      res.json({ ...r, secuencia: paso ? paso.seq_nombre : '', en_nova: !!k });
+    } catch (e) { console.error('[li] instruccion', e.message); res.json({ error: 'No se pudo armar la instrucción' }); }
+  });
   // «Guardar contacto»: lo crea en Nova (cliente = el de esta cuenta de LinkedIn). Si ya existía, devuelve el que hay (nunca duplica).
   app.post('/api/li/ext/prospecto/guardar', liAuth, async (req, res) => {
     try {

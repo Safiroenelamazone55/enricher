@@ -9267,6 +9267,16 @@ app.post('/api/lm/ai/comment', requireAuth, async (req, res) => {
     res.status(400).json({ error: err.message || 'No se pudo generar el comentario' });
   }
 });
+// Instrucción completa (reglas + quién comenta + publicación) para pegarla en cualquier IA: no usa API ni cuesta nada.
+app.post('/api/lm/ai/comment/instruccion', requireAuth, async (req, res) => {
+  const b = req.body || {};
+  const post = String(b.post || '').trim().slice(0, 12000);
+  if (!post) return res.status(400).json({ error: 'Pega primero la publicación de LinkedIn' });
+  try {
+    const { promptComentario } = require('./services/aiPersonalizeService');
+    res.json(await promptComentario(pool, req.workspaceOwnerId, { contactId: parseInt(b.contact_id) || 0, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, identidadIncluida: b.identidad_incluida === true }));
+  } catch (err) { console.error('[lm-ai-comment-instr]', err.message); res.status(400).json({ error: 'No se pudo armar la instrucción' }); }
+});
 // Enriquecimiento de empresa por IA: dado un nombre o URL, busca en internet
 // (web_search) y devuelve industria/tamaño/ubicación/etc. para autocompletar
 // el formulario de "Nueva empresa" — no guarda nada, solo sugiere.
