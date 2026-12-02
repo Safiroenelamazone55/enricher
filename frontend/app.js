@@ -56704,9 +56704,9 @@ const TimerModule = (() => {
       const monto = v => soloT ? '' : `<td class="r">${esc(v)}</td>`;
       const detRows = s.projects.map(pg => {
         const tRows = pg.tasks.map(tk => tk.kind === 'week'
-          ? `<tr class="wk"><td>${esc(_wkWord(lang))} ${esc(_wkLabel(tk.wk, locale))}</td><td class="r">${esc(tk.secStr)}</td>${monto(tk.montoStr)}</tr>`
-          : `<tr class="tk"><td><span class="dot"></span>${esc(tk.titulo)}${tk.parent ? `<em> · ${esc(tk.parent)}</em>` : ''}</td><td class="r">${esc(tk.secStr)}</td>${monto(tk.montoStr)}</tr>`).join('');
-        return `<tbody class="ttp2-grp"><tr class="pj"><td>${esc(pg.nombre)}${(!soloT && pg.rateStr) ? `<span class="ttp2-rate">${esc(pg.rateStr)}</span>` : ''}</td><td class="r">${esc(pg.secStr)}</td>${monto(pg.montoStr)}</tr>${tRows}</tbody>`;
+          ? `<tr class="ttp2-wk"><td>${esc(_wkWord(lang))} ${esc(_wkLabel(tk.wk, locale))}</td><td class="r">${esc(tk.secStr)}</td>${monto(tk.montoStr)}</tr>`
+          : `<tr class="ttp2-tk"><td><span class="ttp2-dot"></span>${esc(tk.titulo)}${tk.parent ? `<em> · ${esc(tk.parent)}</em>` : ''}</td><td class="r">${esc(tk.secStr)}</td>${monto(tk.montoStr)}</tr>`).join('');
+        return `<tbody class="ttp2-grp"><tr class="ttp2-pj"><td>${esc(pg.nombre)}${(!soloT && pg.rateStr) ? `<span class="ttp2-rate">${esc(pg.rateStr)}</span>` : ''}</td><td class="r">${esc(pg.secStr)}</td>${monto(pg.montoStr)}</tr>${tRows}</tbody>`;
       }).join('');
       const detTable = `<table class="ttp2-t ttp2-t--det"><thead><tr><th>${esc(t.thProjectTask)}</th><th class="r">${esc(t.thHours)}</th>${soloT ? '' : `<th class="r">${esc(t.thAmount)}</th>`}</tr></thead>${detRows}<tfoot><tr><td>${esc(t.total)}</td><td class="r">${esc(s.totalStr)}</td>${soloT ? '' : `<td class="r">${esc(s.saldoStr)}</td>`}</tr></tfoot></table>`;
       // ── Registro de entradas (cada registro con su horario) ──

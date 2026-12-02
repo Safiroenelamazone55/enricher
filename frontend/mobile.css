@@ -5,7 +5,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 .gtb-burger, #nav-backdrop { display: none; }
 
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   html, body { overflow-x: hidden; }
 
   /* ── Estructura: el contenido ocupa TODO el ancho; el menú es un cajón que se abre con ☰ ── */
@@ -49,11 +49,11 @@
 }
 
 /* ── Tablet (641–900): paneles laterales algo más estrechos ── */
-@media (min-width: 641px) and (max-width: 900px) {
+@media screen and (min-width: 641px) and (max-width: 900px) {
   .wcl-panel { width: min(420px, 90vw); }
 }
 
-@media (max-width: 640px) {
+@media screen and (max-width: 640px) {
   /* Módulos (home): una columna */
 
   /* ── Modales a pantalla completa ── */
@@ -81,7 +81,7 @@
 
 /* ═══ Lista → detalle (≤ 720px): la conversación se abre SOLA, con una barra «Volver» ═══ */
 #m-backbar { display: none; }
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   body.m-detail #m-backbar { display: flex; align-items: center; gap: 8px; position: fixed; top: var(--topbar-h, 52px); left: 0; right: 0; height: 44px; padding: 0 10px 0 4px; z-index: 9200; background: #fff; border-bottom: 1px solid #E6E9E7; }
   .m-backbar__b { display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 0 10px 0 6px; border: 0; background: transparent; color: var(--primary, #00804C); font: inherit; font-size:14px; font-weight:500; border-radius: 8px; }
   .m-backbar__b:active { background: #EEF6F1; }
@@ -118,15 +118,15 @@
 }
 
 /* ═══ Ajustes de barra superior y compositor (móvil) ═══ */
-@media (max-width: 520px) {
+@media screen and (max-width: 520px) {
   .global-topbar__brand--mod .global-topbar__name, .global-topbar__brand:not(.hidden) .global-topbar__name { max-width: 28vw; }
   .global-topbar .rchat__strip-btn { width: 33px !important; }
   .global-topbar__av { width: 30px !important; height: 30px !important; }
 }
-@media (max-width: 420px) {
+@media screen and (max-width: 420px) {
   #gtb-mod-name { display: none; }
 }
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   /* Compositor de WhatsApp: el campo de texto en su propia fila, los botones debajo */
   .wa-main__composer { flex-wrap: wrap !important; gap: 4px 6px !important; padding: 8px !important; }
   .wa-main__composer .chat-composer__field, .wa-main__composer textarea { order: -1; flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important; }
@@ -134,7 +134,7 @@
 }
 
 /* ═══ Outreach: su menú (.lm2-nav) también es un cajón en móvil/tablet ═══ */
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   .lm2-nav { position: fixed !important; top: var(--topbar-h, 52px); left: 0; bottom: 0; z-index: 9400; width: min(290px, 86vw) !important; height: auto !important; align-self: auto !important; overflow-y: auto; overflow-x: hidden; transform: translateX(-104%); transition: transform .2s ease; }
   body.nav-open .lm2-nav { transform: none; box-shadow: 14px 0 40px rgba(0,0,0,.28); }
   .lm2-nav .snav-panel__hd .sidebar__toggle { display: none !important; }
@@ -146,7 +146,7 @@
 }
 
 /* Inbox: cabecera de la conversación en dos filas y sin el título de sección mientras se lee */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   body.m-detail--ibx .lm-sec-head { display: none !important; }
   .ibx-conv__hd { flex-wrap: wrap !important; gap: 8px 10px !important; }
   .ibx-conv__hd .ibx-conv__who { flex: 1 1 calc(100% - 50px) !important; min-width: 0; }
@@ -156,7 +156,7 @@
 }
 
 /* Campos y desplegables: nunca más anchos que la pantalla (un <select> toma el ancho de su opción más larga) */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   select, .form-input, input[type="text"], input[type="search"], input[type="email"], input[type="number"], input[type="date"], textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }
   select.form-input, .form-input[type="date"] { width: 100%; }
   .btn, button { touch-action: manipulation; }
@@ -164,7 +164,7 @@
 }
 
 /* Correcciones puntuales encontradas al revisar pantalla por pantalla */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .dg-toolbar { flex-direction: column !important; align-items: stretch !important; }
   .dg-toolbar > * { flex: 0 0 auto !important; width: 100% !important; min-width: 0 !important; }
   .dg-toolbar > button.btn { width: auto !important; align-self: flex-end; }
@@ -175,7 +175,7 @@
 }
 
 /* Barras de pestañas y filtros: envuelven o se desplazan de lado; tablas anchas con su propio desplazamiento */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .clients-filters, .cal2m, .cal2m__hd, .cal2__hd, [class*="cal2m__"][class$="bar"] { flex-wrap: wrap !important; gap: 8px !important; }
   [class*="__tabs"], .cal2__tabs, .pjcard__tabs, .wa-tabs, .lm-tabs, .fin-tabs { display: flex; overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; }
   [class*="__tabs"]::-webkit-scrollbar, .wa-tabs::-webkit-scrollbar { display: none; }
@@ -186,18 +186,18 @@
 }
 
 /* Resto de ventanas (modales con su propia clase): hoja inferior a todo el ancho en móvil */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .lm-modal-back, .opp-modal-backdrop, .tp-backdrop, .ttpl-overlay, .rchat-fc-backdrop { padding: 0 !important; align-items: flex-end !important; justify-content: center !important; }
   .dle-box, .dle-box--wide, .lg-box, .lm-impick-box, .lm-views-box, .nvc-box, .nvc-box--note, .opp-modal-box, .pl-clog__box, .pl-modal, .qwa-panel__box, .rchat-fc-box, .rp-tzbox, .seqdo-box, .slk-sw-box, .tp-modal, .tt-edit-box, .ttpl-modal, .ttx-box, .wa-canned-box, .wa-nc-box, .wimg-box, .lm-modal {
     width: 100% !important; max-width: 100% !important; max-height: 94dvh !important; margin: 0 !important; border-radius: 14px 14px 0 0 !important; overflow-y: auto;
   }
 }
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   .wa-sidebar__hdr { flex-wrap: wrap; row-gap: 6px; }
 }
 
 /* Calendario y tarjetas de proyecto: se apilan en lugar de comprimirse en dos columnas */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .cal2 { flex-direction: column !important; height: auto !important; }
   .cal2 .cal2__main { order: 1; width: 100% !important; flex: none !important; min-height: 70vh; overflow-x: auto; }
   .cal2 .cal2sb { order: 2; width: 100% !important; max-width: none !important; height: auto !important; max-height: none !important; border-right: 0 !important; border-top: 1px solid var(--border, #E6E9E7); }
@@ -207,7 +207,7 @@
 }
 
 /* Inicio (módulos): una columna en móvil, y se puede desplazar hasta arriba y abajo */
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   #appShell.home-mode:not(.standalone-users) .app-main { overflow-y: auto !important; padding: 14px 0 28px !important; -webkit-overflow-scrolling: touch; }
   #appShell.home-mode #pane-home, #appShell.home-mode .content-wrap { height: auto !important; min-height: 0 !important; overflow: visible !important; }
 }
@@ -217,7 +217,7 @@
    Time Tracking, Espacios, Chat, paneles flotantes). Idea: en el teléfono cada pantalla
    muestra LO ESENCIAL en una columna y lo demás se desplaza de lado o va detrás de un toque.
    ═══════════════════════════════════════════════════════════════════════════ */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   /* Mi trabajo: selector de vistas en una sola fila desplazable; filas de tarea que no se salen */
   #pane-mgmt-mywork *:has(> .mw-views) { flex-direction: column !important; align-items: stretch !important; gap: 10px !important; }
   #pane-mgmt-mywork .mw-views { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; align-self: stretch; }
@@ -302,7 +302,7 @@
 }
 
 /* Tablet (721–1024): menos columnas fijas, más aire en lo que ya cabe */
-@media (min-width: 721px) and (max-width: 1024px) {
+@media screen and (min-width: 721px) and (max-width: 1024px) {
   .cal2sb, .cal2sb--ag { width: 240px !important; }
   .chat-sidebar { width: 250px; }
   .chat-actrail { right: 8px; }
@@ -312,7 +312,7 @@
   .ag-set { width: 94vw; }
 }
 
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   #pane-mgmt-clients .cl-grid > * { padding-left: 8px !important; padding-right: 8px !important; }
   #pane-mgmt-clients .client-col--actions, #pane-mgmt-clients .cl-cell-actions { display: none !important; }
   #pane-mgmt-clients .client-nombre { white-space: normal; }
@@ -322,7 +322,7 @@
 }
 
 /* Calendario (móvil): cabecera compacta y la vista Día usa todo el ancho (el detalle vacío no ocupa lugar) */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .cal2m__bar { flex-wrap: wrap !important; gap: 6px 8px !important; padding: 10px 12px !important; align-items: center; }
   .cal2m__title b { font-size:18px !important;line-height:24px} .cal2m__dow { display: none !important; }
   .cal2m__seg--v { margin: 0 0 0 auto !important; }
@@ -334,17 +334,17 @@
   .cal2d > :first-child { min-width: 0; width: 100%; }
 }
 
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .ts-top { flex-wrap: nowrap !important; align-items: center; } .ts-ttl, .ts-btn { white-space: nowrap; flex: none; } .ts-sep { display: none; }
 }
 
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .npd__acts button:nth-child(1), .npd__acts button:nth-child(3) { display: none; }
 }
 
 /* ═══ Teléfono: barra inferior tipo app + hoja «Más» + barra superior mínima ═══ */
 #m-tabbar, #m-sheet { display: none; }
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   body.m-bar #m-tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 9350; height: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 0 4px env(safe-area-inset-bottom, 0px); background: #fff; border-top: 1px solid var(--border, #E2E7E3); box-shadow: 0 -4px 16px rgba(16,24,20,.06); }
   .m-tb { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; border: 0; background: none; color: var(--text-muted, #8B9690); font: inherit; font-size:10px; font-weight:500; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .m-tb svg { width: 22px; height: 22px; } .m-tb span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -371,7 +371,7 @@
 }
 
 /* Oportunidades (teléfono): en vez de columnas laterales, secciones apiladas por etapa (solo las que tienen algo) */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   .opp-board { display: flex !important; flex-direction: column; overflow: visible !important; gap: 16px !important; padding-bottom: 8px; }
   .opp-kcol { background: transparent !important; border: 0 !important; min-height: 0 !important; }
   .opp-kcol:has(.opp-kcol__e) { display: none; }
@@ -380,10 +380,10 @@
   .opp-kc { padding: 14px !important; box-shadow: 0 1px 3px rgba(16,24,20,.06); }
   .opp-kc__t { font-size:14px !important; -webkit-line-clamp: 3;line-height:20px}
 }
-@media (max-width: 720px) { .opp-board { align-items: stretch !important; } .opp-kcol { width: 100% !important; min-width: 0 !important; flex: none; } .opp-kc { width: 100%; box-sizing: border-box; } }
+@media screen and (max-width: 720px) { .opp-board { align-items: stretch !important; } .opp-kcol { width: 100% !important; min-width: 0 !important; flex: none; } .opp-kc { width: 100%; box-sizing: border-box; } }
 
 /* ═══ Teléfono · tercera pasada (recorrido sección por sección a 360 px): nada se sale del ancho ═══ */
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   /* Dashboard de Operaciones: una sola columna que de verdad cabe */
   #pane-mgmt-dashboard .d3-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 12px !important; }
   #pane-mgmt-dashboard .d3-grid > *, #pane-mgmt-dashboard .d3-hero, #pane-mgmt-dashboard .d3-revcard, #pane-mgmt-dashboard .d3-actcard, #pane-mgmt-dashboard .d3-card { min-width: 0; max-width: 100%; box-sizing: border-box; }
@@ -417,7 +417,7 @@
   .cl-bcol { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none; }
 }
 
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   #pane-mgmt-dashboard .d3-actcard { min-height: 0 !important; height: auto !important; }
   #pane-mgmt-dashboard .d3-act-timer { display: flex !important; flex-direction: column !important; align-items: stretch !important; gap: 14px !important; border-left: 0 !important; padding-left: 0 !important; }
   #pane-mgmt-dashboard .d3-act-statsrow { width: 100%; }
@@ -425,7 +425,7 @@
   #pane-mgmt-dashboard .d3-hrs-metric__v { white-space: nowrap; font-size:18px;line-height:24px}
 }
 
-@media (max-width: 720px) {
+@media screen and (max-width: 720px) {
   /* Kanban (Mi trabajo, Espacios): secciones apiladas por estado, no columnas laterales */
   .kanban-board { display: flex !important; flex-direction: column !important; overflow: visible !important; gap: 12px !important; height: auto !important; }
   .kanban-col { width: 100% !important; min-width: 0 !important; max-width: 100% !important; flex: none !important; height: auto !important; max-height: none !important; }
@@ -433,4 +433,4 @@
   #pane-mgmt-dashboard .d3-actcard > * { flex: none; }
   #pane-mgmt-dashboard .d3-act-timer ~ * { margin-top: 0; }
 }
-@media (max-width: 720px) { .kanban-col:has(.kanban-empty) { display: none !important; } .kanban-cards { min-height: 0 !important; } }
+@media screen and (max-width: 720px) { .kanban-col:has(.kanban-empty) { display: none !important; } .kanban-cards { min-height: 0 !important; } }
