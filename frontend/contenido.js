@@ -23,7 +23,7 @@ const ContenidoModule = (() => {
     'contenido-voz': ['Mi voz', 'Cómo escribes: es lo que lee tu asistente antes de redactar cualquier post para que suene como tú.'],
     'contenido-inspiracion': ['Inspiración', 'Posts de otras personas que están funcionando y los ganchos que más abren el «ver más».'],
     'contenido-claude': ['Conectar Claude', 'Conecta Claude, ChatGPT o Cursor a Nova para que escriba, programe y analice tus posts por ti.'],
-    'contenido-escribir': ['Escribir', 'Redacta un post de LinkedIn con vista previa, encuesta, documento y primer comentario; guárdalo, prográmalo o publícalo.'],
+    'contenido-escribir': ['Escribir', 'Un texto para cada red, con revisión, vista previa e IA con tu voz. Guárdalo, prográmalo o publícalo.'],
     'contenido-estrategia': ['Estrategia', 'Objetivos, audiencia, tono y reglas de cada cliente: la base de todo lo que se crea.'],
     'contenido-ideas': ['Banco de ideas', 'Anota todo lo que se te ocurra; después lo conviertes en pieza.'],
     contenido: ['Producción', 'Todas las piezas por etapa: arrastra una tarjeta (o pulsa ›) para avanzar.'],
@@ -650,66 +650,210 @@ const ContenidoModule = (() => {
   }
   function duplicar() { if (!_p) return; const c = JSON.parse(JSON.stringify(_p)); c.id = 0; c.titulo = c.titulo + ' (copia)'; c.estado = 'desarrollo'; c.fecha_plan = ''; c.link_publicado = ''; c.aprob_estado = ''; c.checklist.forEach(i => { i.ok = false; }); _p = c; _comments = []; _modal(); }
 
-  // ══ ESCRIBIR: compositor de posts de LinkedIn (una pantalla, sin distracciones) ══
-  // Cada post es una pieza del módulo (redes: LinkedIn): el borrador, el calendario y «Publicar» siguen funcionando igual.
-  // Extras del post (encuesta, etiquetas, ocultar gancho) viajan en piece.extra. Se guarda solo, ~1 s después de dejar de escribir.
-  const CW_MAX = 3000, CW_GANCHO = { desktop: 210, movil: 140 };
+  // ══ ESCRIBIR: compositor multirred (LinkedIn, Instagram, Facebook, X, Threads, TikTok) ══
+  // Cada post es una pieza del módulo: un texto por red (piece.copy), archivos compartidos, y el borrador, el calendario
+  // y «Publicar» siguen funcionando igual. Extras (encuesta, etiquetas, ocultar gancho) viajan en piece.extra.
+  // Las reglas de cada red, la revisión, los hilos y las instrucciones para la IA viven en contenido-kit.js.
+  const CK = window.ContentKit;
+  const CW_EMOJI = ['👇', '👉', '✅', '❌', '🚀', '🔥', '💡', '📌', '📈', '📉', '🎯', '🧠', '⚠️', '⏱️', '💬', '🤝', '👀', '🙌', '💪', '✨', '📊', '💰', '🧩', '🔑', '📣', '🛠️', '🗓️', '📎', '🔁', '➡️', '1️⃣', '2️⃣', '3️⃣', '😅', '🙂', '🤔'];
   let _w = null, _wT = null, _wBusy = false, _snips = null, _wVista = 'desktop';
-  const _wNuevo = () => { const b = _vacia(); b.client_id = null; b.formato = 'post'; b.redes = ['linkedin']; b.estado = 'desarrollo'; return { base: b, id: 0, texto: '', encuesta: null, media: [], primer: '', primerOn: false, etiquetas: [], oculto: false, fecha: '', hora: '', estado: 'desarrollo', auto: false, pub: null, error: '' }; };
+  const _wBase = o => Object.defineProperty(o, 'texto', { get() { return this.textos[this.red] || ''; }, set(v) { this.textos[this.red] = v; }, enumerable: false, configurable: true });
+  const _wNuevo = () => { const b = _vacia(); b.client_id = null; b.formato = 'post'; b.redes = ['linkedin']; b.estado = 'desarrollo'; return _wBase({ base: b, id: 0, redes: ['linkedin'], red: 'linkedin', textos: { linkedin: '' }, conns: {}, tituloAuto: true, encuesta: null, media: [], primer: '', primerOn: false, etiquetas: [], oculto: false, fecha: '', hora: '', estado: 'desarrollo', auto: false, pubs: {}, ia: null }); };
+  const _wTitulo = (textos, redes, encuesta) => { const t = redes.map(r => (textos[r] || '').trim()).find(Boolean) || ''; const l = CK.plano((t.split('\n').find(x => x.trim()) || '').trim()); return (l || (encuesta && encuesta.pregunta) || 'Post sin título').slice(0, 80); };
   function _wDesde(p) {
-    const x = p.extra || {}, pb = (p.publicaciones || {}).linkedin || null;
-    return { base: JSON.parse(JSON.stringify(p)), id: p.id, texto: (p.copy || {}).linkedin || '', encuesta: x.encuesta ? { pregunta: x.encuesta.pregunta || '', opciones: (x.encuesta.opciones || []).slice(), dias: x.encuesta.dias || 3 } : null,
+    const x = p.extra || {}, copia = p.copy || {};
+    let redes = CK.ORDEN.filter(r => (p.redes || []).includes(r)); if (!redes.length) redes = ['linkedin'];
+    const textos = {}; redes.forEach(r => { textos[r] = copia[r] || ''; });
+    const enc = x.encuesta ? { pregunta: x.encuesta.pregunta || '', opciones: (x.encuesta.opciones || []).slice(), dias: x.encuesta.dias || 3 } : null;
+    const auto = !p.titulo || ['Post de LinkedIn', 'Post sin título'].includes(p.titulo) || p.titulo === _wTitulo(textos, redes, enc);
+    return _wBase({ base: JSON.parse(JSON.stringify(p)), id: p.id, redes, red: redes[0], textos, conns: {}, tituloAuto: auto, encuesta: enc,
       media: (p.media || []).slice(), primer: p.primer_comentario || '', primerOn: !!p.primer_comentario, etiquetas: (x.etiquetas || []).slice(), oculto: !!x.ocultar_gancho,
-      fecha: p.fecha_plan ? _d10(p.fecha_plan) : '', hora: p.hora_plan || '', estado: p.estado, auto: !!p.auto_publicar, pub: pb && pb.ok ? pb : null, error: pb && !pb.ok ? (pb.error || '') : '' };
+      fecha: p.fecha_plan ? _d10(p.fecha_plan) : '', hora: p.hora_plan || '', estado: p.estado, auto: !!p.auto_publicar, pubs: Object.assign({}, p.publicaciones || {}), ia: null });
   }
-  const _liConns = () => ((_D.social || {}).conexiones || []).filter(c => c.red === 'linkedin');
-  function _wConn() { const cs = _liConns().filter(c => c.estado === 'ok'); return cs.find(c => String(c.id) === String(_w.conn)) || cs[0] || null; }
-  const _wTieneContenido = () => !!(_w.texto.trim() || (_w.encuesta && (_w.encuesta.pregunta || '').trim()) || _w.media.length);
+
+  // ── Redes y cuentas ──
+  const _rn = r => CK.REDES[r].n;
+  const _wPrincipal = () => (_w.redes.includes('linkedin') ? 'linkedin' : _w.redes[0]);
+  const _wAll = red => ((_D.social || {}).conexiones || []).filter(c => c.red === red && c.estado === 'ok');
+  // Misma regla que usa el servidor al publicar: la cuenta del cliente de la pieza o una personal (sin cliente).
+  function _wConn(red) {
+    red = red || _w.red; const all = _wAll(red); if (!all.length) return null;
+    const elegida = all.find(c => String(c.id) === String(_w.conns[red]));
+    if (red === _wPrincipal()) {
+      if (elegida) return elegida;
+      if (!_w.base.client_id) return all.find(c => !c.client_id) || all[0];
+      return all.find(c => c.client_id === _w.base.client_id) || all.find(c => !c.client_id) || null;
+    }
+    const cid = _wCid(), ok = c => !c.client_id || c.client_id === cid;
+    if (elegida && ok(elegida)) return elegida;
+    return all.find(c => c.client_id && c.client_id === cid) || all.find(c => !c.client_id) || null;
+  }
+  function _wCid() { if (_w.base.client_id) return _w.base.client_id; const c = _wConn(_wPrincipal()); return c ? c.client_id : null; }
+  const _wOk = r => !!(_w.pubs[r] && _w.pubs[r].ok);
+  const _wTodoPub = () => _w.redes.every(_wOk);
+  const _wTargets = () => _w.redes.filter(r => _SOC.includes(r) && !_wOk(r) && _wConn(r));
+  const _wMed = () => _w.media.map(_med).filter(Boolean);
+  const _wCtx = () => { const ms = _wMed(); return { imagenes: ms.filter(m => m.tipo === 'imagen').length, video: ms.some(m => m.tipo === 'video'), documento: ms.some(m => m.tipo === 'documento') }; };
+  const _wFirma = () => (((_D.strategies || {})[_wCid()] || {}).firma || '');
+  // Exactamente lo que sale al publicar: texto de la red + hashtags de la pieza + firma del cliente.
+  const _wFinal = r => [(_w.textos[r] || '').trim(), _w.base.hashtags, _wFirma()].filter(Boolean).join('\n\n');
+  const _wLargo = r => CK.largo(r, _wFinal(r));
+  const _wTieneContenido = () => !!(_w.redes.some(r => (_w.textos[r] || '').trim()) || (_w.encuesta && (_w.encuesta.pregunta || '').trim()) || _w.media.length);
+
+  // ── Guardado ──
   function _wPieza() {
-    const w = _w, b = JSON.parse(JSON.stringify(w.base)), c = _wConn();
-    const t = w.texto.trim(), primera = (t.split('\n').find(l => l.trim()) || '').trim();
-    b.titulo = (primera || (w.encuesta && w.encuesta.pregunta) || 'Post de LinkedIn').slice(0, 80);
-    b.redes = (b.redes || []).includes('linkedin') ? b.redes : (b.redes || []).concat('linkedin');
-    b.copy = Object.assign({}, b.copy, { linkedin: w.texto });
-    const doc = w.media.map(_med).some(m => m && m.tipo === 'documento');
-    if (['post', 'carrusel'].includes(b.formato)) b.formato = doc ? 'carrusel' : 'post';
-    b.media = w.media; b.primer_comentario = w.primerOn ? w.primer : ''; b.fecha_plan = w.fecha; b.hora_plan = w.hora; b.estado = w.estado;
-    if (!w.id) b.client_id = c ? c.client_id : null;
+    const w = _w, b = JSON.parse(JSON.stringify(w.base)), enc = w.redes.includes('linkedin') ? w.encuesta : null;
+    if (!w.id || w.tituloAuto) b.titulo = _wTitulo(w.textos, [_wPrincipal()].concat(w.redes), enc);
+    b.redes = (b.redes || []).filter(r => !CK.ORDEN.includes(r)).concat(w.redes);
+    const copia = Object.assign({}, b.copy); CK.ORDEN.forEach(r => { delete copia[r]; }); w.redes.forEach(r => { copia[r] = w.textos[r] || ''; }); b.copy = copia;
+    if (['post', 'carrusel'].includes(b.formato)) b.formato = _wCtx().documento ? 'carrusel' : 'post';
+    b.media = w.media; b.primer_comentario = w.primerOn && w.redes.includes('linkedin') ? w.primer : ''; b.fecha_plan = w.fecha; b.hora_plan = w.hora; b.estado = w.estado;
+    b.client_id = _wCid();
     b.extra = { etiquetas: w.etiquetas, ocultar_gancho: w.oculto };
-    if (w.encuesta && ((w.encuesta.pregunta || '').trim() || w.encuesta.opciones.some(o => (o || '').trim()))) b.extra.encuesta = w.encuesta;
+    if (enc && ((enc.pregunta || '').trim() || enc.opciones.some(o => (o || '').trim()))) b.extra.encuesta = enc;
     return b;
   }
   const _wSaved = s => { const el = document.getElementById('cw-saved'); if (el) el.textContent = s; };
-  function _wDirty() { if (_w.pub) return; _wSaved('Sin guardar…'); clearTimeout(_wT); _wT = setTimeout(() => _wGuardar(true), 1200); }
+  function _wDirty() { if (_wTodoPub()) return; _wSaved('Sin guardar…'); clearTimeout(_wT); _wT = setTimeout(() => _wGuardar(true), 1200); }
   async function _wGuardar(silencioso) {
     clearTimeout(_wT); if (!_w) return 0;
     while (_wBusy) await new Promise(r => setTimeout(r, 100));
-    if (!_wTieneContenido()) return _w.id || 0;
+    if (!_wTieneContenido() || _wTodoPub()) return _w.id || 0;
     _wBusy = true;
+    const w = _w;
     try {
-      const b = _wPieza(), r = _w.id ? await _post('/content/pieces/' + _w.id, b, 'PUT') : await _post('/content/pieces', b);
+      const b = _wPieza(), r = w.id ? await _post('/content/pieces/' + w.id, b, 'PUT') : await _post('/content/pieces', b);
       const i = _D.pieces.findIndex(x => x.id === r.id); if (i >= 0) _D.pieces[i] = Object.assign(_D.pieces[i], r); else _D.pieces.unshift(r);
-      _w.id = r.id; _w.base = JSON.parse(JSON.stringify(Object.assign({}, _D.pieces.find(x => x.id === r.id) || r))); _wSaved('Guardado ✓'); return r.id;
+      w.id = r.id; w.base = JSON.parse(JSON.stringify(Object.assign({}, _D.pieces.find(x => x.id === r.id) || r))); _wSaved('Guardado ✓'); return r.id;
     } catch (e) { _wSaved('No se pudo guardar'); if (!silencioso) _toast(e.message, 'error'); return 0; } finally { _wBusy = false; }
   }
 
-  // ── Texto, gancho y vista previa ──
-  function _corte(t, lim) {
-    const lineas = String(t || '').split('\n'); let vis = lineas.slice(0, 3).join('\n'), cortado = lineas.length > 3;
-    if (vis.length > lim) { vis = vis.slice(0, lim).replace(/\s+\S*$/, ''); cortado = true; }
-    return { vis, cortado };
+  // ── Barra de redes ──
+  const _wBadge = (r, cls) => `<i class="cw-nb ${cls || ''}" style="--c:${CK.REDES[r].color}">${_e(CK.REDES[r].corto)}</i>`;
+  function _wRedesHtml() {
+    const chip = r => { const ok = _wOk(r), mal = !ok && _wLargo(r) > CK.REDES[r].max, falla = !ok && _w.pubs[r] && _w.pubs[r].error;
+      return `<span class="cw-net${r === _w.red ? ' on' : ''}"><button type="button" class="cw-net__b" onclick="ContenidoModule.wRed('${r}')" aria-pressed="${r === _w.red}">${_wBadge(r)}${_e(_rn(r))}${ok ? '<em class="is-ok" title="Publicado">✓</em>' : falla ? '<em class="is-bad" title="Falló al publicar">!</em>' : mal ? '<em class="is-bad" title="Se pasa de caracteres">!</em>' : ''}</button>${r === _w.red && _w.redes.length > 1 && !ok ? `<button type="button" class="cw-net__x" onclick="ContenidoModule.wRedDel('${r}')" aria-label="Quitar ${_e(_rn(r))}">×</button>` : ''}</span>`; };
+    return _w.redes.map(chip).join('') + (_w.redes.length < CK.ORDEN.length || _w.redes.length > 1 ? `<button type="button" class="cw-net__add" onclick="ContenidoModule.wRedMenu(this)">+ Red</button>` : '');
   }
+  function wRed(r) { if (_w.red === r) return; _w.red = r; _wRepintar(); }
+  function wRedMenu(btn) {
+    const faltan = CK.ORDEN.filter(r => !_w.redes.includes(r));
+    const sub = r => (!_SOC.includes(r) ? 'Se publica a mano (copiar y abrir)' : _wAll(r).length ? 'Cuenta conectada' : 'Sin conectar todavía');
+    _pop(btn, `${faltan.length ? '<div class="cw-mh">Añadir red</div>' + faltan.map(r => `<button type="button" class="cw-mi" onclick="ContenidoModule.wRedAdd('${r}')">${_wBadge(r, 'cw-nb--l')}<span><b>${_e(_rn(r))}</b><small>${sub(r)}</small></span></button>`).join('') : ''}${_w.redes.length > 1 ? `<button type="button" class="cw-mi cw-mi--add" onclick="ContenidoModule.wIgualar()"><span class="cw-mi__ic">=</span><span><b>Usar el texto de ${_e(_rn(_w.red))} en todas</b><small>Reemplaza lo escrito en las otras</small></span></button>` : ''}`, 'cw-pop--dn');
+  }
+  function wRedAdd(r) {
+    document.getElementById('cw-pop')?.remove(); if (_w.redes.includes(r)) return;
+    if (!(_w.textos[r] || '').trim()) _w.textos[r] = _w.texto;
+    _w.redes = CK.ORDEN.filter(x => x === r || _w.redes.includes(x)); _w.red = r; _wDirty(); _wRepintar();
+  }
+  function wRedDel(r) { if (_w.redes.length < 2 || _wOk(r)) return; _w.redes = _w.redes.filter(x => x !== r); if (_w.red === r) _w.red = _w.redes[0]; _wDirty(); _wRepintar(); }
+  function wIgualar() {
+    document.getElementById('cw-pop')?.remove(); const t = _w.texto, otras = _w.redes.filter(r => r !== _w.red && !_wOk(r));
+    if (otras.some(r => (_w.textos[r] || '').trim() && _w.textos[r] !== t) && !confirm('Las otras redes tienen texto distinto. ¿Reemplazarlo con el de ' + _rn(_w.red) + '?')) return;
+    otras.forEach(r => { _w.textos[r] = t; }); _wDirty(); _wRepintar(); _toast('Mismo texto en todas las redes');
+  }
+
+  // ── Texto, gancho y avisos en vivo ──
+  const _conGancho = r => r !== 'x' && r !== 'threads';
   function _wGanchoHtml() {
-    if (_w.oculto || !_w.texto.trim()) return '';
-    const c = _corte(_w.texto, CW_GANCHO.desktop);
-    return `<div class="cw-hook"><span class="cw-hook__l">Gancho</span><span class="cw-hook__t">${_e(c.vis).replace(/\n/g, '<br>')}</span>${c.cortado ? '<em>…ver más</em>' : ''}<small>${c.vis.length}/${CW_GANCHO.desktop}</small></div>`;
+    if (_w.oculto || !_conGancho(_w.red) || !_w.texto.trim()) return '';
+    const c = CK.corte(_w.red, _w.texto, false);
+    return `<div class="cw-hook"><span class="cw-hook__l">Gancho</span><span class="cw-hook__t">${_e(c.vis.replace(/\n\s*\n/g, '\n').trim()).replace(/\n/g, '<br>')}</span>${c.cortado ? '<em>…ver más</em>' : ''}<small>${c.vis.length}/${c.lim}</small></div>`;
   }
-  function _wContador() {
-    const n = _w.texto.length, el = document.getElementById('cw-count'); if (el) { el.textContent = n + ' / ' + CW_MAX; el.classList.toggle('is-over', n > CW_MAX); el.classList.toggle('is-warn', n > CW_MAX * 0.9 && n <= CW_MAX); }
-    const h = document.getElementById('cw-hookw'); if (h) h.innerHTML = _wGanchoHtml();
+  function _wExtraHtml() {
+    const r = _w.red, out = [], n = _wLargo(r), max = CK.REDES[r].max, firma = _wFirma(), tags = _w.base.hashtags;
+    if (n > max && (r === 'x' || r === 'threads')) out.push(`<div class="cw-note cw-note--warn">Se pasa por ${n - max} caracteres.<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wHilo()">Ver como hilo (${CK.partirHilo(_wFinal(r), max).length})</button></div>`);
+    if (tags || firma) out.push(`<div class="cw-add"><b>Al publicar se añade al final:</b> <span>${_e([tags, firma].filter(Boolean).join(' · ').replace(/\s+/g, ' ').slice(0, 140))}</span>${tags ? '<button type="button" class="cw-lk" onclick="ContenidoModule.wSinTags()">Quitar hashtags</button>' : ''}</div>`);
+    if (_w.encuesta && r !== 'linkedin' && _w.redes.includes('linkedin')) out.push('<div class="cw-add">La encuesta sale solo en LinkedIn.</div>');
+    return out.join('');
   }
-  function wTexto(el) { _w.texto = el.value; _wContador(); _wDirty(); }
+  function wSinTags() { _w.base.hashtags = ''; _wDirty(); _wRepintar(); }
+  function _wCuentaTxt() { const n = _wLargo(_w.red), max = CK.REDES[_w.red].max; return { t: n + ' / ' + max, over: n > max, warn: n > max * 0.9 && n <= max }; }
+  function _wVivo() {
+    const k = _wCuentaTxt(), el = document.getElementById('cw-count'); if (el) { el.textContent = k.t; el.classList.toggle('is-over', k.over); el.classList.toggle('is-warn', k.warn); }
+    const set = (id, h) => { const x = document.getElementById(id); if (x && x.innerHTML !== h) x.innerHTML = h; };
+    set('cw-hookw', _wGanchoHtml()); set('cw-extra', _wExtraHtml()); set('cw-nets', _wRedesHtml()); set('cw-rev', _wRevHtml());
+  }
+  function wTexto(el) { _w.texto = el.value; _wVivo(); _wDirty(); }
   function wGancho() { _w.oculto = !_w.oculto; _wDirty(); _wRepintar(); }
+
+  // ── Formato ──
+  // Se escribe con insertText para que Ctrl+Z siga funcionando.
+  function _wInserta(ta, ini, fin, nuevo, sel) {
+    ta.focus(); ta.setSelectionRange(ini, fin);
+    let hecho = false; try { hecho = document.execCommand('insertText', false, nuevo); } catch (_) {}
+    if (!hecho || ta.value.slice(ini, ini + nuevo.length) !== nuevo) ta.value = ta.value.slice(0, ini) + nuevo + ta.value.slice(hecho ? ini + nuevo.length : fin);
+    if (sel) ta.setSelectionRange(ini, ini + nuevo.length); else ta.setSelectionRange(ini + nuevo.length, ini + nuevo.length);
+    wTexto(ta);
+  }
+  function wFmt(k) {
+    const ta = document.getElementById('cw-ta'); if (!ta || ta.readOnly) return;
+    let a = ta.selectionStart, b = ta.selectionEnd; const v = ta.value;
+    if (k === 'negrita' || k === 'cursiva') {
+      if (a === b) { _toast('Selecciona primero el texto', 'info'); ta.focus(); return; }
+      _wInserta(ta, a, b, CK.alternar(v.slice(a, b), k), true);
+    } else if (k === 'lista' || k === 'num') {
+      a = v.lastIndexOf('\n', a - 1) + 1; let f = v.indexOf('\n', b > a && v[b - 1] === '\n' ? b - 1 : b); b = f < 0 ? v.length : f;
+      if (!v.slice(a, b).trim()) { _wInserta(ta, a, b, k === 'num' ? '1. ' : '• ', false); return; }
+      _wInserta(ta, a, b, CK.lista(v.slice(a, b), k === 'num' ? '1' : '•'), true);
+    } else if (k === 'airear') {
+      const n = CK.airear(v); if (n === v) { _toast('Ya está bien separado', 'info'); return; }
+      _wInserta(ta, 0, v.length, n, false);
+    }
+  }
+  function wTecla(ev) { if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return; const k = ev.key.toLowerCase(); if (k !== 'b' && k !== 'i') return; ev.preventDefault(); wFmt(k === 'b' ? 'negrita' : 'cursiva'); }
+  function wEmojis(btn) { _pop(btn, `<div class="cw-mh">Emojis</div><div class="cw-emo">${CW_EMOJI.map(x => `<button type="button" onclick="ContenidoModule.wEmoji('${x}')">${x}</button>`).join('')}</div>`); }
+  function wEmoji(x) { const ta = document.getElementById('cw-ta'); document.getElementById('cw-pop')?.remove(); if (ta && !ta.readOnly) _wInserta(ta, ta.selectionStart, ta.selectionEnd, x, false); }
+
+  // ── IA: Nova arma la instrucción con tu voz; la IA la pone la que ya usas ──
+  const _mia = (ic, t, d, on) => `<button type="button" class="cw-mi" onclick="${on}"><span class="cw-mi__ic">${ic}</span><span><b>${t}</b><small>${d}</small></span></button>`;
+  function wIA(btn) {
+    const hay = !!_w.texto.trim(), li = _w.red === 'linkedin';
+    const it = (k, ic, d) => _mia(ic, CK.ACCIONES[k][0], d, `ContenidoModule.wIAPide('${k}')`);
+    _pop(btn, `<div class="cw-mh">IA con tu voz</div>${hay ? it('ganchos', '⚡', '5 primeras líneas distintas') + it('mejorar', '✨', 'Más claro y específico') + it('acortar', '✂️', 'A la mitad') + it('versiones', '🔀', 'Historia, lista y opinión') + _mia('🔁', 'Adaptar a otra red', 'Reescrito con su estilo y límites', "ContenidoModule.wIAAdaptar(document.getElementById('cw-b-ia'))") + it('carrusel', '🗂️', 'Láminas listas para el estudio') + it('hashtags', '#', 'Los que convienen en esta red') : it('idea', '💡', 'Escribe tus notas y conviértelas en post') + '<div class="cw-none">Escribe una idea o unas notas en el editor y vuelve aquí.</div>'}${li && _w.id ? _mia('🤖', 'Que lo haga Claude conectado', 'Edita el borrador sin que pegues nada', 'ContenidoModule.wIAClaude()') : ''}`, 'cw-pop--w cw-pop--ia');
+  }
+  function wIAAdaptar(btn) { _pop(btn, `<div class="cw-mh">Adaptar a</div>${CK.ORDEN.filter(r => r !== _w.red && !_wOk(r)).map(r => `<button type="button" class="cw-mi" onclick="ContenidoModule.wIAPide('adaptar','${r}')">${_wBadge(r, 'cw-nb--l')}<span><b>${_e(_rn(r))}</b><small>Máximo ${CK.REDES[r].max} caracteres</small></span></button>`).join('')}`, 'cw-pop--w'); }
+  async function wIAPide(accion, destino) {
+    document.getElementById('cw-pop')?.remove();
+    if (!_w.texto.trim()) { _toast('Escribe primero una idea o unas notas', 'info'); document.getElementById('cw-ta')?.focus(); return; }
+    if (!_vz) { try { _vz = await _j('/content/voice'); } catch (_) {} }
+    const ins = CK.instruccionIA(accion, { red: _w.red, destino, texto: _w.texto, voz: (_vz && _vz.voz) || {} });
+    await _copiar(ins, 'Instrucción copiada: pégala en tu IA');
+    if (destino) wRedAdd(destino);
+    const vozVacia = !(_vz && _vz.voz && (_vz.voz.tono || _vz.voz.nicho));
+    _w.ia = { red: _w.red, soloLeer: accion === 'ganchos' || accion === 'hashtags', carrusel: accion === 'carrusel', voz: vozVacia, previo: null };
+    _wRepintar();
+  }
+  function wIAClaude() { document.getElementById('cw-pop')?.remove(); _wGuardar(true).then(id => { if (!id) return; _copiar(`Mejora el borrador #${id} de Nova: léelo con get_draft y mi voz con get_voice, propón los cambios aquí y, cuando yo los apruebe, guárdalos con update_draft. No publiques nada.`, 'Pedido copiado: pégalo en tu chat con Claude'); _w.ia = { claude: true, red: _w.red }; _wRepintar(); }); }
+  async function wIAPegar() {
+    let t = ''; try { t = (await navigator.clipboard.readText()) || ''; } catch (_) { _toast('El navegador no dejó leer el portapapeles: pega con Ctrl+V en el editor', 'info'); document.getElementById('cw-ta')?.focus(); return; }
+    t = t.trim().replace(/^"""\s*|\s*"""$/g, '');
+    if (!t) { _toast('El portapapeles está vacío', 'error'); return; }
+    if (/^Eres quien escribe mis publicaciones/.test(t)) { _toast('Eso es la instrucción: copia la respuesta de tu IA y vuelve a pulsar', 'error'); return; }
+    const previo = _w.texto; _w.texto = t; _w.ia.previo = previo; _wDirty(); _wRepintar(); _toast('Texto reemplazado');
+  }
+  function wIADeshacer() { if (!_w.ia || _w.ia.previo === null) return; _w.red = _w.ia.red; _w.texto = _w.ia.previo; _w.ia.previo = null; _wDirty(); _wRepintar(); }
+  function wIACerrar() { _w.ia = null; _wRepintar(); }
+  async function wRecargar() { const id = _w.id; if (!id) return; try { await _load(); const p = _D.pieces.find(x => x.id === id); if (p) { const red = _w.red; _w = _wDesde(p); if (_w.redes.includes(red)) _w.red = red; } _wRepintar(); _toast('Borrador actualizado'); } catch (e) { _toast(e.message, 'error'); } }
+  function _wIAHtml() {
+    const a = _w.ia; if (!a || a.red !== _w.red) return '';
+    const x = '<button type="button" class="cw-x" onclick="ContenidoModule.wIACerrar()" aria-label="Cerrar">×</button>';
+    if (a.claude) return `<div class="cw-ia"><span><b>Pedido copiado.</b> Pégalo en tu chat con Claude y, cuando termine, trae los cambios.</span><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wRecargar()">Traer cambios</button>${x}</div>`;
+    return `<div class="cw-ia"><span><b>Instrucción copiada.</b> ${a.soloLeer ? 'Pégala en tu IA y elige lo que te sirva.' : 'Pégala en tu IA, copia su respuesta y vuelve.'}${a.voz ? ' <button type="button" class="cw-lk" onclick="window._novaSwitchTab(\'contenido-voz\')">Completa «Mi voz» para que suene a ti</button>' : ''}</span>${a.soloLeer ? '' : a.previo === null ? '<button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wIAPegar()">Pegar respuesta</button>' : '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wIADeshacer()">Deshacer</button>'}${x}</div>`;
+  }
+
+  // ── Hilo (X / Threads) ──
+  function wHilo() {
+    const r = _w.red, ts = CK.partirHilo(_wFinal(r), CK.REDES[r].max);
+    _wModal('cw-hilobox', 'Hilo para ' + _rn(r) + ' · ' + ts.length + ' partes', `<p class="ct-hint">Publícalo en orden: la primera parte como post y las demás como respuestas.</p>${ts.map((t, i) => `<div class="cw-hilo"><div class="cw-hilo__t">${_e(t).replace(/\n/g, '<br>')}</div><div class="cw-hilo__f"><small>${CK.largo(r, t)} / ${CK.REDES[r].max}</small><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wHiloCopiar(${i},this)">Copiar parte ${i + 1}</button></div></div>`).join('')}`);
+  }
+  async function wHiloCopiar(i, btn) { const r = _w.red, t = CK.partirHilo(_wFinal(r), CK.REDES[r].max)[i]; if (t === undefined) return; await _copiar(t, 'Parte ' + (i + 1) + ' copiada'); if (btn) { btn.textContent = 'Copiada ✓'; btn.classList.add('is-done'); } }
+  function _wModal(cls, titulo, cuerpo, pie) {
+    document.getElementById('ct-mini')?.remove();
+    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.style.zIndex = 10050; m.onclick = e => { if (e.target === m) m.remove(); };
+    m.innerHTML = `<div class="fin-pi-box ct-mbox ${cls}"><div class="fin-pi-box__hd"><h3>${_e(titulo)}</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body" id="cw-mbody">${cuerpo}</div>${pie || ''}</div>`;
+    document.body.appendChild(m); return m;
+  }
 
   // ── Encuesta ──
   function wEncuesta() {
@@ -724,25 +868,27 @@ const ContenidoModule = (() => {
   function wEncDias(d) { _w.encuesta.dias = d; _wDirty(); _wRepintar(); }
   function wEncQuitar() { _w.encuesta = null; _wDirty(); _wRepintar(); }
   function _wEncHtml() {
-    const e = _w.encuesta; if (!e) return '';
+    const e = _w.encuesta; if (!e || _w.red !== 'linkedin') return '';
     return `<div class="cw-poll"><div class="cw-poll__h"><b>Encuesta</b><button type="button" class="cw-x" onclick="ContenidoModule.wEncQuitar()" aria-label="Quitar la encuesta">×</button></div>
       <input id="cw-enc-q" class="ct-in" maxlength="140" value="${_e(e.pregunta)}" placeholder="Tu pregunta (máx. 140)" oninput="ContenidoModule.wEnc('pregunta',this.value)">
       ${e.opciones.map((o, i) => `<div class="cw-poll__o"><input class="ct-in" maxlength="30" value="${_e(o)}" placeholder="Opción ${i + 1} (máx. 30)" oninput="ContenidoModule.wEncOp(${i},this.value)">${e.opciones.length > 2 ? `<button type="button" class="cw-x" onclick="ContenidoModule.wEncDel(${i})" aria-label="Quitar opción">×</button>` : ''}</div>`).join('')}
       <div class="cw-poll__f">${e.opciones.length < 4 ? '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wEncAdd()">+ Opción</button>' : ''}<span class="cw-seg">${[1, 3, 7, 14].map(d => `<button type="button" class="${e.dias === d ? 'on' : ''}" onclick="ContenidoModule.wEncDias(${d})">${d} ${d === 1 ? 'día' : 'días'}</button>`).join('')}</span></div></div>`;
   }
 
-  // ── Archivos ──
+  // ── Archivos (los mismos para todas las redes) ──
   function _wAjustaMedia(ids) {
     const ms = ids.map(_med).filter(Boolean), doc = ms.find(m => m.tipo === 'documento'), vid = ms.find(m => m.tipo === 'video');
-    if (doc) { if (ms.length > 1) _toast('LinkedIn admite un solo documento por post: dejé solo ese', 'info'); return [doc.id]; }
-    if (vid) { if (ms.length > 1) _toast('LinkedIn admite un solo video por post: dejé solo ese', 'info'); return [vid.id]; }
-    return ms.slice(0, 9).map(m => m.id);
+    if (doc) { if (ms.length > 1) _toast('Un documento va solo en el post: dejé solo ese', 'info'); return [doc.id]; }
+    if (vid) { if (ms.length > 1) _toast('Un video va solo en el post: dejé solo ese', 'info'); return [vid.id]; }
+    const max = _w.redes.includes('linkedin') ? 9 : 10; if (ms.length > max) _toast('Máximo ' + max + ' imágenes', 'info');
+    return ms.slice(0, max).map(m => m.id);
   }
   function _wPonMedia(ids) { _w.media = _wAjustaMedia(ids); if (_w.media.length && _w.encuesta) { _w.encuesta = null; _toast('Quité la encuesta: no puede ir con archivos', 'info'); } _wDirty(); _wRepintar(); }
   function wQuitarMedia(id) { _w.media = _w.media.filter(x => x !== id); _wDirty(); _wRepintar(); }
+  function wMover(id, d) { const i = _w.media.indexOf(id), j = i + d; if (i < 0 || j < 0 || j >= _w.media.length) return; [_w.media[i], _w.media[j]] = [_w.media[j], _w.media[i]]; _wDirty(); _wRepintar(); }
   async function wSubir(files) {
     files = [...(files || [])]; if (!files.length) return;
-    const fd = new FormData(); files.forEach(f => fd.append('files', f)); _toast('Subiendo ' + files.length + ' archivo(s)…', 'info');
+    const fd = new FormData(); files.forEach(f => fd.append('files', f)); const cid = _wCid(); if (cid) fd.append('client_id', cid); _toast('Subiendo ' + files.length + ' archivo(s)…', 'info');
     try {
       const r = await apiFetch(_api() + '/content/media', { method: 'POST', body: fd }), d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'No se pudo subir');
@@ -751,27 +897,29 @@ const ContenidoModule = (() => {
       _wPonMedia(_w.media.concat((d.media || []).map(m => m.id)));
     } catch (e) { _toast(e.message, 'error'); }
   }
+  function wSoltar(ev) { ev.preventDefault(); ev.currentTarget.classList.remove('is-drop'); const f = ev.dataTransfer && ev.dataTransfer.files; if (f && f.length && !_wTodoPub()) wSubir(f); }
+  function wSobre(ev) { if (ev.dataTransfer && [...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); ev.currentTarget.classList.add('is-drop'); } }
   function wBiblio() {
     document.getElementById('cw-pop')?.remove(); _pick = {}; _w.media.forEach(id => { _pick[id] = 1; });
-    document.getElementById('ct-mini')?.remove();
-    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.style.zIndex = 10050; m.onclick = e => { if (e.target === m) m.remove(); };
-    m.innerHTML = `<div class="fin-pi-box ct-mbox ct-mbox--w"><div class="fin-pi-box__hd"><h3>Elegir de la biblioteca</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body"><div class="ct-media">${(_D.media || []).map(x => `<div class="ct-m ct-m--pk${_pick[x.id] ? ' on' : ''}" onclick="ContenidoModule.pickMedia(${x.id},this)">${_mediaThumb(x)}<div class="ct-m__i"><span>${_e(x.nombre)}</span></div></div>`).join('') || '<div class="ct-empty" style="grid-column:1/-1">Todavía no hay archivos. Súbelos con «Imagen», «Documento» o «Video».</div>'}</div></div><div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--primary btn--sm" onclick="ContenidoModule.wBiblioOk()">Usar en el post</button></div></div></div>`;
-    document.body.appendChild(m);
+    _wModal('ct-mbox--w', 'Elegir de la biblioteca', `<div class="ct-media">${(_D.media || []).map(x => `<div class="ct-m ct-m--pk${_pick[x.id] ? ' on' : ''}" onclick="ContenidoModule.pickMedia(${x.id},this)">${_mediaThumb(x)}<div class="ct-m__i"><span>${_e(x.nombre)}</span></div></div>`).join('') || '<div class="ct-empty" style="grid-column:1/-1">Todavía no hay archivos. Súbelos con «Archivo».</div>'}</div>`, '<div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--primary btn--sm" onclick="ContenidoModule.wBiblioOk()">Usar en el post</button></div></div>');
   }
   function wBiblioOk() { const ids = Object.keys(_pick || {}).map(Number); document.getElementById('ct-mini')?.remove(); _wPonMedia(ids); }
   function _wAdjHtml() {
-    if (!_w.media.length) return '';
-    return `<div class="cw-atts">${_w.media.map(_med).filter(Boolean).map(m => `<div class="cw-att">${_mediaThumb(m)}${m.tipo === 'documento' ? `<span class="cw-att__n">${_e(m.nombre)}</span>` : ''}<button type="button" class="cw-x" onclick="ContenidoModule.wQuitarMedia(${m.id})" aria-label="Quitar">×</button></div>`).join('')}</div>`;
+    const ms = _wMed(); if (!ms.length) return '';
+    return `<div class="cw-atts">${ms.map((m, i) => `<div class="cw-att">${_mediaThumb(m)}${m.tipo === 'documento' ? `<span class="cw-att__n">${_e(m.nombre)}</span>` : ''}<button type="button" class="cw-x" onclick="ContenidoModule.wQuitarMedia(${m.id})" aria-label="Quitar">×</button>${ms.length > 1 ? `<span class="cw-att__mv">${i ? `<button type="button" onclick="ContenidoModule.wMover(${m.id},-1)" aria-label="Mover antes">‹</button>` : ''}<b>${i + 1}</b>${i < ms.length - 1 ? `<button type="button" onclick="ContenidoModule.wMover(${m.id},1)" aria-label="Mover después">›</button>` : ''}</span>` : ''}</div>`).join('')}</div>`;
   }
 
   // ── Menús propios (sin <select>): posicionados sobre la barra ──
   function _pop(anchor, html, cls) {
+    if (!anchor) return null;
+    const r = anchor.getBoundingClientRect();
     document.getElementById('cw-pop')?.remove();
     const d = document.createElement('div'); d.id = 'cw-pop'; d.className = 'cw-pop ' + (cls || ''); d.innerHTML = html; document.body.appendChild(d);
-    const r = anchor.getBoundingClientRect(), pr = d.getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left, innerWidth - pr.width - 8)); let top = r.top - pr.height - 8, up = true; if (top < 8) { top = r.bottom + 8; up = false; }
+    const ancho = d.offsetWidth, alto = d.offsetHeight;
+    const left = Math.max(8, Math.min(r.left, innerWidth - ancho - 8)); let top = r.top - alto - 8, up = true;
+    if (top < 8 || (cls || '').includes('cw-pop--dn')) { if (r.bottom + 8 + alto <= innerHeight - 8) { top = r.bottom + 8; up = false; } else top = Math.max(8, top); }
     d.style.left = left + 'px'; d.style.top = top + 'px'; d.style.transformOrigin = (up ? 'bottom' : 'top') + ' left';
-    setTimeout(() => { const off = ev => { if (!d.contains(ev.target)) { d.remove(); document.removeEventListener('mousedown', off, true); } }; document.addEventListener('mousedown', off, true); }, 0);
+    setTimeout(() => { const off = ev => { if (!d.isConnected) { document.removeEventListener('mousedown', off, true); return; } if (!d.contains(ev.target)) { d.remove(); document.removeEventListener('mousedown', off, true); } }; document.addEventListener('mousedown', off, true); }, 0);
     return d;
   }
   const _ic = p => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
@@ -779,13 +927,10 @@ const ContenidoModule = (() => {
   const _mi = (ic, t, d, on) => `<button type="button" class="cw-mi" onclick="${on}"><span class="cw-mi__ic">${_ic(IC[ic])}</span><span><b>${t}</b><small>${d}</small></span></button>`;
   function wMenu(kind, btn) {
     if (kind === 'media') {
-      _pop(btn, `<div class="cw-mh">Adjuntar</div>
-        <label class="cw-mi">${'<span class="cw-mi__ic">' + _ic(IC.img) + '</span>'}<span><b>Imagen</b><small>Hasta 9 por post</small></span><input type="file" multiple accept="image/*" hidden onchange="ContenidoModule.wSubir(this.files);document.getElementById('cw-pop')?.remove()"></label>
-        <label class="cw-mi"><span class="cw-mi__ic">${_ic(IC.doc)}</span><span><b>Documento (carrusel PDF)</b><small>Un PDF; LinkedIn lo muestra como carrusel</small></span><input type="file" accept="application/pdf" hidden onchange="ContenidoModule.wSubir(this.files);document.getElementById('cw-pop')?.remove()"></label>
-        <label class="cw-mi"><span class="cw-mi__ic">${_ic(IC.vid)}</span><span><b>Video</b><small>MP4, hasta 90 MB</small></span><input type="file" accept="video/mp4,video/quicktime,video/webm" hidden onchange="ContenidoModule.wSubir(this.files);document.getElementById('cw-pop')?.remove()"></label>
-        ${_mi('lib', 'De la biblioteca', 'Archivos que ya subiste', 'ContenidoModule.wBiblio()')}`);
+      const fila = (ic, t, d, accept, multi) => `<label class="cw-mi"><span class="cw-mi__ic">${_ic(IC[ic])}</span><span><b>${t}</b><small>${d}</small></span><input type="file" ${multi ? 'multiple' : ''} accept="${accept}" hidden onchange="ContenidoModule.wSubir(this.files);document.getElementById('cw-pop')?.remove()"></label>`;
+      _pop(btn, `<div class="cw-mh">Adjuntar</div>${fila('img', 'Imágenes', 'Puedes elegir varias, o arrastrarlas al editor', 'image/*', true)}${fila('doc', 'Documento (carrusel PDF)', 'Un PDF; en LinkedIn se ve como carrusel', 'application/pdf')}${fila('vid', 'Video', 'MP4, hasta 90 MB', 'video/mp4,video/quicktime,video/webm')}${_mi('lib', 'De la biblioteca', 'Archivos que ya subiste', 'ContenidoModule.wBiblio()')}`);
     } else if (kind === 'insert') {
-      _pop(btn, `<div class="cw-mh">Insertar</div>${_mi('poll', 'Encuesta', 'Una pregunta y 2 a 4 respuestas', 'ContenidoModule.wEncuesta()')}${_mi('snip', 'Snippet', 'Un texto que repites, en el cursor', "ContenidoModule.wMenu('snip',document.getElementById('cw-b-ins'))")}`);
+      _pop(btn, `<div class="cw-mh">Insertar</div>${_w.red === 'linkedin' ? _mi('poll', 'Encuesta', 'Una pregunta y 2 a 4 respuestas', 'ContenidoModule.wEncuesta()') : ''}${_mi('snip', 'Snippet', 'Un texto que repites, en el cursor', "ContenidoModule.wMenu('snip',document.getElementById('cw-b-ins'))")}`);
     } else if (kind === 'snip') { _wSnipMenu(btn); }
   }
   async function _wSnipMenu(btn) {
@@ -794,9 +939,8 @@ const ContenidoModule = (() => {
       <button type="button" class="cw-mi cw-mi--add" onclick="ContenidoModule.wSnipGuardar()"><span class="cw-mi__ic">+</span><span><b>Guardar el texto actual como snippet</b><small>Úsalo luego en cualquier post</small></span></button>`);
   }
   function wSnipUsar(id) {
-    const s = (_snips || []).find(x => x.id === id), ta = document.getElementById('cw-ta'); if (!s || !ta) return;
-    const a = ta.selectionStart, b = ta.selectionEnd; ta.value = ta.value.slice(0, a) + s.texto + ta.value.slice(b); ta.focus(); ta.selectionStart = ta.selectionEnd = a + s.texto.length;
-    wTexto(ta); document.getElementById('cw-pop')?.remove();
+    const s = (_snips || []).find(x => x.id === id), ta = document.getElementById('cw-ta'); document.getElementById('cw-pop')?.remove(); if (!s || !ta || ta.readOnly) return;
+    _wInserta(ta, ta.selectionStart, ta.selectionEnd, s.texto, false);
   }
   async function wSnipGuardar() {
     const ta = document.getElementById('cw-ta'); const sel = ta && ta.selectionStart !== ta.selectionEnd ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : _w.texto;
@@ -808,11 +952,19 @@ const ContenidoModule = (() => {
 
   // ── Cuenta desde la que se publica ──
   function wCuentas(btn) {
-    const cs = _liConns().filter(c => c.estado === 'ok'); if (!cs.length) { _toast('Conecta primero tu LinkedIn en «Conexiones»', 'info'); return; }
-    const act = _wConn();
-    _pop(btn, `<div class="cw-mh">Publicar como</div>${cs.map(c => `<button type="button" class="cw-mi${act && act.id === c.id ? ' is-on' : ''}" onclick="ContenidoModule.wCuenta(${c.id})"><span class="cw-mi__ic cw-av">${_e(_ini(c.cuenta))}</span><span><b>${_e(c.cuenta)}</b><small>${_e(c.client_id ? _cliName(c.client_id) : 'Cuenta personal')}</small></span></button>`).join('')}`, 'cw-pop--dn');
+    const r = _w.red;
+    if (!_SOC.includes(r)) { _toast(_rn(r) + ' se publica a mano: usa «Copiar y abrir»', 'info'); return; }
+    const principal = r === _wPrincipal(), cid = _wCid();
+    const cs = _wAll(r).filter(c => principal || !c.client_id || c.client_id === cid);
+    if (!cs.length) { _toast(_wAll(r).length ? 'Esa cuenta es de otro cliente: elige la cuenta principal primero' : 'Conecta primero tu ' + _rn(r) + ' en «Conexiones»', 'info'); return; }
+    const act = _wConn(r);
+    _pop(btn, `<div class="cw-mh">Publicar como</div>${cs.map(c => `<button type="button" class="cw-mi${act && act.id === c.id ? ' is-on' : ''}" onclick="ContenidoModule.wCuenta(${c.id})"><span class="cw-mi__ic cw-av" style="--h:${_hue(c.cuenta)}">${_e(_ini(c.cuenta))}</span><span><b>${_e(c.cuenta)}</b><small>${_e(c.client_id ? _cliName(c.client_id) : 'Cuenta personal')}</small></span></button>`).join('')}`, 'cw-pop--dn');
   }
-  function wCuenta(id) { _w.conn = String(id); document.getElementById('cw-pop')?.remove(); _wRepintar(); }
+  function wCuenta(id) {
+    const c = _wAll(_w.red).find(x => x.id === id); if (!c) return;
+    _w.conns[_w.red] = id; if (_w.red === _wPrincipal()) _w.base.client_id = c.client_id || null;
+    document.getElementById('cw-pop')?.remove(); _wDirty(); _wRepintar();
+  }
 
   // ── Etiquetas y primer comentario ──
   function wEtiqueta(ev, el) { if (ev.key !== 'Enter' && ev.key !== ',') return; ev.preventDefault(); const t = el.value.trim().replace(/,$/, ''); if (!t || _w.etiquetas.includes(t) || _w.etiquetas.length >= 10) return; _w.etiquetas.push(t); _wDirty(); _wRepintar(); setTimeout(() => document.getElementById('cw-tag')?.focus(), 20); }
@@ -820,48 +972,53 @@ const ContenidoModule = (() => {
   function wPrimerOn(on) { _w.primerOn = on; _wDirty(); _wRepintar(); if (on) setTimeout(() => document.getElementById('cw-prim')?.focus(), 30); }
   function wPrimer(el) { _w.primer = el.value; const c = document.getElementById('cw-prim-c'); if (c) c.textContent = el.value.length + ' / 2000'; _wDirty(); }
 
-  // ── Vista previa de LinkedIn ──
-  function _wPvHtml() {
-    const c = _wConn(), nombre = c ? c.cuenta : 'Tu nombre', mov = _wVista === 'movil', lim = mov ? CW_GANCHO.movil : CW_GANCHO.desktop;
-    const t = _w.texto.trim(), cut = _corte(t, lim), full = _wPvFull;
-    const txt = !t ? '<span class="cw-pv__ph">Tu texto aparecerá aquí…</span>' : (full || !cut.cortado ? _e(t).replace(/\n/g, '<br>') : _e(cut.vis).replace(/\n/g, '<br>') + ' <button type="button" class="cw-pv__more" onclick="ContenidoModule.wPvMas()">…ver más</button>');
-    const ms = _w.media.map(_med).filter(Boolean);
-    let media = '';
-    if (_w.encuesta && (_w.encuesta.pregunta || '').trim()) media = `<div class="cw-pv__poll"><b>${_e(_w.encuesta.pregunta)}</b>${_w.encuesta.opciones.filter(o => (o || '').trim()).map(o => `<div>${_e(o)}</div>`).join('')}<small>Encuesta · ${_w.encuesta.dias} ${_w.encuesta.dias === 1 ? 'día' : 'días'}</small></div>`;
-    else if (ms.length && ms[0].tipo === 'documento') media = `<div class="cw-pv__doc">${_ic(IC.doc)}<b>${_e(ms[0].nombre)}</b><small>Documento · se ve como carrusel</small></div>`;
-    else if (ms.length) media = `<div class="ct-pvm ct-pvm--${Math.min(ms.length, 4)}">${ms.slice(0, 4).map(m => _mediaThumb(m)).join('')}${ms.length > 4 ? `<span class="ct-pvn">+${ms.length - 4}</span>` : ''}</div>`;
-    return `<div class="cw-pvt"><span class="cw-seg"><button type="button" class="${!mov ? 'on' : ''}" onclick="ContenidoModule.wVista('desktop')">Escritorio</button><button type="button" class="${mov ? 'on' : ''}" onclick="ContenidoModule.wVista('movil')">Móvil</button></span><small>El corte de «ver más» es aproximado: LinkedIn lo decide según el ancho.</small></div>
-      <div class="cw-pv cw-pv--${mov ? 'movil' : 'desktop'}"><div class="cw-pv__h"><span class="cw-av cw-av--l" style="--h:${_hue(nombre)}">${_e(_ini(nombre))}</span><div><b>${_e(nombre)}</b><small>Ahora · Público</small></div></div><div class="cw-pv__t">${txt}</div>${media}<div class="cw-pv__a"><span>Recomendar</span><span>Comentar</span><span>Compartir</span><span>Enviar</span></div></div>
-      ${_w.primerOn && _w.primer.trim() ? `<div class="cw-pv cw-pv--c cw-pv--${mov ? 'movil' : 'desktop'}"><div class="cw-pv__h"><span class="cw-av" style="--h:${_hue(nombre)}">${_e(_ini(nombre))}</span><div><b>${_e(nombre)}</b><small>Autor · primer comentario</small></div></div><div class="cw-pv__t">${_e(_w.primer).replace(/\n/g, '<br>')}</div></div>` : ''}`;
-  }
+  // ── Vista previa por red ──
   let _wPvFull = false;
-  function wPreview() {
-    _wPvFull = false; document.getElementById('ct-mini')?.remove();
-    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.style.zIndex = 10050; m.onclick = e => { if (e.target === m) m.remove(); };
-    m.innerHTML = `<div class="fin-pi-box ct-mbox cw-pvbox"><div class="fin-pi-box__hd"><h3>Vista previa</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body" id="cw-pvbody">${_wPvHtml()}</div></div>`;
-    document.body.appendChild(m);
+  function _wPvHtml() {
+    const r = _w.red, c = _wConn(r), nombre = c ? c.cuenta : 'Tu nombre', handle = String(nombre).replace(/^@/, '').toLowerCase().replace(/\s+/g, ''), mov = _wVista === 'movil';
+    const t = _wFinal(r).trim(), cut = CK.corte(r, t, mov), full = _wPvFull, br = s => _e(s).replace(/\n/g, '<br>');
+    const txt = !t ? '<span class="cw-pv__ph">Tu texto aparecerá aquí…</span>' : (full || !cut.cortado ? br(t) : br(cut.vis) + ' <button type="button" class="cw-pv__more" onclick="ContenidoModule.wPvMas()">…' + (r === 'instagram' || r === 'tiktok' ? 'más' : 'ver más') + '</button>');
+    const ms = _wMed(), imgs = ms.filter(m => m.tipo !== 'documento'), av = (cls) => `<span class="cw-av ${cls || 'cw-av--l'}" style="--h:${_hue(nombre)}">${_e(_ini(nombre))}</span>`;
+    const grid = (n) => (imgs.length ? `<div class="ct-pvm ct-pvm--${Math.min(imgs.length, n)}">${imgs.slice(0, n).map(m => _mediaThumb(m)).join('')}${imgs.length > n ? `<span class="ct-pvn">+${imgs.length - n}</span>` : ''}</div>` : '');
+    const docBox = ms[0] && ms[0].tipo === 'documento' ? `<div class="cw-pv__doc">${_ic(IC.doc)}<b>${_e(ms[0].nombre)}</b><small>Documento · se ve como carrusel</small></div>` : '';
+    const cab = `<div class="cw-pvt"><span class="cw-pvn__r">${_w.redes.map(x => `<button type="button" class="${x === r ? 'on' : ''}" onclick="ContenidoModule.wPvRed('${x}')">${_wBadge(x)}${_e(_rn(x))}</button>`).join('')}</span><span class="cw-seg"><button type="button" class="${!mov ? 'on' : ''}" onclick="ContenidoModule.wVista('desktop')">Escritorio</button><button type="button" class="${mov ? 'on' : ''}" onclick="ContenidoModule.wVista('movil')">Móvil</button></span></div>`;
+    const marco = mov ? 'movil' : 'desktop', pie = '<p class="cw-pvnota">Vista aproximada: cada red decide el corte según el ancho de la pantalla.</p>';
+    let cuerpo;
+    if (r === 'instagram') {
+      cuerpo = `<div class="cw-pv cw-ig cw-pv--movil"><div class="cw-pv__h">${av('')}<div><b>${_e(handle)}</b></div></div>${imgs.length ? `<div class="cw-ig__m">${_mediaThumb(imgs[0])}${imgs.length > 1 ? `<span>1/${imgs.length}</span>` : ''}</div>${imgs.length > 1 ? `<div class="cw-ig__d">${imgs.slice(0, 10).map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}` : '<div class="cw-ig__m cw-ig__m--no">Instagram necesita una imagen o un video</div>'}<div class="cw-ig__a">♡&ensp;💬&ensp;➤</div><div class="cw-pv__t"><b>${_e(handle)}</b> ${txt}</div></div>`;
+    } else if (r === 'tiktok') {
+      const v = imgs.find(m => m.tipo === 'video');
+      cuerpo = `<div class="cw-tt">${v ? _mediaThumb(v) : '<span class="cw-tt__no">TikTok necesita un video</span>'}<div class="cw-tt__c"><b>@${_e(handle)}</b><div>${txt}</div></div></div>`;
+    } else if (r === 'x' || r === 'threads') {
+      const partes = t && CK.largo(r, t) > CK.REDES[r].max ? CK.partirHilo(t, CK.REDES[r].max) : [t];
+      cuerpo = `<div class="cw-pv cw-xp cw-pv--${marco}">${partes.map((p, i) => `<div class="cw-xp__i">${av('')}<div class="cw-xp__b"><div class="cw-xp__h"><b>${_e(nombre)}</b> <small>@${_e(handle)} · ahora</small></div><div class="cw-pv__t">${p ? br(p) : '<span class="cw-pv__ph">Tu texto aparecerá aquí…</span>'}</div>${i === 0 ? grid(4) : ''}<div class="cw-xp__a"><span>💬</span><span>🔁</span><span>♡</span><span>↗</span></div></div></div>`).join('')}</div>`;
+    } else {
+      const poll = r === 'linkedin' && _w.encuesta && (_w.encuesta.pregunta || '').trim() ? `<div class="cw-pv__poll"><b>${_e(_w.encuesta.pregunta)}</b>${_w.encuesta.opciones.filter(o => (o || '').trim()).map(o => `<div>${_e(o)}</div>`).join('')}<small>Encuesta · ${_w.encuesta.dias} ${_w.encuesta.dias === 1 ? 'día' : 'días'}</small></div>` : '';
+      const acc = r === 'facebook' ? ['Me gusta', 'Comentar', 'Compartir'] : ['Recomendar', 'Comentar', 'Compartir', 'Enviar'];
+      cuerpo = `<div class="cw-pv cw-pv--${marco}"><div class="cw-pv__h">${av()}<div><b>${_e(nombre)}</b><small>Ahora · Público</small></div></div><div class="cw-pv__t">${txt}</div>${poll || docBox || grid(4)}<div class="cw-pv__a">${acc.map(a => `<span>${a}</span>`).join('')}</div></div>
+        ${r === 'linkedin' && _w.primerOn && _w.primer.trim() ? `<div class="cw-pv cw-pv--c cw-pv--${marco}"><div class="cw-pv__h">${av('')}<div><b>${_e(nombre)}</b><small>Autor · primer comentario</small></div></div><div class="cw-pv__t">${br(_w.primer)}</div></div>` : ''}`;
+    }
+    return cab + cuerpo + pie;
   }
-  const _wPvRe = () => { const b = document.getElementById('cw-pvbody'); if (b) b.innerHTML = _wPvHtml(); };
+  function wPreview() { _wPvFull = false; _wModal('cw-pvbox', 'Vista previa', _wPvHtml()); }
+  const _wPvRe = () => { const b = document.getElementById('cw-mbody'); if (b) b.innerHTML = _wPvHtml(); };
   function wVista(v) { _wVista = v; _wPvFull = false; _wPvRe(); }
   function wPvMas() { _wPvFull = true; _wPvRe(); }
+  function wPvRed(r) { _w.red = r; _wPvFull = false; _wPvRe(); _wRepintar(); }
 
   // ── Borradores ──
   function wBorradores() {
-    document.getElementById('ct-mini')?.remove();
-    const ps = (_D.pieces || []).filter(p => (p.redes || []).includes('linkedin')).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-    const fila = p => { const t = (((p.copy || {}).linkedin) || p.titulo || '').replace(/\s+/g, ' ').slice(0, 120); const lbl = p.estado === 'publicado' ? 'Publicado' : p.estado === 'programado' ? 'Programado' : 'Borrador';
-      return `<div class="cw-dr${_w && _w.id === p.id ? ' is-on' : ''}"><button type="button" class="cw-dr__b" onclick="ContenidoModule.wAbrir(${p.id})"><span>${_e(t) || '<em>Sin texto</em>'}</span><small><i class="cw-st cw-st--${p.estado === 'publicado' ? 'pub' : p.estado === 'programado' ? 'prog' : 'bor'}">${lbl}</i>${p.fecha_plan ? ' · ' + _e(_fecha(p.fecha_plan)) + (p.hora_plan ? ' ' + _e(p.hora_plan) : '') : ''}</small></button>${p.estado !== 'publicado' ? `<button type="button" class="cw-x" onclick="ContenidoModule.wBorrar(${p.id})" aria-label="Eliminar">×</button>` : ''}</div>`; };
-    const bor = ps.filter(p => p.estado !== 'publicado' && p.estado !== 'programado'), prog = ps.filter(p => p.estado === 'programado'), pub = ps.filter(p => p.estado === 'publicado').slice(0, 8);
-    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.style.zIndex = 10050; m.onclick = e => { if (e.target === m) m.remove(); };
-    m.innerHTML = `<div class="fin-pi-box ct-mbox cw-drbox"><div class="fin-pi-box__hd"><h3>Posts de LinkedIn</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body">
-      ${[['Borradores', bor], ['Programados', prog], ['Publicados', pub]].map(([t, a]) => `<h4 class="ct-h4">${t} (${a.length})</h4>${a.length ? a.map(fila).join('') : '<div class="cw-none">Nada por aquí.</div>'}`).join('')}</div></div>`;
-    document.body.appendChild(m);
+    const ps = (_D.pieces || []).filter(p => (p.redes || []).some(r => CK.ORDEN.includes(r))).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    const fila = p => { const rs = CK.ORDEN.filter(r => (p.redes || []).includes(r)); const t = CK.plano(rs.map(r => (p.copy || {})[r]).find(x => (x || '').trim()) || p.titulo || '').replace(/\s+/g, ' ').slice(0, 120); const lbl = p.estado === 'publicado' ? 'Publicado' : p.estado === 'programado' ? 'Programado' : 'Borrador';
+      return `<div class="cw-dr${_w && _w.id === p.id ? ' is-on' : ''}"><button type="button" class="cw-dr__b" onclick="ContenidoModule.wAbrir(${p.id})"><span>${_e(t) || '<em>Sin texto</em>'}</span><small>${rs.map(r => _wBadge(r)).join('')}<i class="cw-st cw-st--${p.estado === 'publicado' ? 'pub' : p.estado === 'programado' ? 'prog' : 'bor'}">${lbl}</i>${p.fecha_plan ? ' · ' + _e(_fecha(p.fecha_plan)) + (p.hora_plan ? ' ' + _e(p.hora_plan) : '') : ''}</small></button>${p.estado !== 'publicado' ? `<button type="button" class="cw-x" onclick="ContenidoModule.wBorrar(${p.id})" aria-label="Eliminar">×</button>` : ''}</div>`; };
+    const bor = ps.filter(p => p.estado !== 'publicado' && p.estado !== 'programado'), prog = ps.filter(p => p.estado === 'programado').sort((a, b) => (_d10(a.fecha_plan) + a.hora_plan).localeCompare(_d10(b.fecha_plan) + b.hora_plan)), pub = ps.filter(p => p.estado === 'publicado').slice(0, 8);
+    _wModal('cw-drbox', 'Tus posts', [['Borradores', bor], ['Programados', prog], ['Publicados', pub]].map(([t, a]) => `<h4 class="ct-h4">${t} (${a.length})</h4>${a.length ? a.map(fila).join('') : '<div class="cw-none">Nada por aquí.</div>'}`).join(''));
   }
   async function wAbrir(id) {
     const p = (_D.pieces || []).find(x => x.id === id); if (!p) return; await _wGuardar(true); _w = _wDesde(p); document.getElementById('ct-mini')?.remove();
     if (_sec !== 'contenido-escribir' && typeof window._novaSwitchTab === 'function') window._novaSwitchTab('contenido-escribir'); else _wRepintar();
   }
-  async function wNuevo() { await _wGuardar(true); _w = _wNuevo(); _wRepintar(); setTimeout(() => document.getElementById('cw-ta')?.focus(), 30); }
+  async function wNuevo() { await _wGuardar(true); _w = _wNuevo(); document.getElementById('ct-mini')?.remove(); _wRepintar(); setTimeout(() => document.getElementById('cw-ta')?.focus(), 30); }
   async function wBorrar(id) {
     if (!confirm('¿Eliminar este borrador? No se puede deshacer.')) return;
     try { await _j('/content/pieces/' + id, { method: 'DELETE' }); _D.pieces = _D.pieces.filter(x => x.id !== id); if (_w && _w.id === id) { _w = _wNuevo(); _wRepintar(); } wBorradores(); } catch (e) { _toast(e.message, 'error'); }
@@ -869,21 +1026,44 @@ const ContenidoModule = (() => {
 
   // ── Programar y publicar ──
   const _wFechaTxt = () => (_w.fecha ? _fechaL(_w.fecha) + (_w.hora ? ' · ' + _w.hora : '') : '');
+  const _wLista = rs => rs.map(_rn).join(', ').replace(/, ([^,]*)$/, ' y $1');
+  const _wManuales = () => _w.redes.filter(r => !_wOk(r) && !_wTargets().includes(r));
   function wProgramar(btn) {
     const manana = new Date(Date.now() + 864e5), lun = new Date(); lun.setDate(lun.getDate() + ((8 - lun.getDay()) % 7 || 7));
+    const solas = _wTargets(), mano = _wManuales();
     _pop(btn, `<div class="cw-mh">Programar</div><div class="cw-prog"><div class="cw-prog__r"><input id="cw-pf" type="date" class="ct-in" min="${_hoy()}" value="${_e(_w.fecha || _iso(manana))}"><input id="cw-ph" type="time" class="ct-in" value="${_e(_w.hora || '09:00')}"></div>
       <div class="cw-chips"><button type="button" onclick="ContenidoModule.wRapido('${_iso(manana)}','09:00')">Mañana 9:00</button><button type="button" onclick="ContenidoModule.wRapido('${_iso(lun)}','09:00')">Próximo lunes 9:00</button></div>
-      <small>Hora de Lima. ${_wConn() ? 'Se publicará sola a esa hora.' : 'Sin LinkedIn conectado queda como recordatorio en «Publicar».'}</small>
+      <small>Hora de Lima. ${solas.length ? 'Se publica solo en ' + _wLista(solas) + '.' : ''} ${mano.length ? 'En ' + _wLista(mano) + ' queda como recordatorio para publicar a mano.' : ''}</small>
       <button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wProgramarOk()">Programar</button></div>`, 'cw-pop--w');
   }
   function wRapido(f, h) { const a = document.getElementById('cw-pf'), b = document.getElementById('cw-ph'); if (a) a.value = f; if (b) b.value = h; }
+  // Devuelve [red, problema] o null. Solo exige las reglas de la red en las que Nova publica solo.
+  function _wValida() {
+    const solas = _wTargets(), ctx = _wCtx();
+    for (const r of _w.redes.filter(x => !_wOk(x))) {
+      if (!(_w.textos[r] || '').trim()) return [r, 'Falta el texto de ' + _rn(r)];
+      if (!solas.includes(r)) continue;
+      if (_wLargo(r) > CK.REDES[r].max) return [r, 'El texto de ' + _rn(r) + ' supera los ' + CK.REDES[r].max + ' caracteres' + (_wFinal(r) !== (_w.textos[r] || '').trim() ? ' (contando hashtags y firma)' : '')];
+      if (r === 'instagram' && !ctx.imagenes && !ctx.video) return [r, 'Instagram necesita una imagen o un video'];
+      if (r === 'tiktok' && !ctx.video) return [r, 'TikTok necesita un video'];
+      if (ctx.documento && r !== 'linkedin') return [r, _rn(r) + ' no admite PDF: usa imágenes o quita esa red'];
+    }
+    if (_w.encuesta && _w.redes.includes('linkedin') && !_wOk('linkedin')) { const e = _w.encuesta; if (!(e.pregunta || '').trim()) return ['linkedin', 'Escribe la pregunta de la encuesta']; if (e.opciones.filter(o => (o || '').trim()).length < 2) return ['linkedin', 'La encuesta necesita al menos 2 opciones']; }
+    if (_w.primerOn && _w.primer.length > 2000) return ['linkedin', 'El primer comentario es demasiado largo'];
+    return null;
+  }
+  function _wFalla(err) { _toast(err[1], 'error'); if (_w.red !== err[0] && _w.redes.includes(err[0])) { _w.red = err[0]; _wRepintar(); } }
   async function wProgramarOk() {
-    const f = (document.getElementById('cw-pf') || {}).value, h = (document.getElementById('cw-ph') || {}).value;
+    const f = (document.getElementById('cw-pf') || {}).value, h = (document.getElementById('cw-ph') || {}).value || '09:00';
     if (!f) { _toast('Elige la fecha', 'error'); return; } if (!_wTieneContenido()) { _toast('Escribe primero el post', 'error'); return; }
-    const err = _wValida(); if (err) { _toast(err, 'error'); return; }
-    document.getElementById('cw-pop')?.remove(); _w.fecha = f; _w.hora = h || '09:00'; _w.estado = 'programado';
-    const id = await _wGuardar(false); if (!id) { _w.estado = 'desarrollo'; return; }
-    try { const r = await _post('/content/pieces/' + id + '/auto', { auto: !!_wConn() }, 'PUT'); _w.auto = r.auto_publicar; const p = _D.pieces.find(x => x.id === id); if (p) p.auto_publicar = r.auto_publicar; } catch (_) {}
+    if (new Date(f + 'T' + h + ':00-05:00').getTime() < Date.now()) { _toast('Esa hora ya pasó (hora de Lima)', 'error'); return; }
+    const err = _wValida(); if (err) { document.getElementById('cw-pop')?.remove(); _wFalla(err); return; }
+    document.getElementById('cw-pop')?.remove(); await _wFijar(f, h);
+  }
+  async function _wFijar(f, h) {
+    const antes = _w.estado; _w.fecha = f; _w.hora = h; _w.estado = 'programado';
+    const id = await _wGuardar(false); if (!id) { _w.estado = antes; return; }
+    try { const r = await _post('/content/pieces/' + id + '/auto', { auto: _wTargets().length > 0 }, 'PUT'); _w.auto = r.auto_publicar; const p = _D.pieces.find(x => x.id === id); if (p) p.auto_publicar = r.auto_publicar; } catch (_) { _toast('Quedó con fecha, pero no pude activar la publicación automática', 'error'); }
     _wRepintar(); _toast('Programado para ' + _wFechaTxt());
   }
   async function wCancelarProg() {
@@ -891,65 +1071,81 @@ const ContenidoModule = (() => {
     if (id) { try { await _post('/content/pieces/' + id + '/auto', { auto: false }, 'PUT'); _w.auto = false; } catch (_) {} }
     _wRepintar(); _toast('Programación cancelada');
   }
-  function _wValida() {
-    if (_w.texto.length > CW_MAX) return 'El texto supera los ' + CW_MAX + ' caracteres de LinkedIn';
-    if (_w.encuesta) { const e = _w.encuesta; if (!(e.pregunta || '').trim()) return 'Escribe la pregunta de la encuesta'; if (e.opciones.filter(o => (o || '').trim()).length < 2) return 'La encuesta necesita al menos 2 opciones'; }
-    if (_w.primerOn && _w.primer.length > 2000) return 'El primer comentario es demasiado largo';
-    return '';
-  }
   async function wPublicar(btn) {
     if (!_wTieneContenido()) { _toast('Escribe primero el post', 'error'); return; }
-    const err = _wValida(); if (err) { _toast(err, 'error'); return; }
-    const c = _wConn(); if (!c) { _toast('Conecta tu LinkedIn en «Conexiones» o usa «Copiar y abrir LinkedIn»', 'error'); return; }
-    if (!confirm('¿Publicar ahora en LinkedIn como «' + c.cuenta + '»? Sale de verdad a tu perfil.')) return;
+    const redes = _wTargets(); if (!redes.length) { _toast('No hay ninguna cuenta conectada en las redes elegidas: usa «Copiar y abrir»', 'error'); return; }
+    const err = _wValida(); if (err) { _wFalla(err); return; }
+    const quien = redes.map(r => '• ' + _rn(r) + ' como «' + _wConn(r).cuenta + '»').join('\n'), mano = _wManuales();
+    if (!confirm('¿Publicar ahora? Sale de verdad en:\n' + quien + (mano.length ? '\n\nNo se publica en ' + _wLista(mano) + ' (a mano).' : ''))) return;
     const b0 = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Publicando…'; }
-    _w.error = '';
     try {
       const id = await _wGuardar(false); if (!id) throw new Error('No se pudo guardar antes de publicar');
-      const r = await _post('/content/pieces/' + id + '/publish', { redes: ['linkedin'] }); const p = _D.pieces.find(x => x.id === id); if (p) Object.assign(p, r);
-      const li = (r.publicaciones || {}).linkedin || {};
-      if (li.ok) { _w.pub = li; _w.estado = 'publicado'; _wRepintar(); _toast(li.comentario && !li.comentario.ok ? 'Publicado, pero el primer comentario falló' : 'Publicado en LinkedIn', li.comentario && !li.comentario.ok ? 'error' : 'success'); return; }
-      _w.error = li.error || 'LinkedIn no aceptó el post'; _wRepintar();
-    } catch (e) { _w.error = e.message; _wRepintar(); _toast(e.message, 'error'); }
+      const r = await _post('/content/pieces/' + id + '/publish', { redes }); const p = _D.pieces.find(x => x.id === id); if (p) Object.assign(p, r);
+      _w.pubs = Object.assign({}, r.publicaciones || {}); _w.base = JSON.parse(JSON.stringify(Object.assign({}, p || r))); if (r.estado) _w.estado = r.estado;
+      const mal = redes.filter(x => !_wOk(x)), li = (_w.pubs.linkedin || {}).comentario;
+      if (mal.length) { _w.red = mal[0]; _toast('No se publicó en ' + _wLista(mal), 'error'); } else if (li && !li.ok && redes.includes('linkedin')) _toast('Publicado, pero el primer comentario falló', 'error'); else _toast('Publicado en ' + _wLista(redes));
+      _wRepintar();
+    } catch (e) { _toast(e.message, 'error'); }
     finally { if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = b0; } }
   }
   async function wCopiarAbrir() {
-    if (!_wTieneContenido()) { _toast('Escribe primero el post', 'error'); return; }
-    await _copiar(_w.texto, 'Texto copiado: pégalo en LinkedIn'); window.open('https://www.linkedin.com/feed/?shareActive=true', '_blank', 'noopener');
+    const r = _w.red; if (!(_w.textos[r] || '').trim()) { _toast('Escribe primero el texto', 'error'); return; }
+    await _copiar(_wFinal(r), 'Texto copiado: pégalo en ' + _rn(r)); window.open(CK.REDES[r].url, '_blank', 'noopener'); _wGuardar(true);
   }
   function wMarcarPub() { if (_w.id) marcarPub(_w.id); }
 
   // ── Pantalla ──
   function _wAvisosHtml() {
-    const p = _w.pub, li = (p && p.comentario) || null;
-    if (p) return `<div class="cw-note cw-note--ok"><b>Publicado en LinkedIn</b>${p.url ? ` · <a class="ct-link" href="${_e(p.url)}" target="_blank" rel="noopener">Ver el post</a>` : ''}${li ? (li.ok ? ' · primer comentario publicado' : ` · <span class="is-bad">el primer comentario falló: ${_e(li.error || '')}</span>`) : ''}<button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wNuevo()">Escribir otro post</button></div>`;
-    const e = _w.error ? `<div class="cw-note cw-note--bad"><b>No se publicó:</b> ${_e(_w.error)}</div>` : '';
-    const prog = _w.estado === 'programado' && _w.fecha ? `<div class="cw-note"><b>Programado:</b> ${_e(_wFechaTxt())} (hora de Lima) · ${_w.auto ? 'se publica solo' : 'recordatorio en «Publicar» (sin LinkedIn conectado)'}<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCancelarProg()">Cancelar programación</button></div>` : '';
-    return e + prog;
+    const out = [];
+    for (const r of _w.redes) {
+      const p = _w.pubs[r]; if (!p) continue;
+      if (p.ok) { const cm = p.comentario; out.push(`<div class="cw-note cw-note--ok"><b>${p.borrador ? 'Enviado a tu buzón de ' + _e(_rn(r)) : 'Publicado en ' + _e(_rn(r))}</b>${p.url ? ` · <a class="ct-link" href="${_e(p.url)}" target="_blank" rel="noopener">Ver el post</a>` : ''}${cm ? (cm.ok ? ' · primer comentario publicado' : ` · <span class="is-bad">el primer comentario falló: ${_e(cm.error || '')}</span>`) : ''}</div>`); }
+      else if (p.error) out.push(`<div class="cw-note cw-note--bad"><b>No se publicó en ${_e(_rn(r))}:</b> ${_e(p.error)}</div>`);
+    }
+    if (_wTodoPub()) out.push('<div class="cw-fin"><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wNuevo()">Escribir otro post</button></div>');
+    else if (_w.estado === 'programado' && _w.fecha) { const solas = _wTargets(), mano = _wManuales(); out.push(`<div class="cw-note"><b>Programado:</b> ${_e(_wFechaTxt())} (hora de Lima) · ${_w.auto && solas.length ? 'se publica solo en ' + _e(_wLista(solas)) + (mano.length ? '; ' + _e(_wLista(mano)) + ' a mano' : '') : 'recordatorio: se publica a mano'}<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCancelarProg()">Cancelar</button></div>`); }
+    return out.join('');
+  }
+  function _wRevHtml() {
+    const r = _w.red, rv = CK.revisar(r, _w.texto.trim() ? _wFinal(r) : '', _wCtx());
+    if (!rv.items.length) return `<div class="cw-sec">Revisión para ${_e(_rn(r))}</div><div class="cw-none">Escribe y aquí verás qué mejorar antes de publicar.</div>`;
+    const tono = rv.puntos >= 80 ? 'ok' : rv.puntos >= 50 ? 'ojo' : 'mal', mal = rv.items.filter(i => i.estado !== 'ok').sort((a, b) => (b.estado === 'mal') - (a.estado === 'mal') || b.peso - a.peso), bien = rv.items.filter(i => i.estado === 'ok');
+    return `<div class="cw-score cw-score--${tono}"><span class="cw-score__n" style="--p:${rv.puntos}"><b>${rv.puntos}</b></span><span><b>${tono === 'ok' ? 'Listo para publicar' : tono === 'ojo' ? 'Se puede mejorar' : 'Conviene corregir'}</b><small>Revisión para ${_e(_rn(r))}</small></span></div>
+      ${mal.map(i => `<div class="cw-chk cw-chk--${i.estado}"><i></i><span><b>${_e(i.t)}</b><small>${_e(i.d)}</small></span></div>`).join('')}
+      ${bien.length ? `<details class="cw-bien"${mal.length ? '' : ' open'}><summary>${bien.length} ${bien.length === 1 ? 'punto' : 'puntos'} bien</summary>${bien.map(i => `<div class="cw-chk cw-chk--ok"><i></i><span><b>${_e(i.t)}</b></span></div>`).join('')}</details>` : ''}`;
   }
   function _wSideHtml() {
-    const c = _wConn(), n = (_w.primerOn ? 1 : 0);
-    const prox = (t, d) => `<div class="cw-au cw-au--off"><span class="cw-au__t"><b>${t}</b><small>${d}</small></span><span class="cw-soon">Pronto</span></div>`;
-    return `<aside class="cw-side"><div class="cw-sec">Automatizaciones · ${n}</div>
-      <div class="cw-au"><span class="cw-au__t"><b>Primer comentario</b><small>Se publica solo justo después del post</small></span><label class="cw-sw"><input type="checkbox" ${_w.primerOn ? 'checked' : ''} onchange="ContenidoModule.wPrimerOn(this.checked)"><i></i></label></div>
-      ${_w.primerOn ? `<textarea id="cw-prim" class="ct-ta" rows="3" maxlength="2000" oninput="ContenidoModule.wPrimer(this)" placeholder="Ej. el enlace al recurso, que LinkedIn penaliza en el texto del post">${_e(_w.primer)}</textarea><small class="cw-cc" id="cw-prim-c">${_w.primer.length} / 2000</small>` : ''}
-      ${prox('Conectar automático', 'Invitar a quien da like o comenta')}${prox('Respuesta automática', 'Responder comentarios con una palabra clave')}${prox('Mensaje automático', 'Escribir a quien interactúa')}
+    const r = _w.red, c = _wConn(r), li = _w.redes.includes('linkedin');
+    const sinCuenta = !c && _SOC.includes(r);
+    return `<aside class="cw-side"><div id="cw-rev">${_wRevHtml()}</div>
+      ${li && r === 'linkedin' ? `<div class="cw-sec">Primer comentario</div><div class="cw-au"><span class="cw-au__t"><b>Publicarlo con el post</b><small>Ideal para el enlace</small></span><label class="cw-sw"><input type="checkbox" ${_w.primerOn ? 'checked' : ''} ${_wOk('linkedin') ? 'disabled' : ''} onchange="ContenidoModule.wPrimerOn(this.checked)"><i></i></label></div>
+      ${_w.primerOn ? `<textarea id="cw-prim" class="ct-ta" rows="3" maxlength="2000" oninput="ContenidoModule.wPrimer(this)" placeholder="Ej. el enlace al recurso">${_e(_w.primer)}</textarea><small class="cw-cc" id="cw-prim-c">${_w.primer.length} / 2000</small>` : ''}` : ''}
       <div class="cw-sec">Etiquetas</div><div class="cw-tags">${_w.etiquetas.map((t, i) => `<span class="cw-tag">${_e(t)}<button type="button" onclick="ContenidoModule.wEtiquetaDel(${i})" aria-label="Quitar">×</button></span>`).join('')}<input id="cw-tag" class="cw-tagin" placeholder="${_w.etiquetas.length ? '' : 'Añadir etiqueta y Enter'}" onkeydown="ContenidoModule.wEtiqueta(event,this)" maxlength="30"></div>
-      ${c ? '' : `<div class="cw-conn"><b>LinkedIn sin conectar</b><p>Para publicar desde aquí hace falta conectar tu cuenta. Mientras tanto puedes escribir, guardar y usar «Copiar y abrir LinkedIn».</p><button type="button" class="btn btn--ghost btn--sm" onclick="window._novaSwitchTab('contenido-conexiones')">Ir a Conexiones</button></div>`}</aside>`;
+      ${sinCuenta ? `<div class="cw-conn"><b>${_e(_rn(r))} sin conectar</b><p>Para publicar desde aquí hace falta conectar la cuenta. Mientras tanto usa «Copiar y abrir».</p><button type="button" class="btn btn--ghost btn--sm" onclick="window._novaSwitchTab('contenido-conexiones')">Ir a Conexiones</button></div>` : !_SOC.includes(r) ? `<div class="cw-conn cw-conn--info"><b>${_e(_rn(r))} se publica a mano</b><p>«Copiar y abrir» deja el texto listo; si lo programas, te queda como recordatorio.</p></div>` : ''}</aside>`;
   }
+  const _wPh = { linkedin: '¿De qué quieres hablar? La primera línea es tu gancho: es lo único que se ve antes de «ver más».', instagram: 'Escribe el pie de foto. Lo primero que se ve son unas 125 letras.', facebook: 'Cuéntalo como se lo contarías a tu comunidad.', x: 'Una idea, clara y corta. Si te pasas, lo convertimos en hilo.', threads: 'Escribe en tono de conversación.', tiktok: 'El texto que acompaña tu video.' };
   function _wHtml() {
-    const c = _wConn(), nombre = c ? c.cuenta : 'Tu perfil de LinkedIn', pub = !!_w.pub, ocupado = pub;
-    return `<div class="cw-col"><section class="cw-card">
-        <header class="cw-hd"><button type="button" class="cw-who" onclick="ContenidoModule.wCuentas(this)"><span class="cw-av cw-av--l" style="--h:${_hue(nombre)}">${_e(_ini(nombre))}</span><span><b>${_e(nombre)}</b><small>${c ? 'LinkedIn · Público' : 'Sin conectar · Público'}</small></span>${_liConns().filter(x => x.estado === 'ok').length > 1 ? _ic('<path d="M6 9l6 6 6-6"/>') : ''}</button>
-          <span class="cw-meta"><button type="button" class="cw-lk" onclick="ContenidoModule.wGancho()">${_w.oculto ? 'Mostrar gancho' : 'Ocultar gancho'}</button><span id="cw-saved" class="cw-saved">${_w.id ? 'Guardado ✓' : ''}</span><span id="cw-count" class="cw-count${_w.texto.length > CW_MAX ? ' is-over' : ''}">${_w.texto.length} / ${CW_MAX}</span></span></header>
-        <textarea id="cw-ta" class="cw-ta" rows="10" ${ocupado ? 'readonly' : ''} placeholder="¿De qué quieres hablar? La primera línea es tu gancho: es lo único que se ve antes de «ver más»." oninput="ContenidoModule.wTexto(this)">${_e(_w.texto)}</textarea>
-        <div id="cw-hookw">${_wGanchoHtml()}</div>${_wEncHtml()}${_wAdjHtml()}${_wAvisosHtml()}</section>
-      <div class="cw-bar"><button type="button" class="cw-bb" onclick="ContenidoModule.wMenu('media',this)">${_ic(IC.img)}Archivo</button><button type="button" class="cw-bb" id="cw-b-ins" onclick="ContenidoModule.wMenu('insert',this)">${_ic('<path d="M12 5v14M5 12h14"/>')}Insertar</button><i class="cw-sep"></i>
-        <button type="button" class="cw-bb" onclick="ContenidoModule.wPreview()">${_ic('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>')}Vista previa</button><button type="button" class="cw-bb" onclick="ContenidoModule.wBorradores()">${_ic(IC.doc)}Posts</button><button type="button" class="cw-bb" onclick="ContenidoModule.wNuevo()">${_ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>')}Nuevo</button><span class="cw-grow"></span>
-        ${c ? '' : '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCopiarAbrir()">Copiar y abrir LinkedIn</button>'}
-        <button type="button" class="btn btn--ghost btn--sm" ${pub ? 'disabled' : ''} onclick="ContenidoModule.wProgramar(this)">Programar</button><button type="button" class="btn btn--primary btn--sm" ${pub || !c ? 'disabled' : ''} ${c ? '' : 'title="Conecta tu LinkedIn para publicar desde aquí"'} onclick="ContenidoModule.wPublicar(this)">Publicar ahora</button></div></div>${_wSideHtml()}`;
+    const r = _w.red, c = _wConn(r), nombre = c ? c.cuenta : 'Tu cuenta de ' + _rn(r), ro = _wOk(r), k = _wCuentaTxt(), targets = _wTargets();
+    const varias = _wAll(r).length > 1;
+    const fb = (t, ic, on, extra) => `<button type="button" class="cw-fb" title="${t}" aria-label="${t}" ${extra || ''} onclick="${on}">${ic}</button>`;
+    return `<div class="cw-col"><div class="cw-nets" id="cw-nets">${_wRedesHtml()}</div>
+      <section class="cw-card" ondragover="ContenidoModule.wSobre(event)" ondragleave="this.classList.remove('is-drop')" ondrop="ContenidoModule.wSoltar(event)">
+        <header class="cw-hd"><button type="button" class="cw-who" onclick="ContenidoModule.wCuentas(this)"><span class="cw-av cw-av--l" style="--h:${_hue(nombre)}">${_e(_ini(c ? c.cuenta : _rn(r)))}</span><span><b>${_e(nombre)}</b><small>${_e(_rn(r))} · ${c ? 'Conectada' : _SOC.includes(r) ? 'Sin conectar' : 'Publicación manual'}</small></span>${varias ? _ic('<path d="M6 9l6 6 6-6"/>') : ''}</button>
+          <span class="cw-meta">${_conGancho(r) ? `<button type="button" class="cw-lk" onclick="ContenidoModule.wGancho()">${_w.oculto ? 'Mostrar gancho' : 'Ocultar gancho'}</button>` : ''}<span id="cw-saved" class="cw-saved">${_w.id ? 'Guardado ✓' : ''}</span><span id="cw-count" class="cw-count${k.over ? ' is-over' : k.warn ? ' is-warn' : ''}">${k.t}</span></span></header>
+        <textarea id="cw-ta" class="cw-ta" rows="10" ${ro ? 'readonly' : ''} placeholder="${_e(_wPh[r])}" oninput="ContenidoModule.wTexto(this)" onkeydown="ContenidoModule.wTecla(event)">${_e(_w.texto)}</textarea>
+        ${ro ? '' : `<div class="cw-fmt">${fb('Negrita (Ctrl+B)', '<b>B</b>', "ContenidoModule.wFmt('negrita')")}${fb('Cursiva (Ctrl+I)', '<em>I</em>', "ContenidoModule.wFmt('cursiva')")}${fb('Lista con viñetas', _ic('<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>'), "ContenidoModule.wFmt('lista')")}${fb('Lista numerada', _ic('<path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>'), "ContenidoModule.wFmt('num')")}${fb('Separar en párrafos cortos', _ic('<path d="M4 6h16M4 10h10M4 16h16M4 20h8"/>'), "ContenidoModule.wFmt('airear')")}${fb('Emojis', '☺', 'ContenidoModule.wEmojis(this)')}<span class="cw-grow"></span><button type="button" class="cw-iab" id="cw-b-ia" onclick="ContenidoModule.wIA(this)">✨ IA con mi voz</button></div>`}
+        ${_wIAHtml()}<div id="cw-hookw">${_wGanchoHtml()}</div>${_wEncHtml()}${_wAdjHtml()}<div id="cw-extra">${_wExtraHtml()}</div>${_wAvisosHtml()}</section>
+      <div class="cw-bar"><button type="button" class="cw-bb" onclick="ContenidoModule.wMenu('media',this)" ${_wTodoPub() ? 'disabled' : ''}>${_ic(IC.img)}Archivo</button><button type="button" class="cw-bb" id="cw-b-ins" onclick="ContenidoModule.wMenu('insert',this)" ${ro ? 'disabled' : ''}>${_ic('<path d="M12 5v14M5 12h14"/>')}Insertar</button><i class="cw-sep"></i>
+        <button type="button" class="cw-bb" onclick="ContenidoModule.wPreview()">${_ic('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>')}Vista previa</button><button type="button" class="cw-bb" onclick="ContenidoModule.wBorradores()">${_ic(IC.doc)}Posts</button><button type="button" class="cw-bb cw-bb--ic" title="Nuevo post" aria-label="Nuevo post" onclick="ContenidoModule.wNuevo()">${_ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>')}</button><span class="cw-grow"></span>
+        ${!ro && !targets.includes(r) ? `<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCopiarAbrir()">Copiar y abrir</button>` : ''}
+        <button type="button" class="btn btn--ghost btn--sm" ${_wTodoPub() ? 'disabled' : ''} onclick="ContenidoModule.wProgramar(this)">Programar</button><button type="button" class="btn btn--primary btn--sm" ${!targets.length ? 'disabled title="Conecta una cuenta para publicar desde aquí"' : ''} onclick="ContenidoModule.wPublicar(this)">${targets.length > 1 ? 'Publicar en ' + targets.length + ' redes' : 'Publicar ahora'}</button></div></div>${_wSideHtml()}`;
   }
-  function _wRepintar() { const h = document.getElementById('cw'); if (!h) return; const ta = document.getElementById('cw-ta'), pos = ta ? ta.selectionStart : 0, foco = document.activeElement === ta; h.innerHTML = _wHtml(); if (foco) { const t = document.getElementById('cw-ta'); t.focus(); t.selectionStart = t.selectionEnd = pos; } }
+  function _wRepintar() {
+    const h = document.getElementById('cw'); if (!h) return;
+    const ta = document.getElementById('cw-ta'), foco = ta && document.activeElement === ta, a = ta ? ta.selectionStart : 0, b = ta ? ta.selectionEnd : 0;
+    h.innerHTML = _wHtml();
+    if (foco) { const t = document.getElementById('cw-ta'); if (t) { t.focus(); t.setSelectionRange(Math.min(a, t.value.length), Math.min(b, t.value.length)); } }
+  }
   function _vEscribir() { if (!_w) _w = _wNuevo(); return `<div class="cw" id="cw">${_wHtml()}</div>`; }
 
   // ══ MI VOZ · INSPIRACIÓN · CONECTAR CLAUDE ══
@@ -1068,6 +1264,6 @@ const ContenidoModule = (() => {
 
   return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
-    wTexto, wGancho, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
+    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
     vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
 })();

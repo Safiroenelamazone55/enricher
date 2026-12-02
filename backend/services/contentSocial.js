@@ -248,7 +248,12 @@ function startScheduler(pool) {
       for (const r of rows) {
         const { rowCount } = await pool.query(`UPDATE content_pieces SET pub_lock=NOW() WHERE id=$1 AND (pub_lock IS NULL OR pub_lock < NOW() - INTERVAL '10 minutes')`, [r.id]);
         if (!rowCount) continue;
-        try { await publicarPieza(pool, r.user_id, r.id); } catch (e) { console.error('[social] auto', r.id, e.message); }
+        try {
+          const { rows: [p] } = await pool.query('SELECT client_id, redes, publicaciones FROM content_pieces WHERE id=$1', [r.id]);
+          const { rows: cs } = await pool.query("SELECT DISTINCT red FROM social_connections WHERE user_id=$1 AND estado='ok' AND (client_id=$2 OR client_id IS NULL)", [r.user_id, p.client_id]);
+          const listas = (p.redes || []).filter(x => cs.some(c => c.red === x) && !((p.publicaciones || {})[x] || {}).ok);
+          if (listas.length) await publicarPieza(pool, r.user_id, r.id, listas);
+        } catch (e) { console.error('[social] auto', r.id, e.message); }
       }
     } catch (e) { if (!/content_pieces|pub_lock|auto_publicar/.test(e.message)) console.error('[social] scheduler', e.message); }
   }, 60000);
