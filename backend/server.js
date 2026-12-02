@@ -4121,6 +4121,7 @@ app.post('/api/outbound-clients', requireAuth, async (req, res) => {
         b.mercado||'', b.icp||'', b.proxima_accion||'', b.notas||'', _lmS(b.from_email), _lmS(b.cc_email),
         _lmS(b.li_cargo), _lmS(b.li_empresa), _lmS(b.li_que_hace)]);
     if (b.timezone) { await pool.query('UPDATE outbound_clients SET timezone=$1 WHERE id=$2', [String(b.timezone).slice(0, 60), rows[0].id]); rows[0].timezone = String(b.timezone).slice(0, 60); }
+    if (b.li_estilo) { rows[0].li_estilo = String(b.li_estilo).trim().slice(0, 1500); await pool.query('UPDATE outbound_clients SET li_estilo=$1 WHERE id=$2', [rows[0].li_estilo, rows[0].id]); }
     res.status(201).json(rows[0]);
   } catch (err) {
     console.error('[obc] POST error:', err.message);
@@ -4189,6 +4190,7 @@ app.put('/api/outbound-clients/:id', requireAuth, async (req, res) => {
         _lmS(b.li_cargo), _lmS(b.li_empresa), _lmS(b.li_que_hace), req.params.id, req.workspaceOwnerId]);
     if (rows.length && b.seguimiento_avisos !== undefined) { rows[0].seguimiento_avisos = !!b.seguimiento_avisos; await pool.query('UPDATE outbound_clients SET seguimiento_avisos=$1 WHERE id=$2', [rows[0].seguimiento_avisos, rows[0].id]); }
     if (rows.length && b.timezone !== undefined) { rows[0].timezone = String(b.timezone || '').slice(0, 60); await pool.query('UPDATE outbound_clients SET timezone=$1 WHERE id=$2', [rows[0].timezone, rows[0].id]); }
+    if (rows.length && b.li_estilo !== undefined) { rows[0].li_estilo = String(b.li_estilo || '').trim().slice(0, 1500); await pool.query('UPDATE outbound_clients SET li_estilo=$1 WHERE id=$2', [rows[0].li_estilo, rows[0].id]); }
     if (!rows.length) return res.status(404).json({ error: 'Cliente outbound no encontrado' });
     // Pausar o cerrar al cliente arrastra a sus campañas y secuencias. Solo si la pantalla lo pide tras la doble confirmación (cascade:true).
     if (b.cascade === true && prevRow && prevRow.estado !== estado && _OBC_CASCADE[estado]) {
@@ -4840,6 +4842,19 @@ app.use('/api/lm/contacts/:id', (req, res, next) => {
   if (!['PATCH', 'PUT', 'POST'].includes(req.method)) return next();
   res.on('finish', () => { if (res.statusCode >= 200 && res.statusCode < 300 && req.workspaceOwnerId) _dealEx.syncSoon(pool, req.workspaceOwnerId); });
   next();
+});
+// Añadir el perfil público desde la tarea (fichas que solo tienen Sales Navigator). No toca ningún otro campo.
+app.patch('/api/lm/contacts/:id/linkedin-publico', requireAuth, async (req, res) => {
+  const m = String((req.body || {}).url || '').trim().match(/linkedin\.com\/in\/([^\/?#\s]+)/i);
+  if (!m) return res.status(400).json({ error: 'Pega la dirección de su perfil público (linkedin.com/in/…)' });
+  try {
+    const { rows: [r] } = await pool.query(
+      `UPDATE lm_contacts SET linkedin_sales_nav = CASE WHEN COALESCE(linkedin_sales_nav,'')='' AND linkedin ILIKE '%linkedin.com/sales/%' THEN linkedin ELSE linkedin_sales_nav END,
+              linkedin=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3 RETURNING id, linkedin, linkedin_sales_nav`,
+      ['https://www.linkedin.com/in/' + m[1], parseInt(req.params.id) || 0, req.workspaceOwnerId]);
+    if (!r) return res.status(404).json({ error: 'Contacto no encontrado' });
+    res.json(r);
+  } catch (e) { console.error('[lm] linkedin-publico', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
 });
 app.put('/api/lm/contacts/:id', requireAuth, async (req, res) => {
   const b = req.body || {};
@@ -9279,6 +9294,25 @@ app.post('/api/lm/ai/comment/instruccion', requireAuth, async (req, res) => {
     if (!post && !respuesta) return res.status(400).json({ error: 'Pega primero la publicación de LinkedIn' });
     res.json(await promptComentario(pool, req.workspaceOwnerId, { contactId: parseInt(b.contact_id) || 0, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, respuesta, estilo: b.estilo, identidadIncluida: b.identidad_incluida === true }));
   } catch (err) { console.error('[lm-ai-comment-instr]', err.message); res.status(400).json({ error: 'No se pudo armar la instrucción' }); }
+});
+// Contexto de la tarea «Comentar»: la voz del cliente, lo que ya le comenté a esta persona y cuántos comentarios llevo.
+app.get('/api/lm/ai/comment/contexto', requireAuth, async (req, res) => {
+  const uid = req.workspaceOwnerId, cid = parseInt(req.query.contact_id) || 0, sid = parseInt(req.query.sequence_id) || null;
+  if (!cid) return res.status(400).json({ error: 'Falta el contacto' });
+  try {
+    const { rows: [cl] } = await pool.query(`SELECT id, nombre, li_estilo FROM outbound_clients WHERE user_id=$1 AND id = COALESCE((SELECT outbound_client_id FROM lm_contacts WHERE id=$2 AND user_id=$1), (SELECT outbound_client_id FROM sequences WHERE id=$3 AND user_id=$1))`, [uid, cid, sid]);
+    const { rows: previos } = await pool.query(`SELECT regexp_replace(nota, '^.*?Comentario en LinkedIn:\\s*', '') AS texto, fecha FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' ORDER BY fecha DESC LIMIT 4`, [uid, cid]);
+    const { rows: [n] } = await pool.query(`SELECT COUNT(*) FILTER (WHERE fecha::date = CURRENT_DATE)::int AS hoy, COUNT(*)::int AS semana FROM activities WHERE user_id=$1 AND tipo='comentario_li' AND fecha > NOW() - INTERVAL '7 days'`, [uid]);
+    res.json({ cliente: cl || null, previos, hoy: n.hoy, semana: n.semana });
+  } catch (e) { console.error('[lm-ai-comment-ctx]', e.message); res.status(500).json({ error: 'No se pudo cargar' }); }
+});
+app.patch('/api/outbound-clients/:id/li-estilo', requireAuth, async (req, res) => {
+  try {
+    const v = String((req.body || {}).li_estilo || '').trim().slice(0, 1500);
+    const { rows: [r] } = await pool.query('UPDATE outbound_clients SET li_estilo=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3 RETURNING id, li_estilo', [v, parseInt(req.params.id) || 0, req.workspaceOwnerId]);
+    if (!r) return res.status(404).json({ error: 'Cliente no encontrado' });
+    res.json(r);
+  } catch (e) { console.error('[obc] li-estilo', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
 });
 // Enriquecimiento de empresa por IA: dado un nombre o URL, busca en internet
 // (web_search) y devuelve industria/tamaño/ubicación/etc. para autocompletar

@@ -740,6 +740,7 @@ async function initDb() {
     await pool.query(`ALTER TABLE outbound_clients ADD COLUMN IF NOT EXISTS li_cargo    TEXT NOT NULL DEFAULT '';`);
     await pool.query(`ALTER TABLE outbound_clients ADD COLUMN IF NOT EXISTS li_empresa  TEXT NOT NULL DEFAULT '';`);
     await pool.query(`ALTER TABLE outbound_clients ADD COLUMN IF NOT EXISTS li_que_hace TEXT NOT NULL DEFAULT '';`);
+    await pool.query(`ALTER TABLE outbound_clients ADD COLUMN IF NOT EXISTS li_estilo   TEXT NOT NULL DEFAULT '';`);
     // leads ahora pueden pertenecer a un cliente outbound (nullable → no rompe leads existentes)
     await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS outbound_client_id INTEGER REFERENCES outbound_clients(id) ON DELETE SET NULL;`);
 

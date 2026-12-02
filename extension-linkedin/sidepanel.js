@@ -423,9 +423,12 @@ function pintarProspecto() {
 // ── Comentar o responder (manual, sin API): se leen sus publicaciones o sus comentarios, se elige y se copia la instrucción para cualquier IA ──
 const ENFOQUES = [['', 'Libre'], ['pregunta', 'Pregunta'], ['aportar', 'Aportar'], ['felicitar', 'Felicitar'], ['acuerdo', 'De acuerdo'], ['matizar', 'Matizar'], ['agradecer', 'Agradecer']];
 const TONOS = [['', 'Natural'], ['cercano', 'Cercano'], ['carismatico', 'Carismático'], ['directo', 'Directo'], ['humor', 'Con humor']];
-let _estilo = { enfoque: '', tono: '' };
+const LARGOS = [['', 'Una frase'], ['corto', 'Muy corto'], ['desarrollado', '2–3 frases']];
+const EMOJIS = [['', 'Sin emojis'], ['uno', 'Máximo uno']];
+const CUANTOS = [['', '1 comentario'], ['3', '3 para elegir']];
+let _estilo = { enfoque: '', tono: '', largo: '', emoji: '', opciones: '' };
 chrome.storage.local.get({ comEstilo: _estilo }, r => { if (r && r.comEstilo) _estilo = r.comEstilo; });
-const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', leido: null, texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' });
+const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', leido: null, resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' });
 let _com = comNuevo('');
 const comClave = x => (x.comentario || x.texto || (x.edad + '|' + x.reacciones)).slice(0, 140);
 // Se muestran TODAS, de la más nueva a la más antigua; la recomendación solo se marca, la elección es de quien comenta
@@ -448,13 +451,13 @@ function comElige(i) {
   if (_com.modo === 'com') { _com.suyo = x.comentario; _com.texto = x.post; _com.autorPost = x.autorPost; } else _com.texto = x.texto;
 }
 const comRecomendada = () => Math.max(0, (comLista() || []).findIndex(x => x.rec));
-const comLimpio = extra => Object.assign(_com, { texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' }, extra || {});
+const comLimpio = extra => Object.assign(_com, { resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' }, extra || {});
 function comAjusta() { const p = perfilActual; if (_com.slug !== p.slug || (p.actividad && p.actividad !== _com.pag)) _com = comNuevo(p.slug, p.actividad || ''); }
 let _comN = 0;
 async function comRefrescar() {
   const p = perfilActual; if (!p.hayPerfil) return;
   comAjusta();
-  const escribiendo = document.activeElement && /^com-(txt|suyo)$/.test(document.activeElement.id);
+  const escribiendo = document.activeElement && /^com-(txt|suyo|resp)$/.test(document.activeElement.id);
   if (!p.actividad || escribiendo) { comPintar(); return; }
   const r = await msg('publicaciones_leer');
   if (!r || !r.actividad || r.slug !== _com.slug) return;
@@ -483,14 +486,59 @@ function comPintar(forzar) {
     : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco en la página.' : '') + '</div>' + (enPagina ? '' : ir)
     : '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
   const chips = (rot, lista, k) => '<div class="com-chips"><b>' + rot + '</b>' + lista.map(([v, t]) => '<button class="com-e' + ((_estilo[k] || '') === v ? ' on' : '') + '" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div>';
+  const sels = '<div class="com-sels">' + [['largo', LARGOS], ['emoji', EMOJIS], ['opciones', CUANTOS]].map(([k, l]) => '<select class="com-sl" data-k="' + k + '" aria-label="' + k + '">' + l.map(([v, t]) => '<option value="' + v + '"' + ((_estilo[k] || '') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>').join('') + '</div>';
   const campos = com
     ? '<label for="com-suyo">Su comentario</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
       '<label for="com-txt">La publicación (contexto)</label><textarea id="com-txt" class="com-ta" rows="2" placeholder="Opcional">' + esc(_com.texto) + '</textarea>'
     : '<label for="com-txt">Publicación elegida</label><textarea id="com-txt" class="com-ta" rows="3" placeholder="Texto de la publicación…">' + esc(_com.texto) + '</textarea>';
   box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + campos +
-    chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') +
-    '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>';
+    chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels +
+    '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>' +
+    '<label for="com-resp">Respuesta de tu IA</label><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pégala aquí para copiarla limpia y registrarla">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div>';
   const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
+}
+// Lo que devolvió la IA, separado en opciones; la traducción se enseña pero nunca se copia
+function comParse(raw) {
+  const cab = /^[ \t>*_#]*(?:opci[oó]n\s*)?([1-5])\s*(?:\*\*)?\s*(?:\)|\.(?!\d)|:|-(?=\s)|–|—|(?=\s*$))\s*(?:\*\*)?\s*(.*)$/i;
+  const tra = /^[ \t>*_(]*(?:es[*_)]*\s*:|(?:(?:copia )?en )?español(?: [^:\n]{0,20})?[*_)]*\s*:|traducci[oó]n(?: [^:\n]{0,30})?[*_)]*\s*:)[*_]*\s*(.*)$/i;
+  const sep = /^[ \t>*_]*-{3}\s*no publicar/i;
+  const lineas = String(raw || '').replace(/\r/g, '').split('\n');
+  const multi = lineas.filter(l => { const m = l.match(cab); return m && !tra.test(m[2]); }).length >= 2;
+  const ops = []; let cur = null, modo = 'c', hueco = false;
+  for (const l of lineas) {
+    const m = l.match(cab); let resto = l;
+    if (m) {
+      const t = m[2].match(tra);
+      if (t) { modo = 't'; if (cur) cur.t.push(t[1]); continue; }
+      if (multi) { ops.push(cur = { c: [m[2]], t: [] }); modo = 'c'; hueco = false; continue; }
+      if (!cur && m[1] === '1') resto = m[2];
+    }
+    const t = resto.match(tra);
+    if (t) { modo = 't'; hueco = false; if (cur) cur.t.push(t[1]); continue; }
+    if (sep.test(resto)) { modo = 't'; continue; }
+    if (!cur) { if (multi || !resto.trim()) continue; ops.push(cur = { c: [], t: [] }); }
+    if (multi) {
+      if (!resto.trim()) { if (cur.c.join('').trim()) hueco = true; continue; }
+      if (hueco) continue; // frase suelta tras la opción (despedida de la IA)
+    }
+    (modo === 'c' ? cur.c : cur.t).push(resto);
+  }
+  const limpia = x => x.trim().replace(/^\*\*|\*\*$/g, '').trim().replace(/^["“”«']+|["“”»']+$/g, '').trim();
+  return ops.map(o => ({ comentario: limpia(o.c.join('\n')), trad: limpia(o.t.join(' ')) })).filter(o => o.comentario);
+}
+function comOpsHtml() {
+  const ops = comParse(_com.resp);
+  if (!ops.length) return '';
+  return ops.map((o, i) => '<div class="com-op"><div>' + esc(o.comentario) + (o.trad ? '<small>En español (no se publica): ' + esc(o.trad) + '</small>' : '') + '</div><button class="com-usar" data-i="' + i + '">Copiar y registrar</button></div>').join('') + '<div class="pf-nota" id="com-reg"></div>';
+}
+async function comUsar(i, b) {
+  const o = comParse(_com.resp)[i]; if (!o) return;
+  const nota = (t, n) => { const m = $('com-reg'); if (m) { m.className = 'pf-nota ' + n; m.textContent = t; } };
+  if (!(await comPortapapeles(o.comentario))) return nota('No pude copiar al portapapeles.', 'err');
+  b.closest('.com-op').classList.add('on');
+  const r = await msg('comentario_log', { slug: perfilActual.slug, comentario: o.comentario });
+  if (!r || r.error) return nota('Copiado, pero no quedó registrado: ' + ((r && r.error) || 'Nova no respondió.'), 'warn');
+  nota(r.en_nova ? '✓ Copiado y registrado en su ficha. Pégalo en LinkedIn y marca la tarea en Nova.' : '✓ Copiado. Aún no está guardado en Nova, así que no se registra.', 'ok');
 }
 const comNota = (t, nivel) => { _com.nota = t || ''; _com.nivel = nivel || ''; const m = $('com-nota'); if (m) { m.className = 'pf-nota ' + _com.nivel; m.textContent = _com.nota; } };
 async function comPortapapeles(t) {
@@ -509,13 +557,20 @@ async function comCopiar() {
   comNota('✓ Copiada' + (r.secuencia ? ' (instrucción de «' + r.secuencia + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
 }
 $('pro-body').addEventListener('input', ev => {
-  const id = ev.target.id; if (id !== 'com-txt' && id !== 'com-suyo') return;
+  const id = ev.target.id;
+  if (id === 'com-resp') { _com.resp = ev.target.value; const o = $('com-ops'); if (o) o.innerHTML = comOpsHtml(); return; }
+  if (id !== 'com-txt' && id !== 'com-suyo') return;
   if (id === 'com-suyo') { _com.suyo = ev.target.value; _com.autorPost = ''; } else _com.texto = ev.target.value;
   _com.sel = -1; _com.clave = ''; document.querySelectorAll('.com-p.on').forEach(x => x.classList.remove('on'));
 });
+$('pro-body').addEventListener('change', ev => {
+  const s = ev.target; if (!s.classList || !s.classList.contains('com-sl')) return;
+  _estilo = { ..._estilo, [s.dataset.k]: s.value }; chrome.storage.local.set({ comEstilo: _estilo }); comNota('');
+});
 $('pro-body').addEventListener('click', async ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.classList.contains('com-p')) { comElige(Number(b.dataset.p)); comNota(''); comPintar(true); }
+  if (b.classList.contains('com-p')) { _com.resp = ''; comElige(Number(b.dataset.p)); comNota(''); comPintar(true); }
+  else if (b.classList.contains('com-usar')) comUsar(Number(b.dataset.i), b);
   else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); }
   else if (b.classList.contains('com-s')) { comLimpio({ modo: b.dataset.m }); comElige(comRecomendada()); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-abrir') msg('publicaciones_abrir', { slug: perfilActual.slug, tipo: _com.modo === 'com' ? 'comentarios' : 'publicaciones' });

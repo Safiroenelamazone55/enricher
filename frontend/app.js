@@ -30746,9 +30746,17 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   }
   // «Actividad reciente» del perfil (sus publicaciones): solo se puede armar desde una URL de perfil /in/…
   function _liActividad(url) { const m = String(url || '').match(/linkedin\.com\/in\/([^\/?#\s]+)/i); return m ? 'https://www.linkedin.com/in/' + m[1] + '/recent-activity/all/' : ''; }
+  const _httpUrl = u => { u = String(u || '').trim(); return !u || /^https?:\/\//i.test(u) ? u : 'https://' + u.replace(/^\/+/, ''); };
+  // Qué hay en la ficha: perfil público, Sales Navigator y actividad (aunque la URL de Sales esté guardada en el campo de LinkedIn)
+  function _liUrls(c) {
+    const li = _httpUrl(c && c.linkedin), sn = _httpUrl(c && c.linkedin_sales_nav);
+    const esNav = u => /linkedin\.com\/sales\//i.test(u), esPerfil = u => /linkedin\.com\/(in|pub)\//i.test(u);
+    const perfil = esPerfil(li) ? li : esPerfil(sn) ? sn : (li && !esNav(li) ? li : '');
+    return { perfil, nav: esNav(sn) ? sn : esNav(li) ? li : '', act: _liActividad(perfil) };
+  }
   function seqOpenLinkedIn(cid, kind) {
-    const c = _contacts.find(x => x.id === cid);
-    const url = c && (kind === 'sn' ? c.linkedin_sales_nav : kind === 'act' ? _liActividad(c.linkedin) : c.linkedin); if (!url) return;
+    const c = _contacts.find(x => x.id === cid), u = _liUrls(c);
+    const url = kind === 'sn' ? u.nav : kind === 'act' ? u.act : (u.perfil || u.nav); if (!url) return;
     try { if (!_novaWin('linkedin', url, 'nova_linkedin', '')) window.open(url, '_blank'); } catch (e) { window.open(url, '_blank'); }
     _cpMarkDone('open');
   }
@@ -30910,49 +30918,128 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   // genera, copia y pega el comentario en LinkedIn a mano; luego marca la tarea hecha.
   // El resultado se pinta solo en #cp-cmt-out para no perder lo que ya escribió.
   let _cpCmt = null; // { key, cid, post, out, model, cost, loading, err }
-  // Enfoque y tono del comentario (se recuerdan; los mismos que ofrece FLOW)
+  // Estilo del comentario (se recuerda; las mismas opciones que ofrece FLOW)
   const _CMT_ENF = [['', 'Libre'], ['pregunta', 'Pregunta'], ['aportar', 'Aportar'], ['felicitar', 'Felicitar'], ['acuerdo', 'De acuerdo'], ['matizar', 'Matizar'], ['agradecer', 'Agradecer']];
   const _CMT_TONO = [['', 'Natural'], ['cercano', 'Cercano'], ['carismatico', 'Carismático'], ['directo', 'Directo'], ['humor', 'Con humor']];
-  function _cmtEstilo() { try { return JSON.parse(localStorage.getItem('nova_cmt_estilo')) || {}; } catch (_) { return {}; } }
-  function cmtEstilo(k, v) { const e = _cmtEstilo(); e[k] = v; try { localStorage.setItem('nova_cmt_estilo', JSON.stringify(e)); } catch (_) {} }
-  const _cmtSel = (rot, k, ops) => `<label class="cp-cmt__sel">${rot} <select class="form-input" id="cp-cmt-${k}" onchange="LeadManagerModule.cmtEstilo('${k}',this.value)">${ops.map(([v, t]) => `<option value="${v}"${(_cmtEstilo()[k] || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  const _cmtElegido = () => ({ enfoque: $('cp-cmt-enfoque')?.value || '', tono: $('cp-cmt-tono')?.value || '' });
+  const _CMT_LARGO = [['', 'Una frase'], ['corto', 'Muy corto'], ['desarrollado', '2–3 frases']];
+  const _CMT_EMOJI = [['', 'Sin emojis'], ['uno', 'Máximo uno']];
+  const _CMT_OPC = [['', '1 comentario'], ['3', '3 para elegir']];
+  let _cmtEstiloMem = null;
+  function _cmtEstilo() { if (!_cmtEstiloMem) { try { _cmtEstiloMem = JSON.parse(localStorage.getItem('nova_cmt_estilo')) || {}; } catch (_) { _cmtEstiloMem = {}; } } return _cmtEstiloMem; }
+  function cmtEstilo(k, v) {
+    const e = _cmtEstilo(); e[k] = v; try { localStorage.setItem('nova_cmt_estilo', JSON.stringify(e)); } catch (_) {}
+    document.querySelectorAll(`[data-cmtk="${k}"]`).forEach(b => b.classList.toggle('is-on', b.dataset.v === v));
+  }
+  const _cmtChips = (rot, k, ops) => `<div class="cp-cmt__chips"><span>${rot}</span>${ops.map(([v, t]) => `<button type="button" data-cmtk="${k}" data-v="${v}" class="${(_cmtEstilo()[k] || '') === v ? 'is-on' : ''}" onclick="LeadManagerModule.cmtEstilo('${k}','${v}')">${t}</button>`).join('')}</div>`;
+  const _cmtSel = (rot, k, ops) => `<label class="cp-cmt__sel">${rot} <select class="form-input" onchange="LeadManagerModule.cmtEstilo('${k}',this.value)">${ops.map(([v, t]) => `<option value="${v}"${(_cmtEstilo()[k] || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const _cmtElegido = () => { const e = _cmtEstilo(); return { enfoque: e.enfoque || '', tono: e.tono || '', largo: e.largo || '', emoji: e.emoji || '', opciones: e.opciones || '' }; };
+  // Separa lo que devolvió la IA: «1) …», «Opción 2: …». Las líneas «ES:», «Español:» o «--- no publicar ---» son la traducción y nunca se copian.
+  function _cmtParse(raw) {
+    const cab = /^[ \t>*_#]*(?:opci[oó]n\s*)?([1-5])\s*(?:\*\*)?\s*(?:\)|\.(?!\d)|:|-(?=\s)|–|—|(?=\s*$))\s*(?:\*\*)?\s*(.*)$/i;
+    const tra = /^[ \t>*_(]*(?:es[*_)]*\s*:|(?:(?:copia )?en )?español(?: [^:\n]{0,20})?[*_)]*\s*:|traducci[oó]n(?: [^:\n]{0,30})?[*_)]*\s*:)[*_]*\s*(.*)$/i;
+    const sep = /^[ \t>*_]*-{3}\s*no publicar/i;
+    const lineas = String(raw || '').replace(/\r/g, '').split('\n');
+    const multi = lineas.filter(l => { const m = l.match(cab); return m && !tra.test(m[2]); }).length >= 2;
+    const ops = []; let cur = null, modo = 'c', hueco = false;
+    for (const l of lineas) {
+      const m = l.match(cab); let resto = l;
+      if (m) {
+        const t = m[2].match(tra);
+        if (t) { modo = 't'; if (cur) cur.t.push(t[1]); continue; }
+        if (multi) { ops.push(cur = { c: [m[2]], t: [] }); modo = 'c'; hueco = false; continue; }
+        if (!cur && m[1] === '1') resto = m[2];
+      }
+      const t = resto.match(tra);
+      if (t) { modo = 't'; hueco = false; if (cur) cur.t.push(t[1]); continue; }
+      if (sep.test(resto)) { modo = 't'; continue; }
+      if (!cur) { if (multi || !resto.trim()) continue; ops.push(cur = { c: [], t: [] }); }
+      if (multi) {
+        if (!resto.trim()) { if (cur.c.join('').trim()) hueco = true; continue; }
+        if (hueco) continue; // frase suelta tras la opción (despedida de la IA)
+      }
+      (modo === 'c' ? cur.c : cur.t).push(resto);
+    }
+    const limpia = x => x.trim().replace(/^\*\*|\*\*$/g, '').trim().replace(/^["“”«']+|["“”»']+$/g, '').trim();
+    return ops.map(o => ({ comentario: limpia(o.c.join('\n')), trad: limpia(o.t.join(' ')) })).filter(o => o.comentario);
+  }
+  // Voz del cliente, comentarios anteriores a esta persona y cuántos llevas
+  let _cmtCtx = null;
+  async function _cmtCtxLoad(cid, seqId, fuerza) {
+    if (!fuerza && _cmtCtx && _cmtCtx.cid === cid) return;
+    const ctx = _cmtCtx = { cid, seqId, d: fuerza && _cmtCtx && _cmtCtx.cid === cid ? _cmtCtx.d : null };
+    try { const r = await apiFetch(`${API}/lm/ai/comment/contexto?contact_id=${cid}&sequence_id=${seqId}`); if (r.ok) ctx.d = await r.json(); } catch (_) {}
+    if (_cmtCtx === ctx) _cmtCtxPaint();
+  }
+  const _cmtCountTxt = () => { const d = _cmtCtx && _cmtCtx.d; return d ? `Llevas ${d.hoy} hoy · ${d.semana} en 7 días` : ''; };
+  function _cmtPrevHtml() {
+    const p = (_cmtCtx && _cmtCtx.d && _cmtCtx.d.previos) || [];
+    if (!p.length) return '';
+    return `<details class="cp-cmt__det"><summary>Ya le comentaste ${p.length === 1 ? 'una vez' : p.length + ' veces'} <span>— la instrucción pide no repetirte</span></summary>${p.map(x => `<div class="cp-cmt__prev"><b>${new Date(x.fecha).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</b> ${esc(x.texto)}</div>`).join('')}</details>`;
+  }
+  function _cmtVozHtml() {
+    const cl = _cmtCtx && _cmtCtx.d && _cmtCtx.d.cliente;
+    if (!cl) return '';
+    return `<details class="cp-cmt__det"><summary>Mi voz <span>— ${cl.li_estilo ? 'guardada para ' + esc(cl.nombre) : 'cuéntale a la IA cómo escribes (se guarda en ' + esc(cl.nombre) + ')'}</span></summary>
+      <textarea class="form-input cp-cmt__ta" id="cp-cmt-voz" rows="3" maxlength="1500" placeholder="Ej. Frases cortas y cercanas, sin exclamaciones. Suelo cerrar con una pregunta. Nunca digo «gran post».">${esc(cl.li_estilo || '')}</textarea>
+      <div class="cp-cmt__row"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtSaveVoz()">Guardar mi voz</button></div></details>`;
+  }
+  function _cmtCtxPaint() {
+    const n = document.getElementById('cp-cmt-count'); if (n) n.textContent = _cmtCountTxt();
+    const p = document.getElementById('cp-cmt-prev'); if (p) p.innerHTML = _cmtPrevHtml();
+    const v = document.getElementById('cp-cmt-vozbox'); if (v && !(v.querySelector('details') || {}).open) v.innerHTML = _cmtVozHtml();
+  }
+  async function cmtSaveVoz(silencio) {
+    const cl = _cmtCtx && _cmtCtx.d && _cmtCtx.d.cliente, el = $('cp-cmt-voz'); if (!cl || !el) return;
+    const v = el.value.trim(); if (v === (cl.li_estilo || '')) { if (!silencio) showBanner('✓ Tu voz ya estaba guardada', 'success'); return; }
+    try {
+      const r = await apiFetch(`${API}/outbound-clients/${cl.id}/li-estilo`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ li_estilo: v }) });
+      if (!r.ok) throw new Error('No se pudo guardar tu voz');
+      cl.li_estilo = v; const c = (_clients || []).find(x => x.id === cl.id); if (c) c.li_estilo = v;
+      if (!silencio) showBanner('✓ Tu voz quedó guardada para ' + cl.nombre, 'success');
+    } catch (e) { showBanner(e.message, 'error'); }
+  }
+  function cmtKeep() {
+    if (!_cpCmt) return;
+    _cpCmt.post = $('cp-cmt-post')?.value || ''; _cpCmt.reply = $('cp-cmt-reply')?.value || ''; _cpCmt.prompt = $('cp-cmt-prompt') ? $('cp-cmt-prompt').value : _cpCmt.prompt;
+  }
+  function _cmtOpsHtml(cid) {
+    const ops = _cmtParse(_cpCmt && _cpCmt.resp);
+    if (ops.length > 1) return ops.map((o, i) => `<div class="cp-cmt__op"><div class="cp-cmt__optxt">${esc(o.comentario).replace(/\n/g, '<br>')}${o.trad ? `<div class="cp-cmt__trad"><b>En español (no se publica):</b> ${esc(o.trad)}</div>` : ''}</div><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtUsar(${cid},${i})">${NI('copy')} Copiar y registrar</button></div>`).join('');
+    return `<div class="cp-cmt__row"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtUsar(${cid})">${NI('copy')} Copiar y registrar</button><span class="cp-cmt__hint">Copia solo el comentario y lo deja en su historial.</span></div>`;
+  }
+  function cmtResp(cid) { if (!_cpCmt) return; _cpCmt.resp = $('cp-cmt-resp')?.value || ''; const el = document.getElementById('cp-cmt-ops'); if (el) el.innerHTML = _cmtOpsHtml(cid); }
   function _cpCmtHtml(cid, st, seqId) {
     const key = `${cid}:${st.id}`;
-    if (!_cpCmt || _cpCmt.key !== key) _cpCmt = { key, cid, post: '', out: '', idioma: '', trad: '', sinId: false, model: '', cost: 0, loading: false, err: '' };
+    if (!_cpCmt || _cpCmt.key !== key) { _cpCmt = { key, cid, post: '', reply: '', resp: '', prompt: null, out: '', opciones: [], idioma: '', trad: '', sinId: false, model: '', cost: 0, loading: false, err: '' }; _cmtCtx = null; }
     // Un solo prompt: la identidad del cliente encabeza la instrucción del paso, igual
     // que lo compone el backend. Así lo que ve, edita y copia es exactamente lo que se envía.
-    const cliId = (_contacts.find(x => x.id === cid) || {}).outbound_client_id;
-    const promptCompleto = _liRoleText(seqId, cliId) + '\n\n' + (st.plantilla || '');
+    const c = _contacts.find(x => x.id === cid) || {}, cliId = c.outbound_client_id, u = _liUrls(c), rol = _liRoleFor(seqId, cliId);
+    const prompt = _cpCmt.prompt != null ? _cpCmt.prompt : _liRoleText(seqId, cliId) + '\n\n' + (st.plantilla || '');
+    _cmtCtxLoad(cid, seqId);
+    const paso = (n, t, extra) => `<div class="cp-cmt__paso"><b>${n}</b><span>${t}</span>${extra || ''}</div>`;
     return `<div class="cp-taskbar__tpl cp-cmt">
-      <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario de LinkedIn</span>
-        ${(_contacts.find(x => x.id === cid) || {}).linkedin
-          ? `<button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'act')" title="Abrir sus publicaciones al costado">${NI('linkedin')} Ver su actividad</button>` : ''}
-      </div>
-      ${(() => {
-        const r = _liRoleFor(seqId, cliId);
-        return (r && !r.hay)
-          ? `<div class="cp-cmt__warn">El cliente <b>${esc(r.c.nombre)}</b> no tiene configurado el perfil de LinkedIn desde el que comenta, así que el prompt va sin rol. <a href="#" onclick="LeadManagerModule.openClientDrawer(${r.c.id});return false;">Completar cargo y empresa ›</a></div>`
-          : '';
-      })()}
-      <div class="cp-cmt__lrow">
-        <label class="cp-cmt__l" for="cp-cmt-prompt">Prompt completo <span>— QUIÉN SOY sale del cliente; el resto, del paso. Puedes ajustarlo solo para esta vez</span></label>
-      </div>
-      <textarea class="form-input cp-cmt__ta cp-cmt__ta--prompt" id="cp-cmt-prompt" rows="9" placeholder="Ej. Comento para acercarme antes de escribirle. Que encaje con el post sea del tema que sea.">${esc(promptCompleto)}</textarea>
-      <label class="cp-cmt__l" for="cp-cmt-post">Publicación de LinkedIn <span>— pega aquí el texto del post</span></label>
-      <textarea class="form-input cp-cmt__ta" id="cp-cmt-post" rows="4" placeholder="Pega aquí la publicación que quieres comentar…">${esc(_cpCmt.post)}</textarea>
-      <label class="cp-cmt__l" for="cp-cmt-reply">Su comentario <span>— solo si vas a responderle debajo (en LinkedIn, «Responder» ya lo etiqueta)</span></label>
-      <textarea class="form-input cp-cmt__ta" id="cp-cmt-reply" rows="2" placeholder="Opcional: pega lo que comentó esta persona">${esc(_cpCmt.reply || '')}</textarea>
+      <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario de LinkedIn</span><span class="cp-cmt__count" id="cp-cmt-count">${_cmtCountTxt()}</span></div>
+      ${(rol && !rol.hay) ? `<div class="cp-cmt__warn">El cliente <b>${esc(rol.c.nombre)}</b> no tiene configurado el perfil de LinkedIn desde el que comenta, así que la instrucción va sin rol. <a href="#" onclick="LeadManagerModule.openClientDrawer(${rol.c.id});return false;">Completar cargo y empresa ›</a></div>` : ''}
+      ${paso(1, 'Copia su publicación y pégala', (u.act ? `<button type="button" class="cp-cmt__link" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'act')">Ver sus publicaciones ↗</button>` : '') + `<button type="button" class="cp-cmt__link cp-cmt__link--mut" onclick="LeadManagerModule.seqDoNoActivity()" title="Registrar el paso como omitido y avanzar">No tiene nada reciente</button>`)}
+      <textarea class="form-input cp-cmt__ta" id="cp-cmt-post" rows="3" oninput="LeadManagerModule.cmtKeep()" placeholder="Pega aquí el texto de la publicación…">${esc(_cpCmt.post)}</textarea>
+      <details class="cp-cmt__det"${_cpCmt.reply ? ' open' : ''}><summary>Responderle debajo de un comentario suyo <span>— opcional</span></summary>
+        <textarea class="form-input cp-cmt__ta" id="cp-cmt-reply" rows="2" oninput="LeadManagerModule.cmtKeep()" placeholder="Pega lo que comentó esta persona (en LinkedIn, «Responder» ya la etiqueta)">${esc(_cpCmt.reply || '')}</textarea></details>
+      <div id="cp-cmt-prev">${_cmtPrevHtml()}</div>
+      ${paso(2, 'Elige cómo suena y copia la instrucción')}
+      ${_cmtChips('Enfoque', 'enfoque', _CMT_ENF)}${_cmtChips('Tono', 'tono', _CMT_TONO)}
+      <div class="cp-cmt__row">${_cmtSel('Largo', 'largo', _CMT_LARGO)}${_cmtSel('Emojis', 'emoji', _CMT_EMOJI)}${_cmtSel('Quiero', 'opciones', _CMT_OPC)}</div>
+      <div id="cp-cmt-vozbox">${_cmtVozHtml()}</div>
+      <details class="cp-cmt__det"><summary>Ver o ajustar la instrucción <span>— solo para esta vez</span></summary>
+        <textarea class="form-input cp-cmt__ta cp-cmt__ta--prompt" id="cp-cmt-prompt" rows="8" oninput="LeadManagerModule.cmtKeep()">${esc(prompt)}</textarea>
+        <a class="cp-cmt__cfg" href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Cambiarla para todo el paso ›</a></details>
       <div class="cp-cmt__row">
-        ${_cmtSel('Enfoque', 'enfoque', _CMT_ENF)}${_cmtSel('Tono', 'tono', _CMT_TONO)}
-        <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopyPrompt(${cid},${seqId})" title="Reglas, quién eres, tu instrucción y la publicación: para pegar en ChatGPT, Claude o Gemini">${NI('copy')} Copiar para mi IA</button>
-        <button class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
-        <a class="cp-cmt__cfg" href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Editar la instrucción del paso</a>
+        <button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopyPrompt(${cid},${seqId})" title="Reglas, quién eres, tu voz, tu instrucción y la publicación: para pegar en ChatGPT, Claude, Copilot o Gemini">${NI('copy')} Copiar para mi IA</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
       </div>
-      <div class="cp-cmt__lrow"><label class="cp-cmt__l" for="cp-cmt-resp">Respuesta de tu IA <span>— pégala para copiarla limpia y dejarla en el historial</span></label>
-        <button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.cmtUsar(${cid})">${NI('copy')} Copiar y registrar</button></div>
-      <textarea class="form-input cp-cmt__ta" id="cp-cmt-resp" rows="2" placeholder="Pega aquí el comentario que te devolvió la IA…"></textarea>
       <div id="cp-cmt-out">${_cpCmtOutHtml()}</div>
+      ${paso(3, 'Pega la respuesta de tu IA')}
+      <textarea class="form-input cp-cmt__ta" id="cp-cmt-resp" rows="3" oninput="LeadManagerModule.cmtResp(${cid})" placeholder="Pega aquí lo que te devolvió la IA…">${esc(_cpCmt.resp || '')}</textarea>
+      <div id="cp-cmt-ops">${_cmtOpsHtml(cid)}</div>
     </div>`;
   }
   function _cpCmtOutHtml() {
@@ -30964,17 +31051,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     // traducción, FUERA de la caja del comentario y sin botón — "Copiar" copia solo el
     // comentario, para que la traducción no acabe pegada en LinkedIn.
     const idi = (_cpCmt.idioma || '').toUpperCase();
-    const trad = _cpCmt.trad || '';
+    const ops = (_cpCmt.opciones || []).length > 1 ? _cpCmt.opciones : [{ comentario: _cpCmt.out, traduccion: _cpCmt.trad }];
     return `<div class="cp-cmt__out">
-      <div class="cp-cmt__outhd"><span>Comentario propuesto${idi && !idi.startsWith('ES') ? ` <span class="cp-cmt__lang">${esc(idi)}</span>` : ''}</span><span class="cp-cmt__cost" title="Modelo usado y costo de esta generación">${esc(_cpCmt.model || '')}${_cpCmt.cost ? ` · $${_cpCmt.cost.toFixed(4)}` : ''}</span></div>
-      <div class="cp-cmt__txt">${esc(_cpCmt.out).replace(/\n/g, '<br>')}</div>
-      ${trad ? `<div class="cp-cmt__trad"><b>En español (no se publica):</b> ${esc(trad)}</div>` : ''}
+      <div class="cp-cmt__outhd"><span>${ops.length > 1 ? 'Elige una' : 'Comentario propuesto'}${idi && !idi.startsWith('ES') ? ` <span class="cp-cmt__lang">${esc(idi)}</span>` : ''}</span><span class="cp-cmt__cost" title="Modelo usado y costo de esta generación">${esc(_cpCmt.model || '')}${_cpCmt.cost ? ` · $${_cpCmt.cost.toFixed(4)}` : ''}</span></div>
+      ${ops.map((o, i) => `<div class="cp-cmt__op"><div class="cp-cmt__optxt">${esc(o.comentario).replace(/\n/g, '<br>')}${o.traduccion ? `<div class="cp-cmt__trad"><b>En español (no se publica):</b> ${esc(o.traduccion)}</div>` : ''}</div><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtCopy(${i})">${NI('copy')} Copiar y registrar</button></div>`).join('')}
       ${_cpCmt.sinId ? `<div class="cp-cmt__warn">Este cliente no tiene configurado el perfil de LinkedIn desde el que comenta, así que la IA escribió sin rol. Complétalo en <b>Editar cliente</b> para que suene como esa persona.</div>` : ''}
-      <div class="cp-cmt__row">
-        <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopy()">${NI('copy')} Copiar y registrar</button>
-        <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtGenerate()">↻ Regenerar</button>
-      </div>
-      <span class="cp-cmt__hint">Pégalo en LinkedIn y luego marca la tarea como hecha.${trad ? ' Se copia solo el comentario, no la traducción.' : ''}</span>
+      <div class="cp-cmt__row"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtGenerate()">↻ Regenerar</button><span class="cp-cmt__hint">Pégalo en LinkedIn y luego marca la tarea como hecha.</span></div>
     </div>`;
   }
   function _cpCmtPaint() { const el = document.getElementById('cp-cmt-out'); if (el) el.innerHTML = _cpCmtOutHtml(); }
@@ -30988,6 +31070,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const reply = ($('cp-cmt-reply')?.value || '').trim();
     _cpCmt.post = post; _cpCmt.reply = reply;
     if (!post && !reply) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
+    await cmtSaveVoz(true);
     _cpCmt.loading = true; _cpCmt.err = ''; _cpCmtPaint();
     const btn = document.getElementById('cp-cmt-go'); if (btn) btn.disabled = true;
     try {
@@ -30997,7 +31080,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'No se pudo generar el comentario');
-      _cpCmt.out = d.comentario || ''; _cpCmt.model = d.model || ''; _cpCmt.cost = d.cost_usd || 0;
+      _cpCmt.out = d.comentario || ''; _cpCmt.opciones = d.opciones || []; _cpCmt.model = d.model || ''; _cpCmt.cost = d.cost_usd || 0;
       _cpCmt.idioma = d.idioma || ''; _cpCmt.trad = d.traduccion_es || ''; _cpCmt.sinId = !!d.sin_identidad;
     } catch (e) { _cpCmt.err = e.message || 'No se pudo generar el comentario'; }
     finally {
@@ -31010,6 +31093,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const reply = ($('cp-cmt-reply')?.value || '').trim();
     if (!post && !reply) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
     if (_cpCmt) { _cpCmt.post = post; _cpCmt.reply = reply; }
+    await cmtSaveVoz(true);
     try {
       const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, estilo: _cmtElegido(), identidad_incluida: true }) });
       const d = await r.json().catch(() => ({}));
@@ -31019,21 +31103,22 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       else _seqDoCopyFallback(d.texto, ok);
     } catch (e) { showBanner(e.message, 'error'); }
   }
-  // Comentario escrito por una IA externa: se copia sin la traducción y queda en el historial del contacto.
-  function cmtUsar(cid) {
-    // Se copia solo el comentario: fuera la numeración y la traducción («--- no publicar ---» o «Español:»).
-    const txt = ($('cp-cmt-resp')?.value || '').trim().split(/\n[ \t>*]*(?:-{3}\s*no publicar|(?:2\)\s*)?(?:copia en )?español\s*:)/i)[0].trim().replace(/^1\)\s*/, '').replace(/^["“”']+|["“”']+$/g, '');
-    if (!txt) { showBanner('Pega primero la respuesta de tu IA', 'error'); $('cp-cmt-resp')?.focus(); return; }
-    if (_cpCmt) _cpCmt.cid = cid;
-    const ok = () => { showBanner('✓ Comentario copiado y registrado en el contacto', 'success'); _cmtLog(txt); };
+  function _cmtCopiar(txt) {
+    const ok = () => { showBanner('✓ Comentario copiado y registrado. Pégalo en LinkedIn y marca la tarea como hecha', 'success'); _cmtLog(txt); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok).catch(() => _seqDoCopyFallback(txt, ok));
     else _seqDoCopyFallback(txt, ok);
   }
-  function cmtCopy() {
-    const txt = (_cpCmt && _cpCmt.out) || ''; if (!txt) return;
-    const ok = () => { showBanner('✓ Comentario copiado y registrado en el contacto', 'success'); _cmtLog(txt); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok).catch(() => _seqDoCopyFallback(txt, ok));
-    else _seqDoCopyFallback(txt, ok);
+  // Comentario escrito por una IA externa: se copia sin la traducción y queda en el historial del contacto.
+  function cmtUsar(cid, i) {
+    const ops = _cmtParse($('cp-cmt-resp')?.value), o = ops[i || 0];
+    if (!o) { showBanner('Pega primero la respuesta de tu IA', 'error'); $('cp-cmt-resp')?.focus(); return; }
+    if (_cpCmt) _cpCmt.cid = cid;
+    document.querySelectorAll('#cp-cmt-ops .cp-cmt__op').forEach((x, n) => x.classList.toggle('is-on', n === (i || 0)));
+    _cmtCopiar(o.comentario);
+  }
+  function cmtCopy(i) {
+    const o = ((_cpCmt && _cpCmt.opciones) || [])[i || 0], txt = (o && o.comentario) || (_cpCmt && _cpCmt.out) || '';
+    if (txt) _cmtCopiar(txt);
   }
   async function _cmtLog(texto) {
     if (!_cpCmt || !_cpCmt.cid) return;
@@ -31042,6 +31127,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contact_id: _cpCmt.cid, comentario: texto }),
       });
+      if (_cmtCtx) _cmtCtxLoad(_cmtCtx.cid, _cmtCtx.seqId, true);
     } catch (_) { /* el registro es complementario: no bloquea la tarea */ }
   }
   // ── Hora local ACTUAL del prospecto (según la zona de la secuencia), en vivo ──
@@ -31074,7 +31160,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     (_cpFlags[_cpKey] = _cpFlags[_cpKey] || {})[act] = true;
     if (act === 'copy') document.querySelectorAll('[data-act="copy"]').forEach(b => { b.classList.add('is-done'); b.innerHTML = NI('check', 13) + ' Copiado'; b.title = 'Ya copiado: pulsa para copiar otra vez'; });
     if (act === 'subj') document.querySelectorAll('[data-act="subj"]').forEach(b => { b.classList.add('is-done'); b.innerHTML = NI('check', 13); b.title = 'Asunto copiado'; });
-    if (act === 'open') document.querySelectorAll('.cp-li-row').forEach(r => { if (!r.querySelector('.cp-li-done')) r.insertAdjacentHTML('beforeend', `<span class="cp-li-done">${NI('check', 12)} Abierto</span>`); });
+    if (act === 'open') document.querySelectorAll('.cp-ch--li:not(.is-done)').forEach(b => { b.classList.add('is-done'); const i = b.querySelector('svg'); if (i) i.outerHTML = NI('check', 14); b.title = 'Ya abierto: pulsa para volver a abrirlo'; });
     if (act === 'open') document.querySelectorAll('.cp-taskbar__mt--liopen').forEach(b => { b.classList.add('is-done'); const o = b.querySelector('.cp-taskbar__open'); if (o) o.innerHTML = NI('check', 12) + 'Abierto'; b.title = 'Ya abierto: pulsa para abrirlo otra vez'; });
   }
   function _cpTaskBar(cid) {
@@ -31135,6 +31221,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     // de Nova con el mensaje ya puesto, para escribir sin salir del sistema.
     else if (st.canal === 'whatsapp' && wa) chanPrimary = `<a class="cp-ch cp-ch--primary" href="https://wa.me/${wa}" target="_blank" rel="noopener" title="Abre WhatsApp para llamar">${NI('phone')}<span>Llamar WhatsApp</span></a><button class="cp-ch cp-ch--primary" onclick="LeadManagerModule.openWaFor(${cid},'${waPrefillJs}')" title="Abre el WhatsApp de Nova con el mensaje ya puesto">${NI('whatsapp')}<span>WhatsApp</span></button>`;
     else if (st.canal === 'call' && _tel) chanPrimary = `<a class="cp-ch cp-ch--primary" href="tel:${esc(_tel.replace(/\s/g, ''))}" onclick="return LeadManagerModule.telClick(${c.id})" title="Llamar ${esc(_tel)}">${NI('phone')}<span>Llamar</span></a>`;
+    else if (st.canal === 'linkedin') chanPrimary = _cpLiButtons(cid, st);
     const chanIcons = [];
     if (wa && st.canal !== 'whatsapp') chanIcons.push(`<button class="cp-ch cp-ch--ic" onclick="LeadManagerModule.openWaFor(${cid},'${waPrefillJs}')" title="WhatsApp — ${esc(_tel)}">${NI('whatsapp')}</button>`);
     if (_tel && st.canal !== 'call') chanIcons.push(`<a class="cp-ch cp-ch--ic" href="tel:${esc(_tel.replace(/\s/g, ''))}" title="Llamar — ${esc(_tel)}">${NI('phone')}</a>`);
@@ -31157,17 +31244,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         ${ccMail ? `<span class="cp-taskbar__mt cp-taskbar__mt--cc" title="El cliente pidió ir en copia"><span class="cp-taskbar__subj-l">CC</span><span class="cp-taskbar__mt-v">${esc(ccMail)}</span>${_copyBtn(ccMail, 'CC copiado')}</span>` : ''}
         ${fromMail ? `<span class="cp-taskbar__mt cp-taskbar__mt--from" title="Envía desde este buzón del cliente"><span class="cp-taskbar__subj-l">De</span><span class="cp-taskbar__mt-v">${esc(fromMail)}</span>${_copyBtn(fromMail, 'Buzón copiado')}</span>` : ''}
       </div>` : ''}
-      ${st.canal === 'linkedin' ? (() => {
-        // Tres accesos juntos, siempre en el mismo sitio: LinkedIn, Sales Navigator y Actividad reciente. Se abren en la ventana del costado.
-        const li = c.linkedin, sn = c.linkedin_sales_nav, done = _cpFlag('open');
-        const IN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>';
-        const SN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16 8 14 14 8 16 10 10 16 8"/></svg>';
-        const ACT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
-        const btn = (url, kind, ico, lbl, miss) => url
-          ? `<button type="button" class="cp-li-ico" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${kind}')" title="Abrir ${lbl} al costado">${ico}<span>${lbl}</span></button>`
-          : `<span class="cp-li-ico cp-li-ico--off" title="${miss}">${ico}<span>${lbl}</span></span>`;
-        return `<div class="cp-taskbar__mailto cp-li-row">${btn(li, 'li', IN, 'LinkedIn', 'Este contacto no tiene URL de LinkedIn en su ficha')}${btn(sn, 'sn', SN, 'Sales Navigator', 'Este contacto no tiene URL de Sales Navigator en su ficha')}${btn(_liActividad(li), 'act', ACT, 'Actividad reciente', 'Hace falta la URL de perfil de LinkedIn (linkedin.com/in/…) en su ficha')}${done ? `<span class="cp-li-done">${NI('check', 12)} Abierto</span>` : ''}</div>`;
-      })() : ''}
+      ${st.canal === 'linkedin' ? _cpLiFalta(cid) : ''}
       ${(st.canal === 'email' || _isInmailStep(st)) && subject ? `<div class="cp-taskbar__subj"><span class="cp-taskbar__subj-l">${st.canal === 'email' ? 'Asunto' : 'Título'}</span><span class="cp-taskbar__subj-v">${esc(subject)}</span>${/^re\s*:/i.test(subject) ? `<span class="lm-vb" style="background:#FEF3C7;color:#B45309" title="Follow-up: usa Re: del primer email para simular el hilo">Re:</span>` : ''}<button class="seqdo-copy seqdo-copy--xs${_cpFlag('subj') ? ' is-done' : ''}" data-act="subj" onclick="LeadManagerModule.seqDoCopySubject()" title="Copiar el asunto">${_cpFlag('subj') ? NI('check', 13) : NI('copy')}</button></div>` : ''}
       ${_isContentStep(st.canal, st.accion) ? (() => {
         const dias = parseInt(st.post_dias) || 0;
@@ -31182,6 +31259,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         ? _cpCmtHtml(cid, st, seqId)
         : hasMsg
         ? `<div class="cp-taskbar__tpl">${_seqMissBanner(_seqDoMissing)}<div class="seqdo-tpl-hd"><span>Mensaje${vtag}</span><span style="display:flex;gap:6px"><button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.openAiDrafts(${cid},${seqId})">${NI('sparkles')} IA</button><button class="seqdo-copy seqdo-copy--xs${_cpFlag('copy') ? ' is-done' : ''}" data-act="copy" onclick="LeadManagerModule.seqDoCopy()">${_cpFlag('copy') ? NI('check', 13) + ' Copiado' : NI('copy') + ' Copiar'}</button></span></div><div class="seqdo-tpl seqdo-tpl--slim">${disp}</div></div>`
+        : st.canal === 'linkedin' && _LI_GUIA[st.accion]
+        ? `<div class="cp-cmt__crit">${_LI_GUIA[st.accion]}</div>`
         : `<div class="cp-taskbar__notpl">Este paso no tiene mensaje. <a href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Añádelo</a> con variables — o <a href="#" onclick="LeadManagerModule.openAiDrafts(${cid},${seqId});return false;">✨ escríbelo con IA</a>.</div>`}
       <div class="cp-taskbar__foot">
         ${chanHtml}
@@ -31193,6 +31272,54 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         <button class="btn btn--primary btn--sm" id="seqdo-done" onclick="LeadManagerModule.seqDoDone()">✓ Hecha → siguiente</button>
       </div>
     </div>`;
+  }
+  // ── Tarea de LinkedIn: UN botón principal, en el sitio de los demás canales, que lleva justo a donde se hace la acción del paso ──
+  const _LI_ICO = {
+    li: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>',
+    sn: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16 8 14 14 8 16 10 10 16 8"/></svg>',
+    act: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  };
+  function _liDestino(accion, u) {
+    const op = (kind, label) => ({ kind, label });
+    if (accion === 'comentario' || accion === 'like') return u.act ? op('act', 'Ver sus publicaciones') : u.nav ? op('sn', 'Abrir en Sales Navigator') : u.perfil ? op('li', 'Abrir su perfil') : null;
+    if (accion === 'inmail') return u.nav ? op('sn', 'Escribir en Sales Navigator') : u.perfil ? op('li', 'Abrir su perfil') : null;
+    const V = { visita: 'Visitar su perfil', invite: 'Abrir perfil e invitar', invite_nota: 'Abrir perfil e invitar', follow: 'Abrir perfil y seguir', mensaje: 'Abrir perfil y escribir' };
+    return u.perfil ? op('li', V[accion] || 'Abrir su perfil') : u.nav ? op('sn', accion === 'visita' ? 'Visitar en Sales Navigator' : 'Abrir en Sales Navigator') : null;
+  }
+  function _cpLiButtons(cid, st) {
+    const u = _liUrls(_contacts.find(x => x.id === cid)), d = _liDestino(st.accion, u), done = _cpFlag('open');
+    const URL_ = { li: u.perfil, sn: u.nav, act: u.act }, NOM = { li: 'su perfil', sn: 'Sales Navigator', act: 'su actividad reciente' };
+    const FALTA = { li: 'Sin perfil público en su ficha', sn: 'Sin URL de Sales Navigator en su ficha', act: 'Para la actividad hace falta su perfil público (linkedin.com/in/…)' };
+    const main = d
+      ? `<button type="button" class="cp-ch cp-ch--li${done ? ' is-done' : ''}" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${d.kind}')" title="${done ? 'Ya abierto: pulsa para volver a abrirlo' : 'Abre ' + NOM[d.kind] + ' al costado'}">${done ? NI('check', 14) : _LI_ICO[d.kind]}<span>${d.label}</span></button>`
+      : `<span class="cp-ch cp-ch--li is-falta" title="Añade su URL de LinkedIn en la ficha">${_LI_ICO.li}<span>Sin LinkedIn en su ficha</span></span>`;
+    const otros = ['li', 'act', 'sn'].filter(k => !d || k !== d.kind).map(k => URL_[k]
+      ? `<button type="button" class="cp-ch cp-ch--ic cp-ch--lisec" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${k}')" title="Abrir ${NOM[k]}" aria-label="Abrir ${NOM[k]}">${_LI_ICO[k]}</button>`
+      : `<span class="cp-ch cp-ch--ic cp-ch--lisec is-falta" title="${FALTA[k]}">${_LI_ICO[k]}</span>`).join('');
+    return main + `<span class="cp-ch-grp">${otros}</span>`;
+  }
+  const _LI_GUIA = {
+    visita: 'Abre su <b>perfil</b> (no solo su actividad) y recórrelo un momento. Le saldrás en «Quién vio tu perfil» si tu visibilidad está en <b>Nombre y titular</b>; LinkedIn y Sales Navigator tienen cada uno su ajuste.',
+    follow: 'Abre su perfil y pulsa <b>Seguir</b> (a veces está dentro de «Más»).',
+    like: 'Abre sus publicaciones y reacciona a una reciente.',
+    invite: 'Abre su perfil y envía la invitación <b>sin nota</b>.',
+  };
+  // Fichas que solo tienen Sales Navigator: se puede completar el perfil público sin salir de la tarea.
+  function _cpLiFalta(cid) {
+    const u = _liUrls(_contacts.find(x => x.id === cid));
+    if (u.perfil) return '';
+    return `<div class="cp-li-pub"><span>Su ficha no tiene el <b>perfil público</b>${u.nav ? ' (en Sales Navigator suele estar en el menú «···» de su ficha)' : ''}.</span>
+      <input class="form-input" id="cp-li-pub" placeholder="https://www.linkedin.com/in/…"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cpSaveLiPub(${cid})">Guardar</button></div>`;
+  }
+  async function cpSaveLiPub(cid) {
+    const url = ($('cp-li-pub')?.value || '').trim(); if (!url) { $('cp-li-pub')?.focus(); return; }
+    try {
+      const r = await apiFetch(`${API}/lm/contacts/${cid}/linkedin-publico`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'No se pudo guardar');
+      const c = _contacts.find(x => x.id === cid); if (c) { c.linkedin = d.linkedin; c.linkedin_sales_nav = d.linkedin_sales_nav; }
+      showBanner('✓ Perfil público guardado en su ficha', 'success');
+      openContactPage(cid, { seqId: _cpTaskCtx && _cpTaskCtx.seqId });
+    } catch (e) { showBanner(e.message, 'error'); }
   }
   // Botón «Ya aceptó mi conexión» en las tareas de LinkedIn: registra la aceptación (métricas, en tiempo real) y, si la secuencia
   // tiene una ruta para quien acepta (mensaje en vez de InMail), la tarea se adapta al instante sin recargar.
@@ -40982,6 +41109,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         ${fld('obc-li-cargo', 'Cargo en su perfil', c?.li_cargo, 'Ej. Director de Operaciones')}
         ${fld('obc-li-empresa', 'Empresa', c?.li_empresa, 'Ej. Tent Softlaft')}
         ${fld('obc-li-quehace', 'A qué se dedica la empresa (una línea)', c?.li_que_hace, 'Ej. Software de planificación de rutas y flota para distribuidoras', true)}
+        ${fld('obc-li-estilo', 'Cómo comenta (su voz)', c?.li_estilo, 'Ej. Frases cortas y cercanas; suele cerrar con una pregunta', true)}
         <span class="seq-drip-hint fin-pi-full">Canal, mercado, ICP y notas se definen por campaña y por secuencia (cada secuencia puede atacar un segmento distinto) — edítalos ahí y saldrán en el informe PDF.</span>
       </div>
       <div class="fin-pi-box__ft">
@@ -41001,8 +41129,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   // Reordena el formulario del cliente en secciones y filas como «Ajustes de la cuenta» de lemlist (los mismos campos y ids)
   function _obcLemlistRows(m) {
     const form = m.querySelector('.fin-pi-form'); if (!form) return;
-    const D = { 'obc-nombre': 'El nombre con el que se identifica al cliente en Nova.', 'obc-estado': 'Pausar o cerrar al cliente también pausa o cierra sus campañas y secuencias.', 'obc-responsable': 'Miembro del equipo a cargo de este cliente.', 'obc-abrev': 'Se usa en los códigos de campaña (ej. GRE). Se genera sola si la dejas vacía.', 'obc-website': 'Sitio web del cliente.', 'obc-tz': 'Define su horario laboral (8–17 h) para enviarle los avisos de seguimiento. Ej. Asia/Kolkata = India.', 'obc-proxima': 'Lo siguiente que hay que hacer con este cliente.', 'obc-from': 'Dirección desde la que se envían los emails (De).', 'obc-cc': 'Recibe copia de los emails que se envían a nombre del cliente.', 'obc-li-cargo': 'Su cargo en su perfil de LinkedIn.', 'obc-li-empresa': 'La empresa que figura en su perfil.', 'obc-li-quehace': 'Una línea sobre qué hace la empresa. Ayuda a la IA a sonar como esa persona.' };
-    const T = { 'obc-nombre': 'Nombre del cliente', 'obc-abrev': 'Abreviatura', 'obc-from': 'Buzón de envío', 'obc-cc': 'CC en emails', 'obc-li-quehace': 'A qué se dedica la empresa' };
+    const D = { 'obc-nombre': 'El nombre con el que se identifica al cliente en Nova.', 'obc-estado': 'Pausar o cerrar al cliente también pausa o cierra sus campañas y secuencias.', 'obc-responsable': 'Miembro del equipo a cargo de este cliente.', 'obc-abrev': 'Se usa en los códigos de campaña (ej. GRE). Se genera sola si la dejas vacía.', 'obc-website': 'Sitio web del cliente.', 'obc-tz': 'Define su horario laboral (8–17 h) para enviarle los avisos de seguimiento. Ej. Asia/Kolkata = India.', 'obc-proxima': 'Lo siguiente que hay que hacer con este cliente.', 'obc-from': 'Dirección desde la que se envían los emails (De).', 'obc-cc': 'Recibe copia de los emails que se envían a nombre del cliente.', 'obc-li-cargo': 'Su cargo en su perfil de LinkedIn.', 'obc-li-empresa': 'La empresa que figura en su perfil.', 'obc-li-quehace': 'Una línea sobre qué hace la empresa. Ayuda a la IA a sonar como esa persona.', 'obc-li-estilo': 'Cómo escribe sus comentarios: la IA lo respeta.' };
+    const T = { 'obc-nombre': 'Nombre del cliente', 'obc-abrev': 'Abreviatura', 'obc-from': 'Buzón de envío', 'obc-cc': 'CC en emails', 'obc-li-quehace': 'A qué se dedica la empresa', 'obc-li-estilo': 'Su voz al comentar' };
     const rows = {};
     form.querySelectorAll('label.fin-cfg-field').forEach(l => {
       const ctl = l.querySelector('input,select'); if (!ctl) return;
@@ -41019,7 +41147,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const team = form.querySelector('#obc-team'); if (team) team.removeAttribute('style');
     const g1 = sec('gen', 'Información del cliente', ['obc-nombre', 'obc-estado', 'obc-responsable', 'obc-abrev', 'obc-website', 'obc-tz', 'obc-proxima']);
     const g2 = sec('gen', 'Correo', ['obc-from', 'obc-cc']);
-    const l1 = sec('li', 'Perfil de LinkedIn desde el que se comenta e invita', ['obc-li-cargo', 'obc-li-empresa', 'obc-li-quehace']);
+    const l1 = sec('li', 'Perfil de LinkedIn desde el que se comenta e invita', ['obc-li-cargo', 'obc-li-empresa', 'obc-li-quehace', 'obc-li-estilo']);
     const lp = document.createElement('p'); lp.className = 'lim2-sub'; lp.textContent = 'Cada cliente tiene su propio LinkedIn personal. La IA de comentarios lo usa para saber quién escribe; no aparece en el texto del comentario.'; l1.insertBefore(lp, l1.children[1]);
     const t1 = document.createElement('div'); t1.className = 'lim2-fsec'; t1.dataset.sec = 'team'; t1.innerHTML = '<h4 class="lim2-h4">Equipo y acceso</h4>'; const tc = document.createElement('div'); tc.className = 'lim2-card'; if (team) tc.appendChild(team); t1.appendChild(tc);
     form.innerHTML = ''; [g1, g2, l1, t1].forEach(x => form.appendChild(x));
@@ -41059,6 +41187,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       li_cargo: $('obc-li-cargo')?.value.trim() || '',
       li_empresa: $('obc-li-empresa')?.value.trim() || '',
       li_que_hace: $('obc-li-quehace')?.value.trim() || '',
+      li_estilo: $('obc-li-estilo') ? $('obc-li-estilo').value.trim() : undefined,
     };
     const btn = $('obc-save'); if (btn) btn.disabled = true;
     // Pausar o cerrar al cliente arrastra a sus campañas y secuencias: antes se muestra el impacto y se pide DOBLE confirmación.
@@ -46318,7 +46447,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
     rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
-    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, seqDoNoActivity,
+    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, cmtKeep, cmtResp, cmtSaveVoz, cpSaveLiPub, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,
     seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,

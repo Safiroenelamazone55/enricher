@@ -265,7 +265,7 @@ async function promptComentario(pool, userId, { contactId, sequenceId, clienteId
            k.contact_priority, k.buyer_role, k.outbound_client_id, co.nombre AS company_nombre, co.industria, co.tamano, co.website,
            co.descripcion, co.tecnologias, co.funding, co.pais AS company_pais
       FROM lm_contacts k LEFT JOIN lm_companies co ON co.id = k.company_id WHERE k.id=$1 AND k.user_id=$2`, [contactId, userId]));
-  const { rows: [yo] } = await pool.query(`SELECT li_cargo, li_empresa, li_que_hace, nombre FROM outbound_clients
+  const { rows: [yo] } = await pool.query(`SELECT li_cargo, li_empresa, li_que_hace, li_estilo, nombre FROM outbound_clients
      WHERE user_id=$1 AND id = COALESCE($2::int, $3::int, (SELECT outbound_client_id FROM sequences WHERE id=$4))`, [userId, clienteId || null, (c && c.outbound_client_id) || null, sequenceId || null]);
   // La instrucción del paso puede traer variables ({{nombre}}, {% if %}): se rellenan con los datos del contacto.
   if (c && /\{[{%]/.test(prompt || '')) {
@@ -273,7 +273,8 @@ async function promptComentario(pool, userId, { contactId, sequenceId, clienteId
     prompt = se.renderTemplate(prompt, await se.attachCustom(pool, { ...c, contact_id: c.id, user_id: userId }, userId));
   }
   const autor = c ? _contactFacts(c) : [nombre && 'Nombre: ' + nombre, titular && 'Titular: ' + titular].filter(Boolean).join('\n');
-  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
+  const previos = await _comentariosPrevios(pool, userId, c && c.id);
+  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
 }
 
 async function generateComment(pool, userId, { contactId, stepId, sequenceId, prompt, post, identidadIncluida, respuesta, estilo }) {
@@ -300,13 +301,14 @@ async function generateComment(pool, userId, { contactId, stepId, sequenceId, pr
   // tiene el suyo, así que la identidad se configura una vez en su ficha y no se repite en
   // cada paso. Se busca por el cliente del contacto y, si no lo tiene, por el de la secuencia.
   const { rows: [yo] } = await pool.query(`
-    SELECT li_cargo, li_empresa, li_que_hace, nombre FROM outbound_clients
+    SELECT li_cargo, li_empresa, li_que_hace, li_estilo, nombre FROM outbound_clients
      WHERE user_id=$1 AND id = COALESCE($2::int, (SELECT outbound_client_id FROM sequences WHERE id=$3))
   `, [userId, c.outbound_client_id || null, sequenceId || null]);
 
   const tier  = _autoTier(c);
   const model = tier === 'alto' ? (cfg.model_high || MODEL_HIGH) : (cfg.model_volume || MODEL_VOLUME);
-  const r = await _callComment(model, cfg, c, identidadIncluida ? null : yo, prompt, texto, identidadIncluida, respuesta, estilo);
+  const memoria = { voz: yo && yo.li_estilo, previos: await _comentariosPrevios(pool, userId, c.id) };
+  const r = await _callComment(model, cfg, c, identidadIncluida ? null : yo, prompt, texto, identidadIncluida, respuesta, estilo, memoria);
 
   const rate = RATES[r.servedModel] || RATES[model] || { in: 1, out: 5 };
   const cost = (r.inputTokens * rate.in + r.outputTokens * rate.out) / 1e6;
@@ -320,7 +322,7 @@ async function generateComment(pool, userId, { contactId, stepId, sequenceId, pr
   `, [userId, contactId, stepId || null, sequenceId || null, tier, r.servedModel || model,
       r.comentario, r.inputTokens, r.outputTokens, cost]);
 
-  return { id: row.id, comentario: r.comentario, idioma: r.idioma, traduccion_es: r.traduccion,
+  return { id: row.id, comentario: r.comentario, idioma: r.idioma, traduccion_es: r.traduccion, opciones: r.opciones,
            sin_identidad: !(yo && (yo.li_cargo || yo.li_empresa)),
            model: r.servedModel || model, cost_usd: cost,
            spent_month: cfg.spent_month + cost, monthly_budget_usd: Number(cfg.monthly_budget_usd) };
@@ -393,32 +395,49 @@ const TONOS = {
   directo: 'Directo y sobrio, sin adornos.',
   humor: 'Con un toque de humor ligero y respetuoso; nunca sarcasmo ni bromas sobre la persona.',
 };
+const LARGOS = { corto: 'Muy corto: una sola frase de 12 palabras como máximo.', desarrollado: 'Dos o tres frases (55 palabras como máximo), sin convertirlo en un ensayo.' };
+const EMOJIS = { uno: 'Puedes usar un emoji como mucho, solo si sale natural.' };
 function _bloqueEstilo(estilo) {
-  const e = estilo && ENFOQUES[estilo.enfoque], t = estilo && TONOS[estilo.tono];
-  if (!e && !t) return '';
-  return 'ELEGIDO PARA ESTE COMENTARIO (si la instrucción de arriba dice otra cosa, manda esto):\n' + [e && '· Enfoque: ' + e, t && '· Tono: ' + t].filter(Boolean).join('\n') + '\n\n';
+  const x = estilo || {};
+  const lin = [['Enfoque', ENFOQUES[x.enfoque]], ['Tono', TONOS[x.tono]], ['Largo', LARGOS[x.largo]], ['Emojis', EMOJIS[x.emoji]]].filter(([, v]) => v).map(([k, v]) => '· ' + k + ': ' + v);
+  return lin.length ? 'ELEGIDO PARA ESTE COMENTARIO (si la instrucción de arriba dice otra cosa, manda esto):\n' + lin.join('\n') + '\n\n' : '';
+}
+const _numOpciones = estilo => (estilo && Number(estilo.opciones) === 3) ? 3 : 1;
+// «Mi voz» del cliente y lo que ya le comenté a esta persona (para no repetirme).
+function _bloqueMemoria({ voz, previos }) {
+  const v = String(voz || '').trim().slice(0, 1500);
+  return (v ? 'MI FORMA DE ESCRIBIR (respétala en este comentario):\n' + v + '\n\n' : '') +
+    (previos && previos.length ? 'COMENTARIOS QUE YA LE DEJÉ A ESTA PERSONA (no repitas su arranque, su idea ni su estructura):\n' + previos.map(p => '· ' + p).join('\n') + '\n\n' : '');
+}
+async function _comentariosPrevios(pool, userId, contactId) {
+  if (!contactId) return [];
+  const { rows } = await pool.query(`SELECT nota FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' AND fecha::date < CURRENT_DATE ORDER BY fecha DESC LIMIT 4`, [userId, contactId]);
+  return rows.map(r => String(r.nota || '').replace(/^.*?Comentario en LinkedIn:\s*/, '').replace(/\s+/g, ' ').slice(0, 300)).filter(Boolean);
 }
 // Cuerpo de la petición (instrucción + persona + publicación), igual para la IA de Nova y para copiar en otra.
-function _pedidoComentario({ prompt, autor, post, respuesta, estilo }) {
+function _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz, previos }) {
   const instr = `INSTRUCCIÓN PARA ESTE COMENTARIO:\n${String(prompt || '').trim() || '(sin instrucción específica: comenta de forma natural y relevante)'}\n\n`;
   const pub = String(post || '').trim().slice(0, 8000), r = limpiaRespuesta(respuesta);
-  if (!r) return instr + _bloqueEstilo(estilo) + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
-  return instr + `${MODO_RESPUESTA}\n\n` + _bloqueEstilo(estilo) + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
+  if (!r) return instr + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
+  return instr + `${MODO_RESPUESTA}\n\n` + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
     `PUBLICACIÓN (solo contexto${r.autor_post ? '; la escribió ' + r.autor_post : ''}):\n"""\n${pub || '(no tengo su texto: no inventes qué dice ni qué muestra)'}\n"""\n\n` +
     `SU COMENTARIO (al que respondo):\n"""\n${r.comentario}\n"""\n\n`;
 }
 
 // Instrucción completa para pegar en cualquier IA (ChatGPT, Claude, Gemini…): sin API ni costo.
-function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo }) {
-  const yoBloque = _bloqueYo(yo, identidadIncluida);
-  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta, estilo }) +
+function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos }) {
+  const yoBloque = _bloqueYo(yo, identidadIncluida), propio = /\bSALIDA\b/.test(prompt || '');
+  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz: yo && yo.li_estilo, previos }) +
     // Si la instrucción del paso ya define su formato de salida, manda el suyo (no se le añade otro que lo contradiga).
-    (/\bSALIDA\b/.test(prompt || '') ? 'Responde ahora con el comentario.'
+    // Si se piden 3 opciones, ese formato sí manda: es el que Nova sabe separar en tarjetas.
+    (_numOpciones(estilo) === 3
+      ? (propio ? 'FORMATO DE SALIDA (sustituye al de la instrucción de arriba): ' : '') + 'Devuélveme 3 opciones distintas entre sí (cambia el ángulo y el arranque), numeradas «1)», «2)» y «3)», sin comillas ni explicaciones. Si no están en español, debajo de cada una añade una línea que empiece por «ES:» con su traducción.'
+      : propio ? 'Responde ahora con el comentario.'
       : 'Devuélveme SOLO el comentario listo para pegar: sin comillas, sin explicaciones y sin varias opciones. ' +
         'Si no está en español, añade debajo una línea «--- no publicar ---» y su traducción al español.');
 }
 
-async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida, respuesta, estilo) {
+async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida, respuesta, estilo, memoria) {
   let Anthropic;
   try { Anthropic = require('@anthropic-ai/sdk'); }
   catch { throw new Error('Falta @anthropic-ai/sdk (npm install en backend)'); }
@@ -427,10 +446,11 @@ async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncl
 
   // El idioma del comentario SIEMPRE lo manda la publicación (el ajuste global de idioma no aplica aquí).
   // La traducción al español va aparte, solo para revisarla.
+  const tres = _numOpciones(estilo) === 3;
   const system =
     `${REGLAS_COMENTARIO}\n\n` +
     `Devuelve ÚNICAMENTE un objeto JSON válido, sin fences ni texto alrededor, con esta forma exacta:\n` +
-    `{"comentario": "...", "idioma": "es", "traduccion_es": ""}\n` +
+    (tres ? `{"idioma": "es", "opciones": [{"comentario": "...", "traduccion_es": ""}]}\n· opciones: exactamente 3, distintas entre sí (cambia el ángulo y el arranque).\n` : `{"comentario": "...", "idioma": "es", "traduccion_es": ""}\n`) +
     `· comentario: el texto listo para pegar, en el idioma de la publicación, sin comillas alrededor.\n` +
     `· idioma: código ISO de dos letras del idioma en el que escribiste el comentario.\n` +
     `· traduccion_es: si ese idioma NO es español, la traducción al español del comentario ` +
@@ -439,11 +459,11 @@ async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncl
   const yoBloque = _bloqueYo(yo, identidadIncluida);
 
   const user =
-    (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor: _contactFacts(contact), post, respuesta, estilo }) +
-    `Escribe el comentario listo para pegar. El formato de salida es SIEMPRE el JSON indicado al principio, aunque la instrucción pida otro.`;
+    (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor: _contactFacts(contact), post, respuesta, estilo, ...(memoria || {}) }) +
+    `${tres ? 'Escribe las 3 opciones listas para pegar.' : 'Escribe el comentario listo para pegar.'} El formato de salida es SIEMPRE el JSON indicado al principio, aunque la instrucción pida otro.`;
 
   const isFable = (model === 'claude-fable-5' || model === 'claude-mythos-5');
-  const req = { model, max_tokens: 1000, system, messages: [{ role: 'user', content: user }] };
+  const req = { model, max_tokens: tres ? 1800 : 1000, system, messages: [{ role: 'user', content: user }] };
   if (isFable) {
     // Fable 5: thinking siempre on (omitir el parámetro), effort en output_config,
     // y refusal fallbacks a Opus 4.8 por defecto (opt-in).
@@ -465,14 +485,19 @@ async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncl
   const lang = String(p.idioma || '').trim().toLowerCase().slice(0, 5);
 
   // Si la instrucción del paso pide su propio formato (comentario + «Español:») y el modelo la sigue, la traducción no puede quedar dentro de lo que se copia.
-  const [cuerpo, ...resto] = String(p.comentario || '').trim().split(/\n[ \t>*]*(?:-{3}\s*no publicar\s*-{3}|(?:2\)\s*)?(?:copia en )?español\s*:)/i);
-  const aparte = limpia(resto.join(' '));
+  // Solo tiene sentido devolver traducción si el comentario NO está en español.
+  const uno = o => {
+    const [cuerpo, ...resto] = String((o && o.comentario) || '').trim().split(/\n[ \t>*]*(?:-{3}\s*no publicar\s*-{3}|(?:2\)\s*)?(?:copia en )?español\s*:)/i);
+    return { comentario: limpia(cuerpo.replace(/^1\)\s*/, '')).slice(0, 1500), traduccion: lang.startsWith('es') ? '' : (limpia(o && o.traduccion_es) || limpia(resto.join(' '))).slice(0, 1500) };
+  };
+  const opciones = (Array.isArray(p.opciones) ? p.opciones : [p]).map(uno).filter(o => o.comentario).slice(0, 3);
+  const primera = opciones[0] || uno({ comentario: texto });
 
   return {
-    comentario: limpia(cuerpo.replace(/^1\)\s*/, '')).slice(0, 1500),
+    comentario: primera.comentario,
     idioma: lang,
-    // Solo tiene sentido devolver traducción si el comentario NO está en español.
-    traduccion: lang.startsWith('es') ? '' : (limpia(p.traduccion_es) || aparte).slice(0, 1500),
+    traduccion: primera.traduccion,
+    opciones: opciones.length > 1 ? opciones : [],
     inputTokens: u.in, outputTokens: u.out, servedModel: resp.model || model,
   };
 }

@@ -1174,6 +1174,20 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       res.json({ ...r, secuencia: paso ? paso.seq_nombre : '', en_nova: !!k });
     } catch (e) { console.error('[li] instruccion', e.message); res.json({ error: 'No se pudo armar la instrucción' }); }
   });
+  // Comentario copiado desde FLOW: queda en el historial del contacto (uno por contacto y día), igual que desde la tarea de Nova.
+  app.post('/api/li/ext/comentario/log', liAuth, async (req, res) => {
+    try {
+      const a = req.liAcc, b = req.body || {}, slug = slugLimpio(b.slug), texto = String(b.comentario || '').trim().slice(0, 2000);
+      if (!texto) return res.json({ error: 'Falta el comentario' });
+      const f = slug ? await fichaContacto(a.user_id, slug) : null, k = f && f.contacto;
+      if (!k) return res.json({ ok: true, en_nova: false });
+      const nota = '💬 Comentario en LinkedIn: ' + texto;
+      const { rows: [prev] } = await pool.query(`SELECT id FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' AND fecha::date = CURRENT_DATE ORDER BY id DESC LIMIT 1`, [a.user_id, k.id]);
+      if (prev) await pool.query(`UPDATE activities SET nota=$1, fecha=NOW() WHERE id=$2`, [nota, prev.id]);
+      else await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'comentario_li','linkedin',$4,NOW(),'hecha')`, [a.user_id, k.id, k.outbound_client_id || null, nota]);
+      res.json({ ok: true, en_nova: true });
+    } catch (e) { console.error('[li] comentario/log', e.message); res.json({ error: 'No se pudo registrar' }); }
+  });
   // «Guardar contacto»: lo crea en Nova (cliente = el de esta cuenta de LinkedIn). Si ya existía, devuelve el que hay (nunca duplica).
   app.post('/api/li/ext/prospecto/guardar', liAuth, async (req, res) => {
     try {
