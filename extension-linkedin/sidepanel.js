@@ -278,12 +278,11 @@ $('toggle').onclick = async () => {
   pintarVinculada();
 };
 $('swon').onchange = () => $('toggle').onclick();
-// Se abre como desplegable ancho desde el icono (como lemlist); «Panel lateral» la deja fija a un costado si la prefieres
-if (/[?&]p=2/.test(location.search)) document.body.classList.add('emb');   // dentro del lanzador flotante de LinkedIn
-if (/[?&]p=1/.test(location.search)) {
-  document.body.classList.add('pop'); $('lateral').hidden = false;
-  $('lateral').onclick = async () => { try { const w = await chrome.windows.getCurrent(); await chrome.sidePanel.open({ windowId: w.id }); window.close(); } catch (e) { $('lateral').textContent = 'No disponible'; } };
-}
+// FLOW vive en el panel lateral de Chrome. El muñeco flotante lo abre y, si ya estaba abierto, lo cierra.
+const _abierto = Date.now();
+let _ventana = 0;
+chrome.windows.getCurrent().then(w => { _ventana = w.id; refrescarPerfil(); }).catch(() => {});
+chrome.runtime.onMessage.addListener(m => { if (m && m.cmd === 'flow_lanzador' && m.windowId === _ventana && Date.now() - _abierto > 1500) window.close(); });
 $('probar').onclick = async () => { $('probar').disabled = true; await msg('probar'); $('probar').disabled = false; pintarVinculada(); };
 $('now').onclick = () => chrome.runtime.sendMessage({ cmd: 'tick' }, () => pintarVinculada());
 chrome.storage.onChanged.addListener(() => pintar());
@@ -321,7 +320,7 @@ $('h-mas').onclick = () => popup('m', [
   { t: '¿Cómo hacerlo?', ico: IC.bulb, f: () => { $('pag-how').hidden = false; } },
   { t: 'Ajustes', ico: IC.gear, f: () => abrirAjustes() },
   { t: 'Cerrar sesión', ico: IC.out, cls: 'danger', f: () => { $('cf').hidden = false; } }]);
-const cerrarPanel = () => { if (document.body.classList.contains('emb')) { try { parent.postMessage({ flowCerrar: true }, '*'); } catch (_) {} } else window.close(); };
+const cerrarPanel = () => window.close();
 $('h-x').onclick = cerrarPanel;
 
 // ── Ajustes (como la página de ajustes de lemlist) ──
@@ -372,23 +371,56 @@ document.querySelectorAll('.at').forEach(b => { b.onclick = () => { const a = b.
 let perfilActual = { hayPerfil: false };
 let pro = null, _proSig = '', _proBusy = false;
 const iniciales = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-const proFirma = () => JSON.stringify([perfilActual.actividad, perfilActual.slug, perfilActual.nombre, perfilActual.titular, perfilActual.empresa, pro && pro.contacto && [pro.contacto.id, pro.contacto.email, pro.contacto.email_status, pro.contacto.telefono], pro && (pro.inscrito || []).map(i => i.id + i.estado), pro && pro.error]);
+const proFirma = () => JSON.stringify([pro && (pro.posibles || []).map(x => x.id), perfilActual.actividad, perfilActual.slug, perfilActual.nombre, perfilActual.titular, perfilActual.empresa, pro && pro.contacto && [pro.contacto.id, pro.contacto.email, pro.contacto.email_status, pro.contacto.telefono], pro && (pro.inscrito || []).map(i => i.id + i.estado), pro && pro.error]);
+// Con qué datos reconoce Nova a la persona abierta (perfil público o Sales Navigator)
+function quien() {
+  const p = perfilActual, c = pro && pro.contacto;
+  const contacto = c ? c.id : (_alias && _alias.slug === p.slug ? _alias.id : 0);
+  return { slug: p.sales ? '' : p.slug, miembro: p.sales ? p.salesId : (p.miembro || ''), sales_url: p.salesUrl || '', contact_id: contacto || 0, nombre: p.nombre, empresa: p.empresa || '' };
+}
+const pedirPro = () => msg('prospecto', quien());
+let _alias = null, _ir = null, _cargaDesde = 0;   // _ir: de qué contacto venimos al pulsar «Ver sus publicaciones»
+const plano = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[,(|].*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function refrescarPerfil(forzar) {
   if (_proBusy) return; _proBusy = true;
   try {
     const { token } = await chrome.storage.local.get({ token: '' });
-    const p = await msg('perfil_leer');
+    const p = await msg('perfil_leer', { windowId: _ventana });
     const nuevo = !!(p && p.hayPerfil);
-    const cambio = nuevo && (!perfilActual.hayPerfil || perfilActual.slug !== p.slug);
+    // Mientras la página carga (misma persona) se conserva la ficha: el panel no parpadea ni pierde lo escrito
+    if (!nuevo && p && p.cargando && perfilActual.hayPerfil && (!p.slug || p.slug === perfilActual.slug)) {
+      _cargaDesde = _cargaDesde || Date.now(); if (Date.now() - _cargaDesde < 20000) return;
+    }
+    _cargaDesde = 0;
+    const cambio = nuevo && (!perfilActual.hayPerfil || perfilActual.slug !== p.slug || plano(perfilActual.nombre) !== plano(p.nombre));
+    if (nuevo && !cambio) for (const k of ['titular', 'empresa', 'ubicacion', 'grado', 'foto', 'miembro']) if (!p[k] && perfilActual[k]) p[k] = perfilActual[k];
+    // de Sales Navigator a su actividad pública es la misma persona: la cabecera conserva lo que ya se sabía
+    if (nuevo && cambio && p.actividad && _ir && plano(_ir.nombre) === plano(p.nombre) && perfilActual.hayPerfil) for (const k of ['titular', 'empresa', 'ubicacion', 'grado', 'foto']) if (!p[k]) p[k] = perfilActual[k] || '';
     perfilActual = nuevo ? p : { hayPerfil: false };
     $('t-pro').hidden = !(token && nuevo);
     if (!nuevo) { if (pestana === 'prospecto') mostrarPestana('estado'); pro = null; _proSig = ''; return; }
     if (cambio || forzar || !pro) {
-      if (cambio) { pro = null; _proSig = ''; _pm = { t: '', n: '' }; if (token) mostrarPestana('prospecto'); }
-      if (token) { const r = await msg('prospecto', { slug: p.slug }); pro = r && !r.error ? r : { contacto: null, inscrito: [], secuencias: [], error: (r && r.error) || 'sin respuesta' }; }
+      if (cambio) {
+        pro = null; _proSig = ''; _pm = { t: '', n: '' }; if (token) mostrarPestana('prospecto');
+        if (_ir && Date.now() - _ir.t < 90000 && plano(_ir.nombre) === plano(p.nombre)) _alias = { slug: p.slug, id: _ir.id };
+      }
+      if (token) { const r = await pedirPro(); pro = r && !r.error ? r : { contacto: null, inscrito: [], secuencias: [], error: (r && r.error) || 'sin respuesta' }; }
     }
     if (pestana === 'prospecto') { pintarProspecto(); await comRefrescar(); }
   } finally { _proBusy = false; }
+}
+async function verActividad(tipo) {
+  const p = perfilActual, c = pro && pro.contacto;
+  let slug = p.slug;
+  if (p.sales) slug = ((c && String(c.linkedin || '').match(/\/in\/([^/?#]+)/)) || [])[1] || (/^ACoA/.test(p.salesId) ? p.salesId : '');
+  if (!slug) return comNota('Para ver su actividad falta su perfil público: en Sales Navigator abre «···» → «View LinkedIn profile» y guárdalo en su ficha de Nova.', 'warn');
+  _ir = c ? { id: c.id, nombre: p.nombre, t: Date.now() } : null;
+  await msg('publicaciones_abrir', { slug, tipo, windowId: _ventana });
+}
+async function proVincular(id) {
+  const r = await msg('prospecto_vincular', { ...quien(), contact_id: id });
+  if (!r || r.error || !r.contacto) return proMsg((r && r.error) || 'No se pudo vincular', 'err');
+  pro = { ...pro, ...r, posibles: [] }; proMsg('Listo: desde ahora Nova reconoce esta persona en Sales Navigator.', 'ok'); _proSig = ''; pintarProspecto(); await comRefrescar();
 }
 function pintarProspecto() {
   const sig = proFirma(); if (sig === _proSig && $('pro-body').innerHTML) return; _proSig = sig;
@@ -411,6 +443,7 @@ function pintarProspecto() {
     '<div class="pf-sub">' + (p.titular ? '<div class="t">' + esc(p.titular) + '</div>' : '') + (p.empresa ? '<span class="pf-chip"><i>' + esc(iniciales(p.empresa)) + '</i><span>' + esc(p.empresa) + '</span></span>' : '') + '</div>' +
     (p.ubicacion ? '<div class="pf-loc">' + esc(p.ubicacion) + (p.grado ? ' · ' + esc(p.grado) : '') + '</div>' : '') +
     '<div class="pf-acts">' + btnCamp + '<button id="pf-save"' + (c ? ' class="hecho" disabled' : '') + '>' + (c ? IC.ok + 'Guardado en Nova' : IC.plus + 'Guardar contacto') + '</button></div>' +
+    (!c && pro && (pro.posibles || []).length ? '<div class="pf-pos"><b>¿Ya está en Nova?</b><p>Coincide el nombre, pero no pude confirmar la empresa. Revísalo antes de guardar para no duplicar.</p>' + pro.posibles.map(x => '<div class="pf-pos-f"><span><b>' + esc(x.nombre) + '</b><i>' + esc([x.empresa, x.cargo].filter(Boolean).join(' · ') || 'sin empresa') + '</i></span><button class="pf-es" data-id="' + x.id + '">Es esta persona</button></div>').join('') + '</div>' : '') +
     '<div id="pf-msg" class="pf-msg">' + htmlMsg() + '</div><div id="pf-pick"></div>' +
     (pro && pro.error ? '<div class="msg warn pf-msg">' + avico('warn') + '<div>No pude consultar a Nova (' + esc(pro.error) + '). Reintento solo.</div></div>' : '') +
     (ins.length > 1 || (ins.length && ins[0].estado !== 'activo') ? '<div class="pf-seq">' + ins.map(i => '<span class="' + (i.estado === 'activo' ? '' : 'p') + '" title="Paso ' + esc(i.paso) + '">' + esc(i.nombre) + (i.estado === 'activo' ? '' : ' · ' + esc(i.estado)) + '</span>').join('') + '</div>' : '') +
@@ -459,7 +492,7 @@ async function comRefrescar() {
   comAjusta();
   const escribiendo = document.activeElement && /^com-(txt|suyo|resp)$/.test(document.activeElement.id);
   if (!p.actividad || escribiendo) { comPintar(); return; }
-  const r = await msg('publicaciones_leer');
+  const r = await msg('publicaciones_leer', { windowId: _ventana });
   if (!r || !r.actividad || r.slug !== _com.slug) return;
   const n = (r.posts || []).length * 100 + (r.comentarios || []).length;
   if (_com.leido && n <= _comN && (comLista() || []).length) return;     // solo se repinta si al bajar en la página aparecen más
@@ -536,7 +569,7 @@ async function comUsar(i, b) {
   const nota = (t, n) => { const m = $('com-reg'); if (m) { m.className = 'pf-nota ' + n; m.textContent = t; } };
   if (!(await comPortapapeles(o.comentario))) return nota('No pude copiar al portapapeles.', 'err');
   b.closest('.com-op').classList.add('on');
-  const r = await msg('comentario_log', { slug: perfilActual.slug, comentario: o.comentario });
+  const r = await msg('comentario_log', { ...quien(), comentario: o.comentario });
   if (!r || r.error) return nota('Copiado, pero no quedó registrado: ' + ((r && r.error) || 'Nova no respondió.'), 'warn');
   nota(r.en_nova ? '✓ Copiado y registrado en su ficha. Pégalo en LinkedIn y marca la tarea en Nova.' : '✓ Copiado. Aún no está guardado en Nova, así que no se registra.', 'ok');
 }
@@ -550,7 +583,7 @@ async function comCopiar() {
   if (com && suyo.length < 2) return comNota('Elige o pega primero su comentario.', 'warn');
   if (!com && post.length < 10) return comNota('Elige o pega primero la publicación.', 'warn');
   const b = $('com-copiar'); b.disabled = true; comNota('Preparando la instrucción…');
-  const r = await msg('instruccion', { slug: perfilActual.slug, nombre: perfilActual.nombre, titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null, estilo: _estilo });
+  const r = await msg('instruccion', { ...quien(), titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null, estilo: _estilo });
   if (b) b.disabled = false;
   if (!r || r.error || !r.texto) return comNota((r && r.error) || 'Nova no respondió. Vuelve a intentarlo.', 'err');
   if (!(await comPortapapeles(r.texto))) return comNota('No pude copiar al portapapeles.', 'err');
@@ -573,9 +606,9 @@ $('pro-body').addEventListener('click', async ev => {
   else if (b.classList.contains('com-usar')) comUsar(Number(b.dataset.i), b);
   else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); }
   else if (b.classList.contains('com-s')) { comLimpio({ modo: b.dataset.m }); comElige(comRecomendada()); comPintar(true); comRefrescar(); }
-  else if (b.id === 'com-abrir') msg('publicaciones_abrir', { slug: perfilActual.slug, tipo: _com.modo === 'com' ? 'comentarios' : 'publicaciones' });
+  else if (b.id === 'com-abrir') verActividad(_com.modo === 'com' ? 'comentarios' : 'publicaciones');
   else if (b.id === 'com-leer') { comLimpio({ leido: null }); _comN = 0; comPintar(true); comRefrescar(); }
-  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer'); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
+  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer', { windowId: _ventana }); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
   else if (b.id === 'com-copiar') comCopiar();
 });
 let _pm = { t: '', n: '' };   // último aviso de la ficha: sobrevive a que la ficha se repinte
@@ -585,12 +618,12 @@ const proNota = (id, t, nivel) => { const m = $(id); if (m) { m.className = 'pf-
 async function asegurarContacto() {
   if (pro && pro.contacto) return pro.contacto;
   const p = perfilActual;
-  const r = await msg('prospecto_guardar', { slug: p.slug, nombre: p.nombre, cargo: p.titular, empresa: p.empresa, ubicacion: p.ubicacion });
+  const r = await msg('prospecto_guardar', { ...quien(), cargo: p.cargo || p.titular, empresa: p.empresa, ubicacion: p.ubicacion });
   if (!r || r.error || !r.contacto) throw new Error((r && r.error) || 'No se pudo guardar en Nova');
   pro = { ...(pro || {}), contacto: r.contacto, inscrito: r.inscrito || [], secuencias: (pro && pro.secuencias) || [] };
   return { ...r.contacto, _nuevo: !r.existia };
 }
-async function recargarPro() { const r = await msg('prospecto', { slug: perfilActual.slug }); if (r && !r.error) pro = r; pintarProspecto(); }
+async function recargarPro() { const r = await pedirPro(); if (r && !r.error) pro = r; pintarProspecto(); }
 async function proGuardar() {
   const b = $('pf-save'); b.disabled = true;
   try { const c = await asegurarContacto(); proMsg(c._nuevo === false ? 'Este prospecto ya estaba en Nova.' : 'Guardado en Nova. Ya lo puedes añadir a una secuencia.', 'ok'); _proSig = ''; pintarProspecto(); }
@@ -639,7 +672,7 @@ async function proBuscarEmail() {
     if (!r || r.error) { proNota('pf-email-n', (r && r.error) || 'No se pudo buscar', 'err'); return; }
     for (let i = 0; i < 18; i++) {
       await new Promise(res => setTimeout(res, 4000));
-      const q = await msg('prospecto', { slug: perfilActual.slug });
+      const q = await pedirPro();
       if (q && q.contacto && (q.contacto.email || q.contacto.email_status)) {
         pro = q; _proSig = '';
         if (q.contacto.email) { pintarProspecto(); return; }
@@ -660,7 +693,7 @@ async function proBuscarTel() {
 }
 $('pro-body').addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.id === 'pf-save') proGuardar(); else if (b.id === 'pf-camp') proElegir(); else if (b.id === 'pf-fe' && b.tagName === 'BUTTON') proBuscarEmail(); else if (b.id === 'pf-ft') proBuscarTel();
+  if (b.classList.contains('pf-es')) proVincular(Number(b.dataset.id)); else if (b.id === 'pf-save') proGuardar(); else if (b.id === 'pf-camp') proElegir(); else if (b.id === 'pf-fe' && b.tagName === 'BUTTON') proBuscarEmail(); else if (b.id === 'pf-ft') proBuscarTel();
 });
 $('pro-body').addEventListener('change', ev => {
   if (ev.target.id === 'pf-email') proDato('email', ev.target.value.trim());
@@ -668,8 +701,9 @@ $('pro-body').addEventListener('change', ev => {
 });
 $('pro-body').addEventListener('keydown', ev => { if (ev.key === 'Enter' && (ev.target.id === 'pf-email' || ev.target.id === 'pf-tel')) ev.target.blur(); });
 $('t-pro').onclick = () => mostrarPestana('prospecto');
-// LinkedIn cambia de perfil sin recargar la página: el lanzador avisa; además se comprueba cada pocos segundos
-window.addEventListener('message', ev => { if (ev.data && ev.data.flowUrl) refrescarPerfil(); });
-try { parent.postMessage({ flowListo: true }, '*'); } catch (_) {}
-setInterval(() => { if (document.visibilityState === 'visible') refrescarPerfil(); }, 3000);
+// LinkedIn cambia de perfil sin recargar la página: se sigue la pestaña activa y además se comprueba cada pocos segundos
+const seguirPestana = () => setTimeout(() => refrescarPerfil(), 350);
+chrome.tabs.onActivated.addListener(seguirPestana);
+chrome.tabs.onUpdated.addListener((_id, info, t) => { if (t.active && (info.url || info.status === 'complete')) seguirPestana(); });
+setInterval(() => { if (document.visibilityState === 'visible') refrescarPerfil(); }, 2000);
 refrescarPerfil(true);

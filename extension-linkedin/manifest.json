@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FLOW",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "FLOW: automatización de secuencias y tareas comerciales. Ejecuta en esta cuenta de LinkedIn las acciones que Nova programa, con topes diarios. Modo asistido por defecto.",
   "permissions": [
     "storage",
@@ -27,7 +27,6 @@
   },
   "action": {
     "default_title": "FLOW · Secuencias y tareas",
-    "default_popup": "sidepanel.html?p=1",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -57,12 +56,20 @@
     }
   ],
   "web_accessible_resources": [
-    { "resources": ["sidepanel.html", "sidepanel.js", "login.html", "login.js", "icons/*.png"], "matches": ["https://*.linkedin.com/*"] }
+    {
+      "resources": [
+        "icons/*.png"
+      ],
+      "matches": [
+        "https://*.linkedin.com/*"
+      ]
+    }
   ],
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "minimum_chrome_version": "116"
 }

@@ -10,13 +10,10 @@
 *{box-sizing:border-box}
 html,body{margin:0}
 body{font:17px/1.45 Inter,"Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--pg);-webkit-font-smoothing:antialiased;padding:0 0 24px}
-body.pop{width:560px;min-height:520px}
-body.emb{width:auto;min-height:0}
 .top{display:flex;align-items:center;gap:12px;padding:11px 22px;height:54px;background:#fff;border-bottom:1px solid var(--line)}
 .top img{width:31px;height:31px;border-radius:8px;display:block}
 .top .brand{font-size:25px;font-weight:700;letter-spacing:-.02em;line-height:1}.top .brand small{font-size:16px;font-weight:500;color:var(--mut);letter-spacing:0;margin-left:6px}
 .top .sp{flex:1}
-.lat{font:500 15px/1 inherit;height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--mut);cursor:pointer}.lat:hover{background:var(--soft);color:var(--ink)}
 .wrap{padding:22px 22px 0}
 h2{font-size:18px;margin:0;font-weight:600;letter-spacing:-.005em;line-height:1.35}
 .lead{color:var(--mut);margin:4px 0 0;font-size:17px;line-height:1.4}
@@ -134,7 +131,6 @@ label{font-size:14px;margin:12px 0 4px}input,select{height:32px;font-size:14px;b
 .step{font-size:14px}.li b{font-size:14px}
 
 /* ── Panel de 500 px dentro de LinkedIn (medidas del de lemlist): encabezado propio, ficha del prospecto, ajustes ── */
-body.emb{height:100vh;overflow-y:auto;padding-bottom:28px}
 .top{height:62px}.brandl{font-size:22px}.brandl img{width:28px;height:28px}
 .hb{height:36px;min-width:36px}.hpill{height:30px;font-size:13px}
 #pop{top:58px;right:10px;min-width:250px;padding:6px;border-radius:12px;box-shadow:0 12px 32px rgba(31,41,55,.18)}
@@ -242,7 +238,12 @@ body.sinvin .sec2,body.sinvin .vis,body.sinvin button.fa{display:none}
 span.pf-find{cursor:default;display:inline-flex;align-items:center}
 .pf-find.st.ok{background:#E8F6EF;border-color:#9AD8BC;color:#0E6B4C}.pf-find.st.err{background:#FDECEA;border-color:#F4B6B0;color:#B42318}.pf-find.st.warn{background:#FFF6E5;border-color:#F3D08A;color:#B45309}.pf-find.st:not(.ok):not(.err):not(.warn){background:#F1F3F6;border-color:#D9DEE6;color:#6B7280}
 /* Ficha del prospecto compacta: elegir y comentar sin tener que bajar */
-body.emb{overflow-x:hidden}
+body{overflow-x:hidden}
+.pf-pos{margin:10px 16px 0;border:1px solid #F0D9A8;background:#FFF9EC;border-radius:10px;padding:10px 12px}
+.pf-pos>b{display:block;font-size:13px}.pf-pos p{margin:2px 0 8px;font-size:12px;line-height:16px;color:#6B5B34}
+.pf-pos-f{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:6px 0;border-top:1px solid #F3E6C6}
+.pf-pos-f span{min-width:0}.pf-pos-f b{display:block;font-size:13px}.pf-pos-f i{display:block;font-style:normal;font-size:12px;color:#6B7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pf-es{flex:none;border:1px solid #D7B76A;background:#fff;border-radius:8px;padding:5px 9px;font:600 12px Inter,'Segoe UI',sans-serif;cursor:pointer}
 .tabs{margin:0 0 8px}.tabs button{height:30px;font-size:12.5px;padding:0 9px}
 .pf-head{gap:9px}.pf-av{width:32px;height:32px;font-size:11.5px}.pf-nm b{font-size:14.5px}.pf-nm .vl{width:16px;height:16px;font-size:9px}
 .pf-sub{margin-top:3px;font-size:12px;line-height:16px}.pf-sub .t{-webkit-line-clamp:2}.pf-chip{height:22px;margin-top:4px;font-size:11.5px}.pf-chip i{width:16px;height:16px;line-height:16px;font-size:8px}.pf-loc{margin-top:2px;font-size:11px}
@@ -258,7 +259,6 @@ body.emb{overflow-x:hidden}
   <button class="hb" id="h-vistas" title="Secciones"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
   <button class="hb" id="h-mas" title="Más"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
   <button class="hb" id="h-x" title="Cerrar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-  <button class="lat" id="lateral" hidden title="Abrir esta ventana como panel lateral fijo">Panel lateral</button>
 </div>
 <div class="pop" id="pop" hidden></div>
 <div class="wrap">

@@ -2735,6 +2735,7 @@ async function initDb() {
       "ALTER TABLE cantera_contacts ADD COLUMN IF NOT EXISTS linkedin_sales_nav TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE lm_companies ADD COLUMN IF NOT EXISTS empleados_linkedin TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS linkedin_sales_nav TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS li_member_id BIGINT",
     ]) await pool.query(q);
 
     // Auditoría por muestra de la investigación profunda (IA) — pedido explícito

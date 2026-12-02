@@ -1128,23 +1128,22 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   });
 
   // ───────── Panel del prospecto: FLOW abierto sobre un perfil de LinkedIn (como el de lemlist) ─────────
-  const slugLimpio = s => { let t = String(s || '').trim(); try { t = decodeURIComponent(t); } catch (_) {} return t.toLowerCase().replace(/[?#].*$/, '').replace(/^.*\/in\//, '').replace(/\/+$/, '').slice(0, 120); };
-  const SQL_SLUG = `lower(split_part(split_part(regexp_replace(k.linkedin, '[?#].*$', ''), '/in/', 2), '/', 1))`;
+  const { miembroNum, slugLimpio, salesLimpia, porId, recordar, resolver } = require('./liPersona');
   const PREFS_DEF = { dup_modo: 'esta', dup_dias_on: false, dup_dias: 30 };
   const leerPrefs = async uid => { const { rows: [p] } = await pool.query(`SELECT dup_modo, dup_dias_on, dup_dias FROM li_ext_prefs WHERE user_id=$1`, [uid]); return p || { ...PREFS_DEF }; };
-  const fichaContacto = async (uid, slug) => {
-    const { rows: [k] } = await pool.query(`SELECT k.id, k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.email, k.email_status, k.telefono, k.movil, k.estado, k.disposition, k.outbound_client_id FROM lm_contacts k WHERE k.user_id=$1 AND ${SQL_SLUG}=$2 ORDER BY k.id LIMIT 1`, [uid, slug]);
-    if (!k) return { contacto: null, inscrito: [] };
+  const fichaContacto = async (uid, quien) => {
+    const { k, posibles } = await resolver(pool, uid, quien);
+    if (!k) return { contacto: null, inscrito: [], posibles };
     const { rows: ins } = await pool.query(`SELECT s.id, s.nombre, c.nombre AS campana, cs.estado, cs.paso FROM lm_contact_sequences cs JOIN sequences s ON s.id=cs.sequence_id LEFT JOIN campaigns c ON c.id=s.campaign_id WHERE cs.user_id=$1 AND cs.contact_id=$2 ORDER BY (cs.estado='activo') DESC, cs.created_at DESC`, [uid, k.id]);
-    return { contacto: k, inscrito: ins };
+    return { contacto: k, inscrito: ins, posibles: [] };
   };
   // ¿Quién es este prospecto en Nova? + a qué secuencias se le puede añadir (las del cliente de esta cuenta, primero).
   app.post('/api/li/ext/prospecto', liAuth, async (req, res) => {
     try {
-      const a = req.liAcc, slug = slugLimpio((req.body || {}).slug);
+      const a = req.liAcc, b = req.body || {};
       const prefs = await leerPrefs(a.user_id);
-      if (!slug) return res.json({ contacto: null, inscrito: [], secuencias: [], cliente: null, prefs });
-      const f = await fichaContacto(a.user_id, slug);
+      if (!slugLimpio(b.slug) && !salesLimpia(b.sales_url)) return res.json({ contacto: null, inscrito: [], secuencias: [], cliente: null, prefs });
+      const f = await fichaContacto(a.user_id, b);
       const { rows: secs } = await pool.query(
         `SELECT s.id, s.nombre, s.estado, c.nombre AS campana, oc.nombre AS cliente, COALESCE(c.outbound_client_id, s.outbound_client_id) AS cliente_id
            FROM sequences s LEFT JOIN campaigns c ON c.id=s.campaign_id LEFT JOIN outbound_clients oc ON oc.id=COALESCE(c.outbound_client_id, s.outbound_client_id)
@@ -1161,7 +1160,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const { promptComentario, limpiaRespuesta } = require('./aiPersonalizeService');
       const respuesta = limpiaRespuesta(b.respuesta);
       if (!respuesta && post.length < 10) return res.json({ error: 'Elige o pega primero la publicación' });
-      const slug = slugLimpio(b.slug), f = slug ? await fichaContacto(a.user_id, slug) : null, k = f && f.contacto;
+      const k = (await fichaContacto(a.user_id, b)).contacto;
       let paso = null;
       if (k) ({ rows: [paso] } = await pool.query(
         `SELECT s.id AS sequence_id, s.nombre AS seq_nombre, s.outbound_client_id, st.plantilla
@@ -1179,9 +1178,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   // Comentario copiado desde FLOW: queda en el historial del contacto (uno por contacto y día), igual que desde la tarea de Nova.
   app.post('/api/li/ext/comentario/log', liAuth, async (req, res) => {
     try {
-      const a = req.liAcc, b = req.body || {}, slug = slugLimpio(b.slug), texto = String(b.comentario || '').trim().slice(0, 2000);
+      const a = req.liAcc, b = req.body || {}, texto = String(b.comentario || '').trim().slice(0, 2000);
       if (!texto) return res.json({ error: 'Falta el comentario' });
-      const f = slug ? await fichaContacto(a.user_id, slug) : null, k = f && f.contacto;
+      const k = (await fichaContacto(a.user_id, b)).contacto;
       if (!k) return res.json({ ok: true, en_nova: false });
       const nota = '💬 Comentario en LinkedIn: ' + texto;
       const { rows: [prev] } = await pool.query(`SELECT id FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' AND fecha::date = CURRENT_DATE ORDER BY id DESC LIMIT 1`, [a.user_id, k.id]);
@@ -1193,20 +1192,32 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   // «Guardar contacto»: lo crea en Nova (cliente = el de esta cuenta de LinkedIn). Si ya existía, devuelve el que hay (nunca duplica).
   app.post('/api/li/ext/prospecto/guardar', liAuth, async (req, res) => {
     try {
-      const a = req.liAcc, b = req.body || {}, slug = slugLimpio(b.slug);
-      if (!slug) return res.status(400).json({ error: 'No pude leer el perfil de LinkedIn' });
-      const f = await fichaContacto(a.user_id, slug);
+      const a = req.liAcc, b = req.body || {}, slug = slugLimpio(b.slug), sales = salesLimpia(b.sales_url), num = miembroNum(b.miembro);
+      if (!slug && !sales) return res.status(400).json({ error: 'No pude leer el perfil de LinkedIn' });
+      const f = await fichaContacto(a.user_id, b);
       if (f.contacto) return res.json({ ...f, existia: true });
       const t = s => String(s == null ? '' : s).trim().slice(0, 300);
       const partes = t(b.nombre).replace(/,.*$/, '').split(/\s+/).filter(Boolean);
       if (!partes.length) return res.status(400).json({ error: 'Falta el nombre del prospecto' });
       const { rows: [k] } = await pool.query(
-        `INSERT INTO lm_contacts (user_id, nombre, apellido, cargo, linkedin, empresa_nombre, ciudad, estado, fuente, outbound_client_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'nuevo','extension_linkedin',$8) RETURNING id, outbound_client_id`,
-        [a.user_id, partes[0], partes.slice(1).join(' '), t(b.cargo), 'https://www.linkedin.com/in/' + slug, t(b.empresa), t(b.ubicacion), a.outbound_client_id || null]);
+        `INSERT INTO lm_contacts (user_id, nombre, apellido, cargo, linkedin, empresa_nombre, ciudad, estado, fuente, outbound_client_id, linkedin_sales_nav, li_member_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'nuevo','extension_linkedin',$8,$9,$10) RETURNING id, outbound_client_id`,
+        // desde Sales Navigator no se ve la URL pública: con un id ACoA el enlace /in/ funciona; con ACwA queda solo el de Sales
+        [a.user_id, partes[0], partes.slice(1).join(' '), t(b.cargo), slug ? 'https://www.linkedin.com/in/' + slug : (/^ACoA/.test(String(b.miembro || '')) ? 'https://www.linkedin.com/in/' + String(b.miembro).replace(/[^A-Za-z0-9_-]/g, '') : ''), t(b.empresa), t(b.ubicacion), a.outbound_client_id || null, sales, num || null]);
       await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado) VALUES ($1,$2,$3,'nota','Contacto creado · fuente: extensión de LinkedIn (FLOW)',NOW(),'hecha')`, [a.user_id, k.id, k.outbound_client_id]).catch(() => {});
-      res.status(201).json({ ...(await fichaContacto(a.user_id, slug)), existia: false });
+      res.status(201).json({ ...(await fichaContacto(a.user_id, { contact_id: k.id })), existia: false });
     } catch (e) { console.error('[li] prospecto/guardar', e.message); res.status(500).json({ error: 'No se pudo guardar el contacto' }); }
+  });
+  // «Es esta persona»: ella confirma que el lead de Sales Navigator es un contacto que ya estaba en Nova.
+  app.post('/api/li/ext/prospecto/vincular', liAuth, async (req, res) => {
+    try {
+      const a = req.liAcc, b = req.body || {}, cid = parseInt(b.contact_id, 10), sales = salesLimpia(b.sales_url), num = miembroNum(b.miembro);
+      const k = cid ? await porId(pool, a.user_id, cid) : null;
+      if (!k || !sales) return res.json({ error: 'No pude vincular: vuelve a abrir el perfil' });
+      await recordar(pool, a.user_id, k, num, sales);
+      await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado) VALUES ($1,$2,$3,'nota','Vinculado con su perfil de Sales Navigator (FLOW)',NOW(),'hecha')`, [a.user_id, k.id, k.outbound_client_id || null]).catch(() => {});
+      res.json(await fichaContacto(a.user_id, { contact_id: k.id }));
+    } catch (e) { console.error('[li] prospecto/vincular', e.message); res.json({ error: 'No se pudo vincular' }); }
   });
   // «Añadir a la campaña»: aplica Ajustes → Gestionar duplicados y luego inscribe con la lógica normal de Nova (exclusiones, goteo, cadencia, regla del mismo cliente).
   app.post('/api/li/ext/prospecto/campana', liAuth, async (req, res) => {

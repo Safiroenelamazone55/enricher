@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.13.1';
+const VERSION = '0.14.0';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -31,7 +31,8 @@ const armar = () => chrome.alarms.create('poll', { delayInMinutes: (28 + Math.ra
 const iniciarAlarmas = () => { armar(); chrome.alarms.create('poll_safe', { periodInMinutes: 2 }); };
 chrome.runtime.onInstalled.addListener(iniciarAlarmas);
 chrome.runtime.onStartup.addListener(iniciarAlarmas);
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});   // el icono abre el desplegable ancho (popup); el panel lateral es opcional desde el botón «Panel lateral»
+// El icono abre el panel lateral de Chrome: la página se acomoda a su lado y el panel sigue abierto aunque la página cambie o se recargue
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'poll') tick(); else if (a.name === 'poll_safe' && Date.now() - lastTick > 150000) tick(); });
 
 // ── Registro de errores: lo ve la persona en la pestaña «Errores» y se guarda también en Nova (para poder decir «falló X») ──
@@ -48,6 +49,12 @@ async function logErr(nivel, tipo, msg, ctx) {
 }
 chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (!m) return false;
+  // Muñeco flotante: Chrome solo deja abrir el panel dentro del mismo clic, así que va primero y sin esperas
+  if (m.cmd === 'abrirPanel') {
+    const windowId = _s.tab && _s.tab.windowId;
+    chrome.sidePanel.open({ windowId }).then(() => { chrome.runtime.sendMessage({ cmd: 'flow_lanzador', windowId }).catch(() => {}); send({ ok: true }); }).catch(e => send({ ok: false, error: String(e && e.message || e) }));
+    return true;
+  }
   if (m.cmd === 'tick') { tick(true).then(() => send({ ok: true })); return true; }
   if (m.cmd === 'config') { cfg().then(send); return true; }
   if (m.cmd === 'dormir') { setTimeout(() => send({ ok: true }), Math.min(Math.max(+m.ms || 0, 0), 60000)); return true; }
@@ -61,34 +68,42 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (m.cmd === 'activar') { activar(!!m.datos).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'probar') { probar().then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'cola') { api('/ext/cola', {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
-  if (m.cmd === 'abrirPanel') { chrome.sidePanel.open({ tabId: _s.tab && _s.tab.id }).then(() => send({ ok: true })).catch(e => send({ ok: false, error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'comentario') { api('/ext/comentario', { id: m.id, post: m.post }).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'alerta') { alertar(m.tipo, m.url).then(() => send({ ok: true })); return true; }
   // Panel «Prospecto»: leer el perfil abierto en la pestaña y hablar con Nova sobre ese prospecto
   if (m.cmd === 'perfil_leer') {
     (async () => {
-      let id = _s.tab && _s.tab.id;
-      if (!id) { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); id = t && t.id; }
-      if (!id) return send({ hayPerfil: false });
-      chrome.tabs.sendMessage(id, { cmd: 'perfil' }, r => send(chrome.runtime.lastError || !r ? { hayPerfil: false, sinPagina: true } : r));
+      const t = await pestanaDe(_s, m.datos);
+      if (!t) return send({ hayPerfil: false });
+      chrome.tabs.sendMessage(t.id, { cmd: 'perfil' }, r => {
+        if (!chrome.runtime.lastError && r) return send(r);
+        send({ hayPerfil: false, sinPagina: true, cargando: t.status === 'loading' });   // la página aún está cargando: el panel conserva lo que tenía
+      });
     })().catch(() => send({ hayPerfil: false }));
     return true;
   }
   // Comentar: leer las publicaciones de la pestaña (solo lo que ya está en pantalla) y abrir «Actividad» de la persona cuando ella lo pide
   if (m.cmd === 'publicaciones_leer' || m.cmd === 'publicaciones_abrir') {
     (async () => {
-      let id = _s.tab && _s.tab.id;
-      if (!id) { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); id = t && t.id; }
+      const t = await pestanaDe(_s, m.datos), id = t && t.id;
       if (!id) return send({ actividad: false });
       if (m.cmd === 'publicaciones_abrir') { const s = String((m.datos || {}).slug || ''); if (!s) return send({ ok: false }); await chrome.tabs.update(id, { url: 'https://www.linkedin.com/in/' + encodeURIComponent(s) + '/recent-activity/' + ((m.datos || {}).tipo === 'comentarios' ? 'comments' : 'all') + '/' }); return send({ ok: true }); }
       chrome.tabs.sendMessage(id, { cmd: 'publicaciones' }, r => send(chrome.runtime.lastError || !r ? { actividad: false, sinPagina: true } : r));
     })().catch(() => send({ actividad: false }));
     return true;
   }
-  const RUTAS = { instruccion: '/ext/instruccion', comentario_log: '/ext/comentario/log', prospecto: '/ext/prospecto', prospecto_guardar: '/ext/prospecto/guardar', prospecto_campana: '/ext/prospecto/campana', prospecto_datos: '/ext/prospecto/datos', prefs: '/ext/prefs' };
+  const RUTAS = { prospecto_vincular: '/ext/prospecto/vincular', instruccion: '/ext/instruccion', comentario_log: '/ext/comentario/log', prospecto: '/ext/prospecto', prospecto_guardar: '/ext/prospecto/guardar', prospecto_campana: '/ext/prospecto/campana', prospecto_datos: '/ext/prospecto/datos', prefs: '/ext/prefs' };
   if (RUTAS[m.cmd]) { api(RUTAS[m.cmd], m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   return false;
 });
+
+// La pestaña que se está mirando: la activa de la ventana donde está el panel
+async function pestanaDe(remitente, datos) {
+  if (remitente && remitente.tab) return remitente.tab;
+  const w = datos && datos.windowId;
+  const [t] = await chrome.tabs.query(w ? { active: true, windowId: w } : { active: true, lastFocusedWindow: true });
+  return t || null;
+}
 
 async function api(path, body) {
   const { apiBase, token } = await get();
@@ -398,6 +413,14 @@ async function inyectarPuente() {
     for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['puente.js'] }).catch(() => {});
   } catch (_) {}
 }
+// Igual en LinkedIn: tras instalar o recargar FLOW, las pestañas ya abiertas se quedaban sin respuesta hasta refrescarlas
+async function inyectarLinkedIn() {
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://*.linkedin.com/*' });
+    for (const t of tabs) if (!t.discarded) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js', 'launcher.js'] }).catch(() => {});
+  } catch (_) {}
+}
+chrome.runtime.onInstalled.addListener(inyectarLinkedIn);
 chrome.runtime.onInstalled.addListener(inyectarPuente);
 chrome.runtime.onStartup.addListener(inyectarPuente);
 inyectarPuente();

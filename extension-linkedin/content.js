@@ -3,7 +3,9 @@
 // Principios: ante la duda NO actúa y lo informa; ante un aviso de LinkedIn se detiene; nunca reintenta un envío;
 // todas las pausas y escrituras tienen tiempos humanos al azar. Textos, selectores y patrones vienen de Nova (se corrigen sin reinstalar).
 (() => {
-  if (window.__novaLi) return; window.__novaLi = true;
+  const vivo = () => { try { return !!chrome.runtime.id; } catch (_) { return false; } };
+  if (window.__flowContenido && window.__flowContenido()) return;
+  window.__flowContenido = vivo;
   const sleepLocal = ms => new Promise(r => setTimeout(r, ms));
   // En una pestaña oculta (sobre todo con Chrome minimizado) los temporizadores de la PÁGINA se frenan o se congelan: las esperas largas las cuenta el service worker
   // (la respuesta del mensaje no depende de temporizadores de la página). Si el service worker no contesta, se usa el temporizador local.
@@ -518,7 +520,42 @@
 
   // ── Datos del prospecto que se ve en pantalla (para el panel «Prospecto» de FLOW) ──
   // Solo LEE lo que ya está visible en el perfil; no hace clics ni peticiones. LinkedIn no usa <h1>: el nombre es el primer <h2> de la tarjeta superior.
+  // LinkedIn y Sales Navigator identifican a la misma persona con ids distintos (ACoA… / ACwA…) que llevan dentro el mismo número de miembro.
+  // En el perfil público el id del dueño está en los enlaces de su tarjeta superior («Mensaje», «conexiones»).
+  function idDeTarjeta(sec) {
+    for (const a of sec.querySelectorAll('a[href]')) {
+      let h = a.getAttribute('href') || ''; try { h = decodeURIComponent(h); } catch (_) {}
+      const mm = h.match(/(?:connectionOf|profileUrn|recipient)=[^&]*?(ACoA[A-Za-z0-9_-]{30,})/);
+      if (mm) return mm[1];
+    }
+    return '';
+  }
+  // Sales Navigator (página de un lead): LinkedIn marca los datos con data-anonymize
+  function leerPerfilSales(id) {
+    const slug = 'sales:' + id;
+    const h = document.querySelector('h1[data-anonymize="person-name"]');
+    const nombre = h ? (h.innerText || '').trim().replace(/\s+/g, ' ') : '';
+    if (!nombre) return { hayPerfil: false, slug, cargando: true };
+    const limpio = e => e ? (e.innerText || '').trim().replace(/\s+/g, ' ') : '';
+    let sec = h;
+    for (let i = 0; i < 8 && sec.parentElement; i++) { sec = sec.parentElement; if (sec.querySelector('[data-anonymize="headline"]')) break; }
+    const titular = limpio(sec.querySelector('[data-anonymize="headline"]'));
+    let tarjeta = sec;
+    for (let i = 0; i < 3 && tarjeta.parentElement && !/connections|contactos|conexiones/i.test(tarjeta.innerText || ''); i++) tarjeta = tarjeta.parentElement;
+    const lineas = String(tarjeta.innerText || '').split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const iT = titular ? lineas.indexOf(titular) : -1;
+    const ubic = iT >= 0 ? (lineas[iT + 1] || '') : '';
+    const grado = lineas.find(l => /^(1st|2nd|3rd|1\.º|2\.º|3\.º|1\.er)$/i.test(l)) || '';
+    const puesto = document.querySelector('[data-anonymize="job-title"]');
+    let caja = puesto;
+    for (let i = 0; i < 4 && caja && !caja.querySelector('[data-anonymize="company-name"]'); i++) caja = caja.parentElement;
+    const empresa = caja ? limpio(caja.querySelector('[data-anonymize="company-name"]')) : '';
+    const foto = [...tarjeta.querySelectorAll('img[data-anonymize="headshot-photo"]')].find(i => i.width >= 80);
+    return { hayPerfil: true, sales: true, slug, salesId: id, salesUrl: 'https://www.linkedin.com' + location.pathname.replace(/^\/sales\/people\//, '/sales/lead/'), nombre, titular, cargo: limpio(puesto), empresa, ubicacion: /connections|contactos|conexiones/i.test(ubic) ? '' : ubic, grado, foto: foto ? foto.src : '' };
+  }
   function leerPerfil() {
+    const ms = location.pathname.match(/^\/sales\/(?:lead|people)\/([A-Za-z0-9_-]{20,})/);
+    if (ms) return leerPerfilSales(ms[1]);
     const m = location.pathname.match(/^\/in\/([^/?#]+)/);
     if (!m) return { hayPerfil: false };
     // En «Actividad» el primer título de la página es «All activity»: el nombre sale de sus publicaciones o del título de la pestaña
@@ -537,7 +574,7 @@
     const sec = h.closest('section') || main;
     const nombre = (h.innerText || '').trim().replace(/\s+/g, ' ');
     const ruido = /^(not added to|no a[ñn]adid|verify|verifica|·$|\(?(he|she|they|él|ella)\b|1st|2nd|3rd|1\.º|2\.º|3\.º|1\.er|\d+\s*(connections|conexiones|followers|seguidores)|open to|add section|add profile|enhance|message|mensaje|connect|conectar|follow|seguir|more|más|pending|pendiente|resources|recursos|contact info|informaci[oó]n de contacto)/i;
-    const lineas = (sec.innerText || '').split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const lineas = (sec.innerText || '').split('\n').map(s => s.replace(/\s+/g, ' ').trim().replace(/^·\s*/, '')).filter(Boolean);
     const iNom = lineas.indexOf(nombre);
     const ic = lineas.findIndex(l => /^(contact info|informaci[oó]n de contacto)$/i.test(l));
     const cuerpo = lineas.slice(iNom + 1, ic > 0 ? ic : iNom + 8).filter(l => !ruido.test(l));
@@ -549,7 +586,9 @@
     if (!empresa) { const mm = titular.match(/(?:\bat\b|\ben\b|@)\s+([^|·•\n]+?)(?:\s*[|·•]|$)/i); if (mm) empresa = mm[1].trim(); }
     const foto = [...sec.querySelectorAll('img')].find(i => i.width >= 80 && !/cover|portada/i.test(i.alt || ''));
     const grado = ((sec.innerText || '').match(/·\s*(1st|1\.º|1\.er|1º|2nd|2\.º|2º|3rd|3\.º|3º)/) || [])[1] || '';
-    return { hayPerfil: true, slug: decodeURIComponent(m[1]).toLowerCase().replace(/\/+$/, ''), nombre, titular, empresa, ubicacion, grado, foto: foto ? foto.src : '' };
+    // El id solo vale si el título de la pestaña confirma que la tarjeta ya es la de esta persona (LinkedIn cambia de perfil sin recargar)
+    const miembro = String(document.title).includes(nombre) ? idDeTarjeta(sec) : '';
+    return { hayPerfil: true, slug: decodeURIComponent(m[1]).toLowerCase().replace(/\/+$/, ''), miembro, nombre, titular, empresa, ubicacion, grado, foto: foto ? foto.src : '' };
   }
 
   chrome.runtime.onMessage.addListener((m, _s, send) => {
