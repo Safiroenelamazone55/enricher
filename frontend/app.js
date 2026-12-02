@@ -30744,9 +30744,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     try { if (_novaWin('busqueda', url, 'nova_busqueda', 'popup=yes,')) return false; } catch (e) { /* sin ventana emergente: se abre como pestaña */ }
     return true;
   }
+  // «Actividad reciente» del perfil (sus publicaciones): solo se puede armar desde una URL de perfil /in/…
+  function _liActividad(url) { const m = String(url || '').match(/linkedin\.com\/in\/([^\/?#\s]+)/i); return m ? 'https://www.linkedin.com/in/' + m[1] + '/recent-activity/all/' : ''; }
   function seqOpenLinkedIn(cid, kind) {
     const c = _contacts.find(x => x.id === cid);
-    const url = c && (kind === 'sn' ? c.linkedin_sales_nav : c.linkedin); if (!url) return;
+    const url = c && (kind === 'sn' ? c.linkedin_sales_nav : kind === 'act' ? _liActividad(c.linkedin) : c.linkedin); if (!url) return;
     try { if (!_novaWin('linkedin', url, 'nova_linkedin', '')) window.open(url, '_blank'); } catch (e) { window.open(url, '_blank'); }
     _cpMarkDone('open');
   }
@@ -30918,7 +30920,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="cp-taskbar__tpl cp-cmt">
       <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario de LinkedIn</span>
         ${(_contacts.find(x => x.id === cid) || {}).linkedin
-          ? `<button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.seqOpenLinkedIn(${cid})" title="Abrir el perfil al costado para buscar la publicación">${NI('linkedin')} Abrir perfil</button>` : ''}
+          ? `<button class="seqdo-copy seqdo-copy--xs" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'act')" title="Abrir sus publicaciones al costado">${NI('linkedin')} Ver su actividad</button>` : ''}
       </div>
       ${(() => {
         const r = _liRoleFor(seqId, cliId);
@@ -31144,14 +31146,15 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         ${fromMail ? `<span class="cp-taskbar__mt cp-taskbar__mt--from" title="Envía desde este buzón del cliente"><span class="cp-taskbar__subj-l">De</span><span class="cp-taskbar__mt-v">${esc(fromMail)}</span>${_copyBtn(fromMail, 'Buzón copiado')}</span>` : ''}
       </div>` : ''}
       ${st.canal === 'linkedin' ? (() => {
-        // Dos iconos juntos, siempre en el mismo sitio: LinkedIn y Sales Navigator. Cada uno abre su perfil en la ventana del costado.
+        // Tres accesos juntos, siempre en el mismo sitio: LinkedIn, Sales Navigator y Actividad reciente. Se abren en la ventana del costado.
         const li = c.linkedin, sn = c.linkedin_sales_nav, done = _cpFlag('open');
         const IN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>';
         const SN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16 8 14 14 8 16 10 10 16 8"/></svg>';
+        const ACT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
         const btn = (url, kind, ico, lbl, miss) => url
           ? `<button type="button" class="cp-li-ico" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${kind}')" title="Abrir ${lbl} al costado">${ico}<span>${lbl}</span></button>`
           : `<span class="cp-li-ico cp-li-ico--off" title="${miss}">${ico}<span>${lbl}</span></span>`;
-        return `<div class="cp-taskbar__mailto cp-li-row">${btn(li, 'li', IN, 'LinkedIn', 'Este contacto no tiene URL de LinkedIn en su ficha')}${btn(sn, 'sn', SN, 'Sales Navigator', 'Este contacto no tiene URL de Sales Navigator en su ficha')}${done ? `<span class="cp-li-done">${NI('check', 12)} Abierto</span>` : ''}</div>`;
+        return `<div class="cp-taskbar__mailto cp-li-row">${btn(li, 'li', IN, 'LinkedIn', 'Este contacto no tiene URL de LinkedIn en su ficha')}${btn(sn, 'sn', SN, 'Sales Navigator', 'Este contacto no tiene URL de Sales Navigator en su ficha')}${btn(_liActividad(li), 'act', ACT, 'Actividad reciente', 'Hace falta la URL de perfil de LinkedIn (linkedin.com/in/…) en su ficha')}${done ? `<span class="cp-li-done">${NI('check', 12)} Abierto</span>` : ''}</div>`;
       })() : ''}
       ${(st.canal === 'email' || _isInmailStep(st)) && subject ? `<div class="cp-taskbar__subj"><span class="cp-taskbar__subj-l">${st.canal === 'email' ? 'Asunto' : 'Título'}</span><span class="cp-taskbar__subj-v">${esc(subject)}</span>${/^re\s*:/i.test(subject) ? `<span class="lm-vb" style="background:#FEF3C7;color:#B45309" title="Follow-up: usa Re: del primer email para simular el hilo">Re:</span>` : ''}<button class="seqdo-copy seqdo-copy--xs${_cpFlag('subj') ? ' is-done' : ''}" data-act="subj" onclick="LeadManagerModule.seqDoCopySubject()" title="Copiar el asunto">${_cpFlag('subj') ? NI('check', 13) : NI('copy')}</button></div>` : ''}
       ${_isContentStep(st.canal, st.accion) ? (() => {
