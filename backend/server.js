@@ -9258,6 +9258,7 @@ app.post('/api/lm/ai/comment', requireAuth, async (req, res) => {
       sequenceId: parseInt(b.sequence_id) || null,
       prompt:     String(b.prompt || '').slice(0, 8000),
       post:       String(b.post || '').slice(0, 12000),
+      respuesta:  b.respuesta,
       // El frontend manda el prompt YA compuesto (identidad del cliente + instrucción
       // del paso) porque es lo que la usuaria ve, edita y copia. Sin esto se duplicaría.
       identidadIncluida: b.identidad_incluida === true,
@@ -9271,10 +9272,11 @@ app.post('/api/lm/ai/comment', requireAuth, async (req, res) => {
 app.post('/api/lm/ai/comment/instruccion', requireAuth, async (req, res) => {
   const b = req.body || {};
   const post = String(b.post || '').trim().slice(0, 12000);
-  if (!post) return res.status(400).json({ error: 'Pega primero la publicación de LinkedIn' });
   try {
-    const { promptComentario } = require('./services/aiPersonalizeService');
-    res.json(await promptComentario(pool, req.workspaceOwnerId, { contactId: parseInt(b.contact_id) || 0, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, identidadIncluida: b.identidad_incluida === true }));
+    const { promptComentario, limpiaRespuesta } = require('./services/aiPersonalizeService');
+    const respuesta = limpiaRespuesta(b.respuesta);
+    if (!post && !respuesta) return res.status(400).json({ error: 'Pega primero la publicación de LinkedIn' });
+    res.json(await promptComentario(pool, req.workspaceOwnerId, { contactId: parseInt(b.contact_id) || 0, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, respuesta, identidadIncluida: b.identidad_incluida === true }));
   } catch (err) { console.error('[lm-ai-comment-instr]', err.message); res.status(400).json({ error: 'No se pudo armar la instrucción' }); }
 });
 // Enriquecimiento de empresa por IA: dado un nombre o URL, busca en internet

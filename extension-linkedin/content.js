@@ -236,6 +236,31 @@
     const reac = btn(/reaction button|bot[oó]n de reacci|^react|^reaccionar/i), com = btn(/^(comment|comentar)/i);
     return { ajeno, autor: ajeno ? '' : (lineas[0] || ''), titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
   }
+  // Comentarios que la persona dejó (para responderle debajo). Un comentario es el bloque que tiene botón «Reply»; la otra caja de texto es la publicación.
+  function leerComentarios(slug) {
+    const CAJA = '[data-testid="expandable-text-box"]';
+    const limpia = b => String(b.innerText || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
+    const slugHref = h => { const m = String(h || '').match(/\/in\/([^\/?#]+)/i); if (!m) return ''; try { return decodeURIComponent(m[1]).toLowerCase(); } catch (_) { return m[1].toLowerCase(); } };
+    const bloque = (caja, tope) => { for (let e = caja.parentElement; e && e !== tope && e.querySelectorAll(CAJA).length === 1; e = e.parentElement) if ([...e.querySelectorAll('button')].some(b => /^(reply|responder)/i.test(b.getAttribute('aria-label') || (b.innerText || '').trim()))) return e; return null; };
+    const out = [];
+    for (const c of postsLista()) {
+      const lineas = String(c.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
+      if (/^(feed post|publicaci[oó]n del feed|publicaci[oó]n en el feed)$/i.test(lineas[0] || '')) lineas.shift();
+      if (/(commented|replied|comentó|ha comentado|respondió|reposted|likes? this|compartió|recomienda)/i.test(lineas[0] || '')) lineas.shift();
+      const autorPost = (lineas[0] || '').slice(0, 120);
+      let post = '';
+      for (const caja of c.querySelectorAll(CAJA)) {
+        const b = bloque(caja, c);
+        if (!b) { post = post || limpia(caja).slice(0, 6000); continue; }
+        const a = [...b.querySelectorAll('a[href*="/in/"]')].find(x => !caja.contains(x));
+        if (!a || slugHref(a.getAttribute('href')) !== slug) continue;
+        const edad = String(b.innerText || '').split('\n').map(x => x.trim()).find(x => /^\d+\s*(s|m|h|d|w|mo|yr|y|min|seg|sem|meses|mes|años?)\.?(\s*\(.*\))?$/i.test(x)) || '';
+        const texto = limpia(caja).slice(0, 3000);
+        if (texto.length >= 2) out.push({ comentario: texto, post, autorPost, edad: edad.replace(/\s*\(.*$/, ''), dias: edad ? edadDias(edad) : null });
+      }
+    }
+    return out.slice(0, 8);
+  }
   const esActividad = () => /^\/in\/[^/]+\/recent-activity/.test(location.pathname);
   // Lee lo que ya está cargado en pantalla (sin clics): las publicaciones propias de la persona, para elegir cuál comentar
   function leerPublicaciones() {
@@ -243,7 +268,8 @@
     if (!m || !esActividad()) return { actividad: false };
     const seleccion = String((window.getSelection && window.getSelection()) || '').trim().slice(0, 6000);
     const posts = postsLista().map(datosPost).filter(p => !p.ajeno && p.texto.length >= 20).slice(0, 12);
-    return { actividad: true, slug: decodeURIComponent(m[1]).toLowerCase(), posts, seleccion: seleccion.length >= 30 ? seleccion : '' };
+    const slug = decodeURIComponent(m[1]).toLowerCase();
+    return { actividad: true, slug, posts, comentarios: leerComentarios(slug), seleccion: seleccion.length >= 3 ? seleccion : '' };
   }
   async function buscarPost(a) {
     const maxDias = Number((a.params && a.params.post_dias) || 0);
@@ -496,7 +522,7 @@
       const deTitulo = (String(document.title).replace(/^\(\d+\+?\)\s*/, '').match(/^(?:activity|actividad)\s*\|\s*([^|]+?)\s*\|/i) || [])[1] || '';
       const nombre = deTitulo || (propia && propia.autor) || '';
       if (!nombre) return { hayPerfil: false, slug, cargando: true };
-      return { hayPerfil: true, actividad: true, slug, nombre, titular: (propia && propia.titular) || '', empresa: '', ubicacion: '', grado: '', foto: '' };
+      return { hayPerfil: true, actividad: location.pathname.split('/')[4] || 'all', slug, nombre, titular: (propia && propia.titular) || '', empresa: '', ubicacion: '', grado: '', foto: '' };
     }
     const main = document.querySelector('main');
     if (!main) return { hayPerfil: false, slug: decodeURIComponent(m[1]).toLowerCase(), cargando: true };

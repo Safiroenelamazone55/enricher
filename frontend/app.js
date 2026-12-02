@@ -30934,6 +30934,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <textarea class="form-input cp-cmt__ta cp-cmt__ta--prompt" id="cp-cmt-prompt" rows="9" placeholder="Ej. Comento para acercarme antes de escribirle. Que encaje con el post sea del tema que sea.">${esc(promptCompleto)}</textarea>
       <label class="cp-cmt__l" for="cp-cmt-post">Publicación de LinkedIn <span>— pega aquí el texto del post</span></label>
       <textarea class="form-input cp-cmt__ta" id="cp-cmt-post" rows="4" placeholder="Pega aquí la publicación que quieres comentar…">${esc(_cpCmt.post)}</textarea>
+      <label class="cp-cmt__l" for="cp-cmt-reply">Su comentario <span>— solo si vas a responderle debajo (en LinkedIn, «Responder» ya lo etiqueta)</span></label>
+      <textarea class="form-input cp-cmt__ta" id="cp-cmt-reply" rows="2" placeholder="Opcional: pega lo que comentó esta persona">${esc(_cpCmt.reply || '')}</textarea>
       <div class="cp-cmt__row">
         <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopyPrompt(${cid},${seqId})" title="Reglas, quién eres, tu instrucción y la publicación: para pegar en ChatGPT, Claude o Gemini">${NI('copy')} Copiar para mi IA</button>
         <button class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
@@ -30975,14 +30977,15 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     _cpCmt.cid = cid; _cpCmt.stepId = stepId; _cpCmt.seqId = seqId;
     const post = ($('cp-cmt-post')?.value || '').trim();
     const prompt = ($('cp-cmt-prompt')?.value || '').trim();
-    _cpCmt.post = post;
-    if (!post) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
+    const reply = ($('cp-cmt-reply')?.value || '').trim();
+    _cpCmt.post = post; _cpCmt.reply = reply;
+    if (!post && !reply) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
     _cpCmt.loading = true; _cpCmt.err = ''; _cpCmtPaint();
     const btn = document.getElementById('cp-cmt-go'); if (btn) btn.disabled = true;
     try {
       const r = await apiFetch(`${API}/lm/ai/comment`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contact_id: cid, step_id: stepId, sequence_id: seqId, prompt, post, identidad_incluida: true }),
+        body: JSON.stringify({ contact_id: cid, step_id: stepId, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, identidad_incluida: true }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'No se pudo generar el comentario');
@@ -30996,10 +30999,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   }
   async function cmtCopyPrompt(cid, seqId) {
     const prompt = ($('cp-cmt-prompt')?.value || '').trim(), post = ($('cp-cmt-post')?.value || '').trim();
-    if (!post) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
-    if (_cpCmt) _cpCmt.post = post;
+    const reply = ($('cp-cmt-reply')?.value || '').trim();
+    if (!post && !reply) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
+    if (_cpCmt) { _cpCmt.post = post; _cpCmt.reply = reply; }
     try {
-      const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, identidad_incluida: true }) });
+      const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, identidad_incluida: true }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.texto) throw new Error(d.error || 'No se pudo armar la instrucción');
       const ok = () => showBanner('✓ Copiado. Pégalo en tu IA', 'success');
