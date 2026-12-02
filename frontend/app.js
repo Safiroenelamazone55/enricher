@@ -30983,7 +30983,16 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <textarea class="form-input cp-cmt__ta" id="cp-cmt-voz" rows="3" maxlength="1500" placeholder="Ej. Frases cortas y cercanas, sin exclamaciones. Suelo cerrar con una pregunta. Nunca digo «gran post».">${esc(cl.li_estilo || '')}</textarea>
       <div class="cp-cmt__row"><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmtSaveVoz()">Guardar mi voz</button></div></details>`;
   }
+  function _cmtListoHtml() {
+    const r = _cmtCtx && _cmtCtx.d && _cmtCtx.d.registro_hoy;
+    if (r) return `<div class="cp-cmt__listo is-ok"><b>${NI('check', 13)} Registrado a las ${new Date(r.fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</b><span>${esc(r.texto)}</span><em>Publícalo en LinkedIn y pulsa «Hecha → siguiente».</em></div>`;
+    return `<div class="cp-cmt__listo"><span>Pulsa <b>Ver sus publicaciones</b>, elige una en FLOW y copia la instrucción: queda registrado solo. Después publica y pulsa <b>Hecha → siguiente</b>.</span></div>`;
+  }
+  window.addEventListener('focus', () => { if (_cmtCtx && document.getElementById('cp-cmt-listo')) _cmtCtxLoad(_cmtCtx.cid, _cmtCtx.seqId, true); });
+  const _cmtManualAbierto = () => { try { return localStorage.getItem('nova_cmt_manual') === '1'; } catch (_) { return false; } };
+  function cmtManual(abierto) { try { localStorage.setItem('nova_cmt_manual', abierto ? '1' : '0'); } catch (_) {} }
   function _cmtCtxPaint() {
+    const l = document.getElementById('cp-cmt-listo'); if (l) l.innerHTML = _cmtListoHtml();
     const n = document.getElementById('cp-cmt-count'); if (n) n.textContent = _cmtCountTxt();
     const p = document.getElementById('cp-cmt-prev'); if (p) p.innerHTML = _cmtPrevHtml();
     const v = document.getElementById('cp-cmt-vozbox'); if (v && !(v.querySelector('details') || {}).open) v.innerHTML = _cmtVozHtml();
@@ -31020,15 +31029,18 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="cp-taskbar__tpl cp-cmt">
       <div class="seqdo-tpl-hd"><span>${NI('sparkles')} Comentario de LinkedIn</span><span class="cp-cmt__count" id="cp-cmt-count">${_cmtCountTxt()}</span></div>
       ${(rol && !rol.hay) ? `<div class="cp-cmt__warn">El cliente <b>${esc(rol.c.nombre)}</b> no tiene configurado el perfil de LinkedIn desde el que comenta, así que la instrucción va sin rol. <a href="#" onclick="LeadManagerModule.openClientDrawer(${rol.c.id});return false;">Completar cargo y empresa ›</a></div>` : ''}
-      ${paso(1, 'Copia su publicación y pégala', (u.act ? `<button type="button" class="cp-cmt__link" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'act')">Ver sus publicaciones ↗</button>` : '') + `<button type="button" class="cp-cmt__link cp-cmt__link--mut" onclick="LeadManagerModule.seqDoNoActivity()" title="Registrar el paso como omitido y avanzar">No tiene nada reciente</button>`)}
+      <div id="cp-cmt-listo">${_cmtListoHtml()}</div>
+      <div class="cp-cmt__acc"><button type="button" class="cp-cmt__link cp-cmt__link--mut" onclick="LeadManagerModule.seqDoNoActivity()" title="Registrar el paso como omitido y avanzar">No tiene nada reciente</button></div>
+      <div id="cp-cmt-prev">${_cmtPrevHtml()}</div>
+      <div id="cp-cmt-vozbox">${_cmtVozHtml()}</div>
+      <details class="cp-cmt__det cp-cmt__manual"${(_cmtManualAbierto() || _cpCmt.post || _cpCmt.reply || _cpCmt.resp) ? ' open' : ''}><summary onclick="LeadManagerModule.cmtManual(!this.parentElement.open)">Prepararlo aquí, sin FLOW</summary>
+      ${paso(1, 'Copia su publicación y pégala', u.act ? `<button type="button" class="cp-cmt__link" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'act')">Ver sus publicaciones ↗</button>` : '')}
       <textarea class="form-input cp-cmt__ta" id="cp-cmt-post" rows="3" oninput="LeadManagerModule.cmtKeep()" placeholder="Pega aquí el texto de la publicación…">${esc(_cpCmt.post)}</textarea>
       <details class="cp-cmt__det"${_cpCmt.reply ? ' open' : ''}><summary>Responderle debajo de un comentario suyo <span>— opcional</span></summary>
         <textarea class="form-input cp-cmt__ta" id="cp-cmt-reply" rows="2" oninput="LeadManagerModule.cmtKeep()" placeholder="Pega lo que comentó esta persona (en LinkedIn, «Responder» ya la etiqueta)">${esc(_cpCmt.reply || '')}</textarea></details>
-      <div id="cp-cmt-prev">${_cmtPrevHtml()}</div>
       ${paso(2, 'Elige cómo suena y copia la instrucción')}
       ${_cmtChips('Enfoque', 'enfoque', _CMT_ENF)}${_cmtChips('Tono', 'tono', _CMT_TONO)}
       <div class="cp-cmt__row">${_cmtSel('Largo', 'largo', _CMT_LARGO)}${_cmtSel('Emojis', 'emoji', _CMT_EMOJI)}${_cmtSel('Quiero', 'opciones', _CMT_OPC)}</div>
-      <div id="cp-cmt-vozbox">${_cmtVozHtml()}</div>
       <details class="cp-cmt__det"><summary>Ver o ajustar la instrucción <span>— solo para esta vez</span></summary>
         <textarea class="form-input cp-cmt__ta cp-cmt__ta--prompt" id="cp-cmt-prompt" rows="8" oninput="LeadManagerModule.cmtKeep()">${esc(prompt)}</textarea>
         <a class="cp-cmt__cfg" href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Cambiarla para todo el paso ›</a></details>
@@ -31037,9 +31049,10 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         <button type="button" class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
       </div>
       <div id="cp-cmt-out">${_cpCmtOutHtml()}</div>
-      ${paso(3, 'Pega la respuesta de tu IA')}
-      <textarea class="form-input cp-cmt__ta" id="cp-cmt-resp" rows="3" oninput="LeadManagerModule.cmtResp(${cid})" placeholder="Pega aquí lo que te devolvió la IA…">${esc(_cpCmt.resp || '')}</textarea>
-      <div id="cp-cmt-ops">${_cmtOpsHtml(cid)}</div>
+      <details class="cp-cmt__det"${_cpCmt.resp ? ' open' : ''}><summary>Guardar el texto exacto del comentario <span>— opcional</span></summary>
+        <textarea class="form-input cp-cmt__ta" id="cp-cmt-resp" rows="3" oninput="LeadManagerModule.cmtResp(${cid})" placeholder="Pega aquí lo que te devolvió la IA…">${esc(_cpCmt.resp || '')}</textarea>
+        <div id="cp-cmt-ops">${_cmtOpsHtml(cid)}</div></details>
+      </details>
     </div>`;
   }
   function _cpCmtOutHtml() {
@@ -31098,7 +31111,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, estilo: _cmtElegido(), identidad_incluida: true }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.texto) throw new Error(d.error || 'No se pudo armar la instrucción');
-      const ok = () => showBanner('✓ Copiado. Pégalo en tu IA', 'success');
+      const ok = () => showBanner(d.registrado ? '✓ Copiado y registrado. Pégalo en tu IA' : '✓ Copiado. Pégalo en tu IA', 'success');
+      if (_cmtCtx) _cmtCtxLoad(_cmtCtx.cid, _cmtCtx.seqId, true);
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(d.texto).then(ok).catch(() => _seqDoCopyFallback(d.texto, ok));
       else _seqDoCopyFallback(d.texto, ok);
     } catch (e) { showBanner(e.message, 'error'); }
@@ -46447,7 +46461,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
     rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
-    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, cmtKeep, cmtResp, cmtSaveVoz, cpSaveLiPub, seqDoNoActivity,
+    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, cmtKeep, cmtResp, cmtManual, cmtSaveVoz, cpSaveLiPub, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,
     seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,

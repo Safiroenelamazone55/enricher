@@ -9289,10 +9289,12 @@ app.post('/api/lm/ai/comment/instruccion', requireAuth, async (req, res) => {
   const b = req.body || {};
   const post = String(b.post || '').trim().slice(0, 12000);
   try {
-    const { promptComentario, limpiaRespuesta } = require('./services/aiPersonalizeService');
-    const respuesta = limpiaRespuesta(b.respuesta);
+    const { promptComentario, limpiaRespuesta, anotarInstruccion } = require('./services/aiPersonalizeService');
+    const respuesta = limpiaRespuesta(b.respuesta), cid = parseInt(b.contact_id) || 0;
     if (!post && !respuesta) return res.status(400).json({ error: 'Pega primero la publicación de LinkedIn' });
-    res.json(await promptComentario(pool, req.workspaceOwnerId, { contactId: parseInt(b.contact_id) || 0, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, respuesta, estilo: b.estilo, identidadIncluida: b.identidad_incluida === true }));
+    const r = await promptComentario(pool, req.workspaceOwnerId, { contactId: cid, sequenceId: parseInt(b.sequence_id) || null, prompt: String(b.prompt || '').slice(0, 8000), post, respuesta, estilo: b.estilo, identidadIncluida: b.identidad_incluida === true });
+    const reg = cid ? await anotarInstruccion(pool, req.workspaceOwnerId, cid, { post, respuesta, estilo: b.estilo }).catch(e => { console.error('[lm-ai-comment-instr] registro', e.message); return null; }) : null;
+    res.json({ ...r, registrado: !!reg });
   } catch (err) { console.error('[lm-ai-comment-instr]', err.message); res.status(400).json({ error: 'No se pudo armar la instrucción' }); }
 });
 // Contexto de la tarea «Comentar»: la voz del cliente, lo que ya le comenté a esta persona y cuántos comentarios llevo.
@@ -9301,9 +9303,9 @@ app.get('/api/lm/ai/comment/contexto', requireAuth, async (req, res) => {
   if (!cid) return res.status(400).json({ error: 'Falta el contacto' });
   try {
     const { rows: [cl] } = await pool.query(`SELECT id, nombre, li_estilo FROM outbound_clients WHERE user_id=$1 AND id = COALESCE((SELECT outbound_client_id FROM lm_contacts WHERE id=$2 AND user_id=$1), (SELECT outbound_client_id FROM sequences WHERE id=$3 AND user_id=$1))`, [uid, cid, sid]);
-    const { rows: previos } = await pool.query(`SELECT regexp_replace(nota, '^.*?Comentario en LinkedIn:\\s*', '') AS texto, fecha FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' ORDER BY fecha DESC LIMIT 4`, [uid, cid]);
+    const { rows: previos } = await pool.query(`SELECT btrim(regexp_replace(nota, '^.*?Comentario en LinkedIn(:| ·)\\s*', '')) AS texto, fecha, fecha::date = CURRENT_DATE AS de_hoy FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' ORDER BY fecha DESC LIMIT 5`, [uid, cid]);
     const { rows: [n] } = await pool.query(`SELECT COUNT(*) FILTER (WHERE fecha::date = CURRENT_DATE)::int AS hoy, COUNT(*)::int AS semana FROM activities WHERE user_id=$1 AND tipo='comentario_li' AND fecha > NOW() - INTERVAL '7 days'`, [uid]);
-    res.json({ cliente: cl || null, previos, hoy: n.hoy, semana: n.semana });
+    res.json({ cliente: cl || null, registro_hoy: previos.find(p => p.de_hoy) || null, previos: previos.filter(p => !p.de_hoy).slice(0, 4), hoy: n.hoy, semana: n.semana });
   } catch (e) { console.error('[lm-ai-comment-ctx]', e.message); res.status(500).json({ error: 'No se pudo cargar' }); }
 });
 app.patch('/api/outbound-clients/:id/li-estilo', requireAuth, async (req, res) => {

@@ -409,10 +409,28 @@ function _bloqueMemoria({ voz, previos }) {
   return (v ? 'MI FORMA DE ESCRIBIR (respétala en este comentario):\n' + v + '\n\n' : '') +
     (previos && previos.length ? 'COMENTARIOS QUE YA LE DEJÉ A ESTA PERSONA (no repitas su arranque, su idea ni su estructura):\n' + previos.map(p => '· ' + p).join('\n') + '\n\n' : '');
 }
+// Un registro de comentario por contacto y día: lo último que se copió es lo que vale.
+async function anotarComentario(pool, userId, contactId, detalle) {
+  const { rows: [k] } = await pool.query(`SELECT outbound_client_id FROM lm_contacts WHERE id=$1 AND user_id=$2`, [contactId, userId]);
+  if (!k) return null;
+  const nota = '💬 Comentario en LinkedIn' + detalle;
+  const { rows: [prev] } = await pool.query(`SELECT id FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' AND fecha::date = CURRENT_DATE ORDER BY id DESC LIMIT 1`, [userId, contactId]);
+  if (prev) { await pool.query(`UPDATE activities SET nota=$1, fecha=NOW() WHERE id=$2`, [nota, prev.id]); return { id: prev.id, updated: true }; }
+  const { rows: [ins] } = await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'comentario_li','linkedin',$4,NOW(),'hecha') RETURNING id`, [userId, contactId, k.outbound_client_id || null, nota]);
+  return { id: ins.id };
+}
+const NOMBRES_ESTILO = { enfoque: { pregunta: 'Pregunta', aportar: 'Aportar', felicitar: 'Felicitar', acuerdo: 'De acuerdo', matizar: 'Matizar', agradecer: 'Agradecer' }, tono: { cercano: 'Cercano', carismatico: 'Carismático', directo: 'Directo', humor: 'Con humor' }, largo: { corto: 'Muy corto', desarrollado: '2–3 frases' } };
+// Al copiar la instrucción se da por usada: queda en la ficha sobre qué se comentó y cómo, sin pegar nada de vuelta.
+function anotarInstruccion(pool, userId, contactId, { post, respuesta, estilo }) {
+  const r = limpiaRespuesta(respuesta), x = estilo || {};
+  const corto = t => { const l = String(t || '').replace(/\s+/g, ' ').trim(); return l.length > 160 ? l.slice(0, 157) + '…' : l; };
+  const como = [['Enfoque', 'enfoque'], ['Tono', 'tono'], ['Largo', 'largo']].map(([n, k]) => NOMBRES_ESTILO[k][x[k]] && n + ': ' + NOMBRES_ESTILO[k][x[k]]).filter(Boolean);
+  return anotarComentario(pool, userId, contactId, ' · ' + [r ? 'respuesta a su comentario «' + corto(r.comentario) + '»' : 'sobre «' + corto(post) + '»', ...como].join(' · '));
+}
 async function _comentariosPrevios(pool, userId, contactId) {
   if (!contactId) return [];
   const { rows } = await pool.query(`SELECT nota FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='comentario_li' AND fecha::date < CURRENT_DATE ORDER BY fecha DESC LIMIT 4`, [userId, contactId]);
-  return rows.map(r => String(r.nota || '').replace(/^.*?Comentario en LinkedIn:\s*/, '').replace(/\s+/g, ' ').slice(0, 300)).filter(Boolean);
+  return rows.map(r => String(r.nota || '').replace(/^.*?Comentario en LinkedIn(?::| ·)\s*/, '').replace(/\s+/g, ' ').slice(0, 300)).filter(Boolean);
 }
 // Cuerpo de la petición (instrucción + persona + publicación), igual para la IA de Nova y para copiar en otra.
 function _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz, previos }) {
@@ -549,5 +567,6 @@ async function enrichCompany(query) {
 }
 
 module.exports = {
+  anotarComentario, anotarInstruccion,
   promptComentario, instruccionComentario, limpiaRespuesta,
   queuePersonalize, queueSize, getSettings, generateComment, enrichCompany, RATES };

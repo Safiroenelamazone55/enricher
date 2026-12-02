@@ -494,7 +494,7 @@ function comPintar(forzar) {
   box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + campos +
     chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels +
     '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>' +
-    '<label for="com-resp">Respuesta de tu IA</label><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pégala aquí para copiarla limpia y registrarla">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div>';
+    '<details class="com-opc"' + (_com.resp ? ' open' : '') + '><summary>Guardar el texto exacto (opcional)</summary><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pega aquí la respuesta de tu IA">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div></details>';
   const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
 }
 // Lo que devolvió la IA, separado en opciones; la traducción se enseña pero nunca se copia
@@ -554,7 +554,7 @@ async function comCopiar() {
   if (b) b.disabled = false;
   if (!r || r.error || !r.texto) return comNota((r && r.error) || 'Nova no respondió. Vuelve a intentarlo.', 'err');
   if (!(await comPortapapeles(r.texto))) return comNota('No pude copiar al portapapeles.', 'err');
-  comNota('✓ Copiada' + (r.secuencia ? ' (instrucción de «' + r.secuencia + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
+  comNota('✓ Copiada' + (r.registrado ? ' y registrada en su ficha' : '') + (r.secuencia ? ' (instrucción de «' + r.secuencia + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.registrado ? ' Luego marca la tarea como hecha en Nova.' : '') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
 }
 $('pro-body').addEventListener('input', ev => {
   const id = ev.target.id;
