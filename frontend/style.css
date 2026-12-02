@@ -22689,3 +22689,5 @@ small { font-size: 12px; line-height: 16px; }
 .cn-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}.cn-hd h4{margin:0}.cn-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #F1F4F2}.cn-row:first-of-type{border-top:0}.cn-t{flex:1;min-width:0}.cn-t b{display:block;font-size:14px;line-height:20px;font-weight:600}.cn-t small{display:block;font-size:12px;line-height:16px;color:#6B7770}.lim2-camp{margin-top:12px;padding-top:10px;border-top:1px dashed #D9DEDB}.lim2-camp__h{font-size:12px;font-weight:600;line-height:16px;color:#6B7770;margin-bottom:2px}
 
 .ll-selbar button.is-link { background: transparent; border-color: transparent; color: #1D4ED8; text-decoration: underline; padding: 4px 6px; }
+.cp-cmt__sel { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; color: var(--text-2, #5B6660); }
+.cp-cmt__sel .form-input { width: auto; height: 30px; min-height: 0; padding: 0 26px 0 8px; font-size: 12px; }

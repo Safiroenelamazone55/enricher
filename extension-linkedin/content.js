@@ -224,24 +224,28 @@
     if (m[2]) return Math.round(parseFloat(m[1].replace(',', '.')) * (/k/i.test(m[2]) ? 1000 : 1000000)) || 0;
     return Number(m[1].replace(/[.,]/g, '')) || 0;
   };
+  const CAJA = '[data-testid="expandable-text-box"]';
+  // Un comentario es el bloque con botón «Reply»; cualquier otra caja de texto es la publicación
+  const bloqueComentario = (caja, tope) => { for (let e = caja.parentElement; e && e !== tope && e.querySelectorAll(CAJA).length === 1; e = e.parentElement) if ([...e.querySelectorAll('button')].some(b => /^(reply|responder)/i.test(b.getAttribute('aria-label') || (b.innerText || '').trim()))) return e; return null; };
+  const ARRIBA = /(reposted this|likes? this|loves this|celebrates this|supports this|finds this|commented\b|replied\b|reacted to|compartió|volvió a publicar|ha publicado de nuevo|recomienda|le gusta|le encanta|comentó|ha comentado|respondió|reaccionó)/i;
   function datosPost(c) {
-    const lineas = String(c.innerText || '').split('\n').map(s => s.replace(/​/g, '').trim()).filter(Boolean);
+    const lineas = String(c.innerText || '').split('\n').map(s => s.replace(/\u200b/g, '').trim()).filter(Boolean);
     if (/^(feed post|publicaci[oó]n del feed|publicaci[oó]n en el feed)$/i.test(lineas[0] || '')) lineas.shift();
-    // «X reposted this / likes this / commented on…» arriba = actividad AJENA, no una publicación suya
-    const ajeno = /(reposted this|likes? this|loves this|celebrates this|supports this|finds this|commented on|replied to|reacted to|compartió|volvió a publicar|ha publicado de nuevo|recomienda|le gusta|le encanta|comentó|ha comentado|respondió|reaccionó)/i.test(lineas[0] || '');
+    // «X reposted this / likes this / commented…» arriba = actividad. Si X comentó en SU PROPIA publicación, sigue siendo suya.
+    const cab = ARRIBA.test(lineas[0] || '') ? lineas.shift() : '';
+    const propia = /(commented|replied|comentó|ha comentado|respondió)/i.test(cab) && !!lineas[0] && cab.toLowerCase().startsWith(lineas[0].toLowerCase());
+    const ajeno = !!cab && !propia, autor = lineas[0] || '';
     const lEdad = lineas.slice(0, 8).find(l => /^\d+\s*[a-zñ]+\.?\s*•/i.test(l)) || '';
-    const box = c.querySelector('[data-testid="expandable-text-box"]');
+    const box = [...c.querySelectorAll(CAJA)].find(b => !bloqueComentario(b, c));
     const texto = String((box && box.innerText) || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
     const btn = re => [...c.querySelectorAll('button[aria-label]')].find(b => re.test(b.getAttribute('aria-label') || ''));
     const reac = btn(/reaction button|bot[oó]n de reacci|^react|^reaccionar/i), com = btn(/^(comment|comentar)/i);
-    return { ajeno, autor: ajeno ? '' : (lineas[0] || ''), titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
+    return { ajeno, autor: ajeno ? '' : autor, titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l) && !l.includes(autor)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
   }
   // Comentarios que la persona dejó (para responderle debajo). Un comentario es el bloque que tiene botón «Reply»; la otra caja de texto es la publicación.
   function leerComentarios(slug) {
-    const CAJA = '[data-testid="expandable-text-box"]';
     const limpia = b => String(b.innerText || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
     const slugHref = h => { const m = String(h || '').match(/\/in\/([^\/?#]+)/i); if (!m) return ''; try { return decodeURIComponent(m[1]).toLowerCase(); } catch (_) { return m[1].toLowerCase(); } };
-    const bloque = (caja, tope) => { for (let e = caja.parentElement; e && e !== tope && e.querySelectorAll(CAJA).length === 1; e = e.parentElement) if ([...e.querySelectorAll('button')].some(b => /^(reply|responder)/i.test(b.getAttribute('aria-label') || (b.innerText || '').trim()))) return e; return null; };
     const out = [];
     for (const c of postsLista()) {
       const lineas = String(c.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
@@ -250,16 +254,16 @@
       const autorPost = (lineas[0] || '').slice(0, 120);
       let post = '';
       for (const caja of c.querySelectorAll(CAJA)) {
-        const b = bloque(caja, c);
+        const b = bloqueComentario(caja, c);
         if (!b) { post = post || limpia(caja).slice(0, 6000); continue; }
         const a = [...b.querySelectorAll('a[href*="/in/"]')].find(x => !caja.contains(x));
         if (!a || slugHref(a.getAttribute('href')) !== slug) continue;
         const edad = String(b.innerText || '').split('\n').map(x => x.trim()).find(x => /^\d+\s*(s|m|h|d|w|mo|yr|y|min|seg|sem|meses|mes|años?)\.?(\s*\(.*\))?$/i.test(x)) || '';
         const texto = limpia(caja).slice(0, 3000);
-        if (texto.length >= 2) out.push({ comentario: texto, post, autorPost, edad: edad.replace(/\s*\(.*$/, ''), dias: edad ? edadDias(edad) : null });
+        if (texto.length >= 2 && !out.some(o => o.comentario === texto && o.post === post)) out.push({ comentario: texto, post, autorPost, edad: edad.replace(/\s*\(.*$/, ''), dias: edad ? edadDias(edad) : null });
       }
     }
-    return out.slice(0, 8);
+    return out.slice(0, 30);
   }
   const esActividad = () => /^\/in\/[^/]+\/recent-activity/.test(location.pathname);
   // Lee lo que ya está cargado en pantalla (sin clics): las publicaciones propias de la persona, para elegir cuál comentar
@@ -267,7 +271,9 @@
     const m = location.pathname.match(/^\/in\/([^/?#]+)/);
     if (!m || !esActividad()) return { actividad: false };
     const seleccion = String((window.getSelection && window.getSelection()) || '').trim().slice(0, 6000);
-    const posts = postsLista().map(datosPost).filter(p => !p.ajeno && p.texto.length >= 20).slice(0, 12);
+    // Todas sus publicaciones cargadas (también las de solo imagen o video), sin repetir
+    const items = [...document.querySelectorAll('main [role="listitem"]')].filter(e => String(e.innerText || '').includes('\n')).filter(e => e.querySelector(CAJA) || e.querySelector('button[aria-label^="Reaction button"], button[aria-label^="Botón de reacci"]'));
+    const vistos = new Set(), posts = items.map(datosPost).filter(p => { if (p.ajeno) return false; const k = [p.texto.slice(0, 140), p.edad, p.reacciones, p.comentarios].join('|'); if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 40);
     const slug = decodeURIComponent(m[1]).toLowerCase();
     return { actividad: true, slug, posts, comentarios: leerComentarios(slug), seleccion: seleccion.length >= 3 ? seleccion : '' };
   }

@@ -413,7 +413,7 @@ function pintarProspecto() {
     '<div class="pf-acts">' + btnCamp + '<button id="pf-save"' + (c ? ' class="hecho" disabled' : '') + '>' + (c ? IC.ok + 'Guardado en Nova' : IC.plus + 'Guardar contacto') + '</button></div>' +
     '<div id="pf-msg" class="pf-msg">' + htmlMsg() + '</div><div id="pf-pick"></div>' +
     (pro && pro.error ? '<div class="msg warn pf-msg">' + avico('warn') + '<div>No pude consultar a Nova (' + esc(pro.error) + '). Reintento solo.</div></div>' : '') +
-    (ins.length ? '<div class="pf-seq">' + ins.map(i => '<span class="' + (i.estado === 'activo' ? '' : 'p') + '" title="Paso ' + esc(i.paso) + '">' + esc(i.nombre) + (i.estado === 'activo' ? '' : ' · ' + esc(i.estado)) + '</span>').join('') + '</div>' : '') +
+    (ins.length > 1 || (ins.length && ins[0].estado !== 'activo') ? '<div class="pf-seq">' + ins.map(i => '<span class="' + (i.estado === 'activo' ? '' : 'p') + '" title="Paso ' + esc(i.paso) + '">' + esc(i.nombre) + (i.estado === 'activo' ? '' : ' · ' + esc(i.estado)) + '</span>').join('') + '</div>' : '') +
     '<div class="pf-card" id="pf-com"></div>' +
     '<div class="pf-card"><h3>Información de contacto</h3>' +
     '<label for="pf-email">Email</label><div class="pf-in">' + IC.mail + '<input id="pf-email" type="email" placeholder="Introducir email" autocomplete="off" value="' + esc(c ? c.email : '') + '">' + pillEmail + '</div><div class="pf-nota" id="pf-email-n"></div>' +
@@ -421,56 +421,76 @@ function pintarProspecto() {
   comPintar();
 }
 // ── Comentar o responder (manual, sin API): se leen sus publicaciones o sus comentarios, se elige y se copia la instrucción para cualquier IA ──
-const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', leido: null, texto: '', suyo: '', autorPost: '', sel: -1, nota: '', nivel: '' });
+const ENFOQUES = [['', 'Libre'], ['pregunta', 'Pregunta'], ['aportar', 'Aportar'], ['felicitar', 'Felicitar'], ['acuerdo', 'De acuerdo'], ['matizar', 'Matizar'], ['agradecer', 'Agradecer']];
+const TONOS = [['', 'Natural'], ['cercano', 'Cercano'], ['carismatico', 'Carismático'], ['directo', 'Directo'], ['humor', 'Con humor']];
+let _estilo = { enfoque: '', tono: '' };
+chrome.storage.local.get({ comEstilo: _estilo }, r => { if (r && r.comEstilo) _estilo = r.comEstilo; });
+const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', leido: null, texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' });
 let _com = comNuevo('');
-function comElegidos(posts) {
-  const mes = posts.filter(p => p.dias == null || p.dias <= 30), base = mes.length ? mes : posts;
-  const peso = p => p.reacciones + p.comentarios * 3;
-  const reciente = base.reduce((a, b) => ((b.dias == null ? 999 : b.dias) < (a.dias == null ? 999 : a.dias) ? b : a), base[0]);
-  const top = base.reduce((a, b) => (peso(b) > peso(a) ? b : a), base[0]);
-  const lista = [reciente, top, ...base].filter((p, i, t) => p && t.indexOf(p) === i).slice(0, 4);
-  return { mes: mes.length, lista: lista.map(p => ({ ...p, reciente: p === reciente, top: p === top && peso(p) > 0 })) };
+const comClave = x => (x.comentario || x.texto || (x.edad + '|' + x.reacciones)).slice(0, 140);
+// Se muestran TODAS, de la más nueva a la más antigua; la recomendación solo se marca, la elección es de quien comenta
+function comMarcar(items, nota) {
+  const lista = items.map((x, n) => ({ x, n })).sort((a, b) => ((a.x.dias == null ? 999 : a.x.dias) - (b.x.dias == null ? 999 : b.x.dias)) || a.n - b.n).map(o => ({ ...o.x }));
+  if (!lista.length) return lista;
+  const mes = lista.filter(p => p.dias == null || p.dias <= 30), base = mes.length ? mes : lista;
+  const mejor = f => base.reduce((a, b) => (f(b) > f(a) ? b : a), base[0]);
+  const rec = mejor(p => nota(p) / (1 + (p.dias || 0) / 7)); rec.rec = true;
+  lista[0].reciente = true;
+  if (lista[0].reacciones != null) { const top = mejor(p => p.reacciones + p.comentarios * 3); if (top.reacciones + top.comentarios > 0) top.top = true; }
+  return lista;
 }
-const comLista = () => !_com.leido ? null : _com.modo === 'com' ? _com.leido.coms : _com.leido.posts.lista;
+const comPosts = l => comMarcar(l, p => (p.texto.length >= 40 ? 1 : 0.1) * (1 + p.reacciones + p.comentarios * 3));
+const comComentarios = l => comMarcar(l, c => Math.min(c.comentario.length, 300));
+const comLista = () => !_com.leido ? null : _com.modo === 'com' ? _com.leido.coms : _com.leido.posts;
 function comElige(i) {
   const x = (comLista() || [])[i]; if (!x) return;
-  _com.sel = i;
+  _com.sel = i; _com.clave = comClave(x);
   if (_com.modo === 'com') { _com.suyo = x.comentario; _com.texto = x.post; _com.autorPost = x.autorPost; } else _com.texto = x.texto;
 }
+const comRecomendada = () => Math.max(0, (comLista() || []).findIndex(x => x.rec));
+const comLimpio = extra => Object.assign(_com, { texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' }, extra || {});
 function comAjusta() { const p = perfilActual; if (_com.slug !== p.slug || (p.actividad && p.actividad !== _com.pag)) _com = comNuevo(p.slug, p.actividad || ''); }
+let _comN = 0;
 async function comRefrescar() {
   const p = perfilActual; if (!p.hayPerfil) return;
   comAjusta();
-  if (!p.actividad || (comLista() || []).length) { comPintar(); return; }
+  const escribiendo = document.activeElement && /^com-(txt|suyo)$/.test(document.activeElement.id);
+  if (!p.actividad || escribiendo) { comPintar(); return; }
   const r = await msg('publicaciones_leer');
   if (!r || !r.actividad || r.slug !== _com.slug) return;
-  _com.leido = { posts: comElegidos(r.posts || []), coms: (r.comentarios || []).slice(0, 5) };
-  if (!_com.texto && !_com.suyo) comElige(0);
+  const n = (r.posts || []).length * 100 + (r.comentarios || []).length;
+  if (_com.leido && n <= _comN && (comLista() || []).length) return;     // solo se repinta si al bajar en la página aparecen más
+  _comN = n;
+  _com.leido = { posts: comPosts(r.posts || []), coms: comComentarios(r.comentarios || []) };
+  if (!_com.texto && !_com.suyo) comElige(comRecomendada()); else if (_com.clave) _com.sel = (comLista() || []).findIndex(x => comClave(x) === _com.clave);
   comPintar();
 }
 function comPintar(forzar) {
   const box = $('pf-com'), p = perfilActual; if (!box) return;
   comAjusta();
   const com = _com.modo === 'com', ls = comLista();
-  const sig = JSON.stringify([p.actividad, p.slug, _com.modo, ls && ls.map(x => (x.comentario || x.texto).slice(0, 30)), _com.sel]);
+  const sig = JSON.stringify([p.actividad, p.slug, _com.modo, ls && ls.map(x => comClave(x).slice(0, 30)), _com.sel]);
   if (!forzar && box.dataset.sig === sig && box.innerHTML) return; box.dataset.sig = sig;
-  const seg = '<div class="com-seg"><button class="com-s' + (com ? '' : ' on') + '" data-m="post">Sus publicaciones</button><button class="com-s' + (com ? ' on' : '') + '" data-m="com">Sus comentarios</button></div>';
-  const ir = '<button class="pri com-w" id="com-abrir">' + (com ? 'Ver sus comentarios' : 'Ver sus publicaciones') + '</button>';
-  const enPagina = com ? p.actividad === 'comments' : p.actividad && p.actividad !== 'comments';
+  const antes = box.querySelector('.com-list'), alto = antes ? antes.scrollTop : 0;
+  const seg = '<div class="com-seg"><button class="com-s' + (com ? '' : ' on') + '" data-m="post">Sus publicaciones' + (!com && ls && ls.length ? ' · ' + ls.length : '') + '</button><button class="com-s' + (com ? ' on' : '') + '" data-m="com">Sus comentarios' + (com && ls && ls.length ? ' · ' + ls.length : '') + '</button></div>';
+  const ir = '<button class="com-ir" id="com-abrir">' + (com ? 'Ver todos sus comentarios ›' : 'Ver todas sus publicaciones ›') + '</button>';
+  const enPagina = com ? p.actividad === 'comments' : !!p.actividad && p.actividad !== 'comments';
   const tarjetas = !ls ? '' : ls.map((x, i) => '<button class="com-p' + (i === _com.sel ? ' on' : '') + '" data-p="' + i + '"><span class="com-m">' +
-    (x.reciente ? '<i>Más reciente</i>' : '') + (x.top ? '<i class="t">Más interacción</i>' : '') +
-    '<small>' + esc(x.edad || '') + (com ? ' · en la publicación de ' + esc(x.autorPost || '—') : ' · ' + x.reacciones + ' reacciones · ' + x.comentarios + ' comentarios') + '</small></span><span class="com-t">' + esc(com ? x.comentario : x.texto) + '</span></button>').join('');
+    (x.rec ? '<i class="r">★ Recomendad' + (com ? 'o' : 'a') + '</i>' : '') + (x.reciente ? '<i>Reciente</i>' : '') + (x.top ? '<i class="t">Top</i>' : '') +
+    '<small>' + esc(x.edad || '') + (com ? ' · en la de ' + esc(x.autorPost || '—') : ' · 👍 ' + x.reacciones + ' · 💬 ' + x.comentarios) + '</small></span><span class="com-t">' + esc((com ? x.comentario : x.texto) || '(sin texto: imagen o video)') + '</span></button>').join('');
   const ver = !p.actividad ? ir + '<div class="pf-nota">O pega el texto abajo.</div>'
     : !ls ? '<div class="pf-nota">Leyendo la página…</div>'
-    : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco y pulsa «Volver a leer».' : '') + '</div>' + (enPagina ? '' : ir)
-    : (!com && !_com.leido.posts.mes ? '<div class="pf-nota warn">No hay publicaciones propias de los últimos 30 días; estas son anteriores.</div>' : '') + tarjetas + (com && !enPagina ? ir : '');
+    : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco en la página.' : '') + '</div>' + (enPagina ? '' : ir)
+    : '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
+  const chips = (rot, lista, k) => '<div class="com-chips"><b>' + rot + '</b>' + lista.map(([v, t]) => '<button class="com-e' + ((_estilo[k] || '') === v ? ' on' : '') + '" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div>';
   const campos = com
-    ? '<label for="com-suyo">Su comentario (al que vas a responder)</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
-      '<label for="com-txt">La publicación, como contexto</label><textarea id="com-txt" class="com-ta" rows="3" placeholder="Opcional">' + esc(_com.texto) + '</textarea>'
-    : '<label for="com-txt">Publicación elegida</label><textarea id="com-txt" class="com-ta" rows="5" placeholder="Texto de la publicación…">' + esc(_com.texto) + '</textarea>';
-  box.innerHTML = '<h3>Comentar o responder</h3>' + seg + ver +
-    (p.actividad ? '<div class="com-l"><button class="com-a" id="com-leer">Volver a leer</button><button class="com-a" id="com-sel">Usar lo seleccionado</button></div>' : '') +
-    campos + '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>';
+    ? '<label for="com-suyo">Su comentario</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
+      '<label for="com-txt">La publicación (contexto)</label><textarea id="com-txt" class="com-ta" rows="2" placeholder="Opcional">' + esc(_com.texto) + '</textarea>'
+    : '<label for="com-txt">Publicación elegida</label><textarea id="com-txt" class="com-ta" rows="3" placeholder="Texto de la publicación…">' + esc(_com.texto) + '</textarea>';
+  box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + campos +
+    chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') +
+    '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>';
+  const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
 }
 const comNota = (t, nivel) => { _com.nota = t || ''; _com.nivel = nivel || ''; const m = $('com-nota'); if (m) { m.className = 'pf-nota ' + _com.nivel; m.textContent = _com.nota; } };
 async function comPortapapeles(t) {
@@ -482,24 +502,25 @@ async function comCopiar() {
   if (com && suyo.length < 2) return comNota('Elige o pega primero su comentario.', 'warn');
   if (!com && post.length < 10) return comNota('Elige o pega primero la publicación.', 'warn');
   const b = $('com-copiar'); b.disabled = true; comNota('Preparando la instrucción…');
-  const r = await msg('instruccion', { slug: perfilActual.slug, nombre: perfilActual.nombre, titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null });
+  const r = await msg('instruccion', { slug: perfilActual.slug, nombre: perfilActual.nombre, titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null, estilo: _estilo });
   if (b) b.disabled = false;
   if (!r || r.error || !r.texto) return comNota((r && r.error) || 'Nova no respondió. Vuelve a intentarlo.', 'err');
   if (!(await comPortapapeles(r.texto))) return comNota('No pude copiar al portapapeles.', 'err');
-  comNota('✓ Copiada' + (r.secuencia ? ' con la instrucción de «' + r.secuencia + '»' : '') + '. Pégala en tu IA. ' + (com ? 'En LinkedIn pulsa «Responder» bajo su comentario (la etiqueta sale sola) y pega la respuesta a continuación.' : 'Luego pega su respuesta como comentario.') + (r.sin_identidad ? ' Falta completar tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
+  comNota('✓ Copiada' + (r.secuencia ? ' (instrucción de «' + r.secuencia + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
 }
 $('pro-body').addEventListener('input', ev => {
   const id = ev.target.id; if (id !== 'com-txt' && id !== 'com-suyo') return;
   if (id === 'com-suyo') { _com.suyo = ev.target.value; _com.autorPost = ''; } else _com.texto = ev.target.value;
-  _com.sel = -1; document.querySelectorAll('.com-p.on').forEach(x => x.classList.remove('on'));
+  _com.sel = -1; _com.clave = ''; document.querySelectorAll('.com-p.on').forEach(x => x.classList.remove('on'));
 });
 $('pro-body').addEventListener('click', async ev => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.classList.contains('com-p')) { comElige(Number(b.dataset.p)); comNota(''); comPintar(true); }
-  else if (b.classList.contains('com-s')) { Object.assign(_com, { modo: b.dataset.m, texto: '', suyo: '', autorPost: '', sel: -1, nota: '', nivel: '' }); comElige(0); comPintar(true); comRefrescar(); }
+  else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); }
+  else if (b.classList.contains('com-s')) { comLimpio({ modo: b.dataset.m }); comElige(comRecomendada()); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-abrir') msg('publicaciones_abrir', { slug: perfilActual.slug, tipo: _com.modo === 'com' ? 'comentarios' : 'publicaciones' });
-  else if (b.id === 'com-leer') { Object.assign(_com, { leido: null, texto: '', suyo: '', autorPost: '', sel: -1, nota: '', nivel: '' }); comPintar(true); comRefrescar(); }
-  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer'); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; comNota(''); comPintar(true); const t = $(_com.modo === 'com' ? 'com-suyo' : 'com-txt'); if (t) t.value = r.seleccion; } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
+  else if (b.id === 'com-leer') { comLimpio({ leido: null }); _comN = 0; comPintar(true); comRefrescar(); }
+  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer'); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
   else if (b.id === 'com-copiar') comCopiar();
 });
 let _pm = { t: '', n: '' };   // último aviso de la ficha: sobrevive a que la ficha se repinte

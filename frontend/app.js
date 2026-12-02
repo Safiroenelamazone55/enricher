@@ -30910,6 +30910,13 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   // genera, copia y pega el comentario en LinkedIn a mano; luego marca la tarea hecha.
   // El resultado se pinta solo en #cp-cmt-out para no perder lo que ya escribió.
   let _cpCmt = null; // { key, cid, post, out, model, cost, loading, err }
+  // Enfoque y tono del comentario (se recuerdan; los mismos que ofrece FLOW)
+  const _CMT_ENF = [['', 'Libre'], ['pregunta', 'Pregunta'], ['aportar', 'Aportar'], ['felicitar', 'Felicitar'], ['acuerdo', 'De acuerdo'], ['matizar', 'Matizar'], ['agradecer', 'Agradecer']];
+  const _CMT_TONO = [['', 'Natural'], ['cercano', 'Cercano'], ['carismatico', 'Carismático'], ['directo', 'Directo'], ['humor', 'Con humor']];
+  function _cmtEstilo() { try { return JSON.parse(localStorage.getItem('nova_cmt_estilo')) || {}; } catch (_) { return {}; } }
+  function cmtEstilo(k, v) { const e = _cmtEstilo(); e[k] = v; try { localStorage.setItem('nova_cmt_estilo', JSON.stringify(e)); } catch (_) {} }
+  const _cmtSel = (rot, k, ops) => `<label class="cp-cmt__sel">${rot} <select class="form-input" id="cp-cmt-${k}" onchange="LeadManagerModule.cmtEstilo('${k}',this.value)">${ops.map(([v, t]) => `<option value="${v}"${(_cmtEstilo()[k] || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const _cmtElegido = () => ({ enfoque: $('cp-cmt-enfoque')?.value || '', tono: $('cp-cmt-tono')?.value || '' });
   function _cpCmtHtml(cid, st, seqId) {
     const key = `${cid}:${st.id}`;
     if (!_cpCmt || _cpCmt.key !== key) _cpCmt = { key, cid, post: '', out: '', idioma: '', trad: '', sinId: false, model: '', cost: 0, loading: false, err: '' };
@@ -30937,6 +30944,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <label class="cp-cmt__l" for="cp-cmt-reply">Su comentario <span>— solo si vas a responderle debajo (en LinkedIn, «Responder» ya lo etiqueta)</span></label>
       <textarea class="form-input cp-cmt__ta" id="cp-cmt-reply" rows="2" placeholder="Opcional: pega lo que comentó esta persona">${esc(_cpCmt.reply || '')}</textarea>
       <div class="cp-cmt__row">
+        ${_cmtSel('Enfoque', 'enfoque', _CMT_ENF)}${_cmtSel('Tono', 'tono', _CMT_TONO)}
         <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.cmtCopyPrompt(${cid},${seqId})" title="Reglas, quién eres, tu instrucción y la publicación: para pegar en ChatGPT, Claude o Gemini">${NI('copy')} Copiar para mi IA</button>
         <button class="btn btn--ghost btn--sm" id="cp-cmt-go" onclick="LeadManagerModule.cmtGenerate(${cid},${st.id},${seqId})" title="Necesita una clave de IA en el servidor">${NI('sparkles')} Generar en Nova</button>
         <a class="cp-cmt__cfg" href="#" onclick="LeadManagerModule.seqDoEditStep(${st.id});return false;">Editar la instrucción del paso</a>
@@ -30985,7 +30993,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     try {
       const r = await apiFetch(`${API}/lm/ai/comment`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contact_id: cid, step_id: stepId, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, identidad_incluida: true }),
+        body: JSON.stringify({ contact_id: cid, step_id: stepId, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, estilo: _cmtElegido(), identidad_incluida: true }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'No se pudo generar el comentario');
@@ -31003,7 +31011,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (!post && !reply) { showBanner('Pega primero la publicación de LinkedIn', 'error'); $('cp-cmt-post')?.focus(); return; }
     if (_cpCmt) { _cpCmt.post = post; _cpCmt.reply = reply; }
     try {
-      const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, identidad_incluida: true }) });
+      const r = await apiFetch(`${API}/lm/ai/comment/instruccion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, sequence_id: seqId, prompt, post, respuesta: reply ? { comentario: reply } : null, estilo: _cmtElegido(), identidad_incluida: true }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.texto) throw new Error(d.error || 'No se pudo armar la instrucción');
       const ok = () => showBanner('✓ Copiado. Pégalo en tu IA', 'success');
@@ -46310,7 +46318,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
     rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
-    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, seqDoNoActivity,
+    cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,
     seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,

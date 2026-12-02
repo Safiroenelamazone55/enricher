@@ -258,7 +258,7 @@ async function _callModel(model, tier, cfg, contact, baseAsunto, baseCuerpo) {
 // mensual siga siendo honesto, sin ensuciar la bandeja de borradores.
 // ─────────────────────────────────────────────────────────────────────
 // Arma la instrucción para copiar (no llama a ninguna IA): contacto de Nova o, si aún no está guardado, nombre y titular leídos de LinkedIn.
-async function promptComentario(pool, userId, { contactId, sequenceId, clienteId, prompt, post, identidadIncluida, nombre, titular, respuesta }) {
+async function promptComentario(pool, userId, { contactId, sequenceId, clienteId, prompt, post, identidadIncluida, nombre, titular, respuesta, estilo }) {
   let c = null;
   if (contactId) ({ rows: [c] } = await pool.query(`
     SELECT k.id, k.nombre, k.apellido, k.cargo, k.seniority, k.departamento, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, co.target_tier,
@@ -273,10 +273,10 @@ async function promptComentario(pool, userId, { contactId, sequenceId, clienteId
     prompt = se.renderTemplate(prompt, await se.attachCustom(pool, { ...c, contact_id: c.id, user_id: userId }, userId));
   }
   const autor = c ? _contactFacts(c) : [nombre && 'Nombre: ' + nombre, titular && 'Titular: ' + titular].filter(Boolean).join('\n');
-  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
+  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
 }
 
-async function generateComment(pool, userId, { contactId, stepId, sequenceId, prompt, post, identidadIncluida, respuesta }) {
+async function generateComment(pool, userId, { contactId, stepId, sequenceId, prompt, post, identidadIncluida, respuesta, estilo }) {
   const cfg = await getSettings(pool, userId);
   if (cfg.enabled === false) throw new Error('IA desactivada en configuración');
   if (cfg.spent_month >= Number(cfg.monthly_budget_usd)) {
@@ -306,7 +306,7 @@ async function generateComment(pool, userId, { contactId, stepId, sequenceId, pr
 
   const tier  = _autoTier(c);
   const model = tier === 'alto' ? (cfg.model_high || MODEL_HIGH) : (cfg.model_volume || MODEL_VOLUME);
-  const r = await _callComment(model, cfg, c, identidadIncluida ? null : yo, prompt, texto, identidadIncluida, respuesta);
+  const r = await _callComment(model, cfg, c, identidadIncluida ? null : yo, prompt, texto, identidadIncluida, respuesta, estilo);
 
   const rate = RATES[r.servedModel] || RATES[model] || { in: 1, out: 5 };
   const cost = (r.inputTokens * rate.in + r.outputTokens * rate.out) / 1e6;
@@ -378,27 +378,47 @@ function limpiaRespuesta(r) {
   const comentario = String((r && r.comentario) || '').trim().slice(0, 3000);
   return comentario ? { comentario, autor_post: String(r.autor_post || '').trim().slice(0, 200) } : null;
 }
+// Enfoque (qué hace el comentario) y tono (cómo suena), elegidos al copiar o generar.
+const ENFOQUES = {
+  pregunta: 'Que sea (o termine en) una pregunta genuina y concreta sobre algo de lo que dijo, fácil de contestar.',
+  aportar: 'Suma algo útil: un ángulo, un matiz o una consecuencia práctica que el texto no dice, sin dar cátedra ni inventar datos.',
+  felicitar: 'Felicita por algo concreto de lo que cuenta.',
+  acuerdo: 'Coincide con una idea concreta y di en pocas palabras por qué.',
+  matizar: 'Discrepa o matiza con respeto una idea concreta, sin sonar a corrección.',
+  agradecer: 'Agradece algo concreto de lo que compartió y por qué te sirve.',
+};
+const TONOS = {
+  cercano: 'Cercano y cálido, de tú a tú.',
+  carismatico: 'Con chispa y seguridad: una frase con personalidad, que se recuerde, sin exagerar ni adular.',
+  directo: 'Directo y sobrio, sin adornos.',
+  humor: 'Con un toque de humor ligero y respetuoso; nunca sarcasmo ni bromas sobre la persona.',
+};
+function _bloqueEstilo(estilo) {
+  const e = estilo && ENFOQUES[estilo.enfoque], t = estilo && TONOS[estilo.tono];
+  if (!e && !t) return '';
+  return 'ELEGIDO PARA ESTE COMENTARIO (si la instrucción de arriba dice otra cosa, manda esto):\n' + [e && '· Enfoque: ' + e, t && '· Tono: ' + t].filter(Boolean).join('\n') + '\n\n';
+}
 // Cuerpo de la petición (instrucción + persona + publicación), igual para la IA de Nova y para copiar en otra.
-function _pedidoComentario({ prompt, autor, post, respuesta }) {
+function _pedidoComentario({ prompt, autor, post, respuesta, estilo }) {
   const instr = `INSTRUCCIÓN PARA ESTE COMENTARIO:\n${String(prompt || '').trim() || '(sin instrucción específica: comenta de forma natural y relevante)'}\n\n`;
   const pub = String(post || '').trim().slice(0, 8000), r = limpiaRespuesta(respuesta);
-  if (!r) return instr + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
-  return instr + `${MODO_RESPUESTA}\n\n` + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
+  if (!r) return instr + _bloqueEstilo(estilo) + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
+  return instr + `${MODO_RESPUESTA}\n\n` + _bloqueEstilo(estilo) + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
     `PUBLICACIÓN (solo contexto${r.autor_post ? '; la escribió ' + r.autor_post : ''}):\n"""\n${pub || '(no tengo su texto: no inventes qué dice ni qué muestra)'}\n"""\n\n` +
     `SU COMENTARIO (al que respondo):\n"""\n${r.comentario}\n"""\n\n`;
 }
 
 // Instrucción completa para pegar en cualquier IA (ChatGPT, Claude, Gemini…): sin API ni costo.
-function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta }) {
+function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo }) {
   const yoBloque = _bloqueYo(yo, identidadIncluida);
-  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta }) +
+  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta, estilo }) +
     // Si la instrucción del paso ya define su formato de salida, manda el suyo (no se le añade otro que lo contradiga).
     (/\bSALIDA\b/.test(prompt || '') ? 'Responde ahora con el comentario.'
       : 'Devuélveme SOLO el comentario listo para pegar: sin comillas, sin explicaciones y sin varias opciones. ' +
         'Si no está en español, añade debajo una línea «--- no publicar ---» y su traducción al español.');
 }
 
-async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida, respuesta) {
+async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncluida, respuesta, estilo) {
   let Anthropic;
   try { Anthropic = require('@anthropic-ai/sdk'); }
   catch { throw new Error('Falta @anthropic-ai/sdk (npm install en backend)'); }
@@ -419,7 +439,7 @@ async function _callComment(model, cfg, contact, yo, prompt, post, identidadIncl
   const yoBloque = _bloqueYo(yo, identidadIncluida);
 
   const user =
-    (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor: _contactFacts(contact), post, respuesta }) +
+    (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor: _contactFacts(contact), post, respuesta, estilo }) +
     `Escribe el comentario listo para pegar. El formato de salida es SIEMPRE el JSON indicado al principio, aunque la instrucción pida otro.`;
 
   const isFable = (model === 'claude-fable-5' || model === 'claude-mythos-5');
