@@ -23256,6 +23256,7 @@ const LeadManagerModule = (() => {
   let _clients = [];          // clientes outbound (unidad principal)
   let _campaigns = [];        // campañas (Fase 2)
   let _sequences = [];        // secuencias (Fase 3)
+  let _fest = { paises: [], zonas: {} }, _festIdx = {}, _calMemo = new WeakMap();   // festivos nacionales (GET /lm/festivos)
   let _seqOnCreated = null;   // callback(seq) opcional — si está seteado, saveSequence lo llama en vez de navegar a la secuencia (usado por el compose del Inbox)
   let _cmpOnCreated = null;   // mismo patrón que _seqOnCreated pero para campañas — usado por "Crear nueva" en bulkAddOpen
   let _steps = [];            // pasos de secuencia (Fase 3)
@@ -23361,7 +23362,7 @@ const LeadManagerModule = (() => {
       apiFetch(`${API}/lm/custom-fields`).then(r => r && r.ok && r.json().then(j => { _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; _renderBody(); })).catch(() => {});
     }
     try {
-      const [lr, cr, cmr, sr, str, ar, cor, ctr, tplr, mbr] = await Promise.all([
+      const [lr, cr, cmr, sr, str, ar, cor, ctr, tplr, mbr, fer] = await Promise.all([
         apiFetch(`${API}/leads`).catch(() => null),
         apiFetch(`${API}/outbound-clients`).catch(() => null),
         apiFetch(`${API}/campaigns`).catch(() => null),
@@ -23372,7 +23373,9 @@ const LeadManagerModule = (() => {
         apiFetch(`${API}/lm/contacts`).catch(() => null),
         apiFetch(`${API}/lm/templates`).catch(() => null),
         apiFetch(`${API}/lm/mailboxes`).catch(() => null),
+        apiFetch(`${API}/lm/festivos`).catch(() => null),
       ]);
+      if (fer && fer.ok) _festSet(await fer.json().catch(() => null));
       _data       = (lr && lr.ok)   ? await lr.json()  : [];
       _clients    = (cr && cr.ok)   ? await cr.json()  : [];
       _campaigns  = (cmr && cmr.ok) ? await cmr.json() : [];
@@ -23814,14 +23817,14 @@ const LeadManagerModule = (() => {
     _lmSaveViewState();
     if (_section === 'client' && _activeClient) _pcMount(_activeClient); else _pcUnmount();
     if (document.getElementById('lm-wa-host')) _waUnmount();   // el WhatsApp vuelve a su sitio antes de repintar
-    if      (_section === 'dashboard') body.innerHTML = _vDashboard();
+    if      (_section === 'dashboard') body.innerHTML = _festAviso() + _vDashboard();
     else if (_section === 'clients')   body.innerHTML = _vClients();
     else if (_section === 'client')    body.innerHTML = _vClientDetail(_activeClient);
     else if (_section === 'campaigns') { body.innerHTML = _vCampaigns(); _cmPaint(); }
     else if (_section === 'sequences') { body.innerHTML = _vSequences(); _sqPaint(); }
     else if (_section === 'sequence')  body.innerHTML = _vSequenceDetail(_activeSeq);
     else if (_section === 'activities') body.innerHTML = _vActivities();
-    else if (_section === 'tasks')     body.innerHTML = _vTasks();
+    else if (_section === 'tasks')     body.innerHTML = _festAviso() + _vTasks();
     else if (_section === 'inbox')     { body.innerHTML = _vInbox(); _ibSize(); requestAnimationFrame(_ibFit); }
     else if (_section === 'wa')        { body.innerHTML = _vWaList(); _waMount(); }
     else if (_section === 'calls')     body.innerHTML = _vCalls();
@@ -24612,7 +24615,7 @@ const LeadManagerModule = (() => {
         <td class="cm-c-act"><label class="cm-tg" title="${puede ? (est === 'activa' ? 'Pausar la secuencia' : 'Reanudar la secuencia') : (est === 'draft' ? 'Lánzala desde la secuencia (necesita pasos y prospectos)' : 'No se puede activar en este estado')}"><input type="checkbox"${est === 'activa' ? ' checked' : ''}${puede ? '' : ' disabled'} onchange="LeadManagerModule.sxToggle(${id},this.checked)"><i></i></label></td>
         <td class="cm-c-name" onclick="LeadManagerModule.openSequence(${id})"><div class="cm-name">${ico}<div class="cm-name__t"><div class="ldh-name">${esc(s.nombre)}</div><div class="ldh-sub">${cmp ? esc(cmp) : '&nbsp;'}</div></div></div></td>
         <td class="ldh-dim">${cli ? esc(cli) : '—'}</td>
-        <td><span class="cm-st" style="--c:${ec[2]}">${ec[1]}</span>${(s.awaiting || 0) > 0 ? ` <span class="seq-app-n" title="Emails esperando tu aprobación">${s.awaiting} por aprobar</span>` : ''}</td>
+        <td><span class="cm-st" style="--c:${ec[2]}">${ec[1]}</span>${_festChip(s)}${(s.awaiting || 0) > 0 ? ` <span class="seq-app-n" title="Emails esperando tu aprobación">${s.awaiting} por aprobar</span>` : ''}</td>
         <td>${canales}</td>
         <td class="ldh-num" title="${steps.length ? steps[steps.length - 1].dia + ' días' : ''}">${steps.length || '—'}</td>
         <td><div class="cm-prog" title="${hechos} de ${tot} contactados"><span class="cm-prog__bar"><i style="width:${pct}%"></i></span><b>${tot}</b></div></td>
@@ -25283,12 +25286,6 @@ const LeadManagerModule = (() => {
         <div class="cc-grp">SMS · Llamadas</div><div class="cc-row is-off"><span class="cc-row__t"><b>SMS y llamadas</b><small>Se podrán conectar como remitentes.</small></span>${_CC_SOON}</div></div>`;
   }
   const _CC_ZONAS = ['America/Lima', 'America/Bogota', 'America/Mexico_City', 'America/Santiago', 'America/Argentina/Buenos_Aires', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/Madrid', 'Europe/Paris', 'Europe/Berlin', 'Europe/London', 'UTC'];
-  // Mismos feriados y claves que backend/services/holidays.js — por país, para que "pausar durante las vacaciones" no confunda un país con otro.
-  const _CC_FERIADOS = {
-    PE: { nombre: 'Perú', feriados: [['ano_nuevo', 'Año Nuevo (1 ene)'], ['dia_trabajo', 'Día del Trabajo (1 may)'], ['san_pedro_pablo', 'San Pedro y San Pablo (29 jun)'], ['fiestas_patrias_1', 'Fiestas Patrias (28 jul)'], ['fiestas_patrias_2', 'Fiestas Patrias (29 jul)'], ['santa_rosa', 'Santa Rosa de Lima (30 ago)'], ['combate_angamos', 'Combate de Angamos (8 oct)'], ['todos_santos', 'Todos los Santos (1 nov)'], ['inmaculada', 'Inmaculada Concepción (8 dic)'], ['navidad', 'Navidad (25 dic)']] },
-    US: { nombre: 'Estados Unidos', feriados: [['new_year', "New Year's Day (1 ene)"], ['mlk', 'Martin Luther King Jr. Day'], ['presidents', "Presidents' Day"], ['memorial', 'Memorial Day'], ['juneteenth', 'Juneteenth (19 jun)'], ['independence', 'Independence Day (4 jul)'], ['labor', 'Labor Day'], ['columbus', 'Columbus Day'], ['veterans', 'Veterans Day (11 nov)'], ['thanksgiving', 'Thanksgiving'], ['christmas', 'Christmas Day (25 dic)']] },
-    MX: { nombre: 'México', feriados: [['ano_nuevo', 'Año Nuevo (1 ene)'], ['constitucion', 'Día de la Constitución'], ['benito_juarez', 'Natalicio de Benito Juárez'], ['dia_trabajo', 'Día del Trabajo (1 may)'], ['independencia', 'Día de la Independencia (16 sep)'], ['revolucion', 'Día de la Revolución'], ['navidad', 'Navidad (25 dic)']] },
-  };
   function _ccPlan() {
     const p = _cc.cfg.planificacion, g = _cc.global || {}, dn = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
     return `<div class="cc-card"><h4>Lanzamiento automático</h4>${_ccSw('planificacion.lanzamiento_auto', 'Activar el lanzamiento automático para esta campaña', { desc: 'En cuanto añadas un prospecto a una secuencia de esta campaña que todavía esté en borrador, se lanza sola — no hace falta pulsar «Lanzar secuencia» cada vez.' })}</div>
@@ -25296,24 +25293,13 @@ const LeadManagerModule = (() => {
         <div class="cc-lbl">Días de envío</div><div class="cc-days">${dn.map((d, i) => `<button type="button" class="${p.dias.includes(i + 1) ? 'is-on' : ''}" onclick="LeadManagerModule.ccDia(${i + 1})">${d}</button>`).join('')}</div>
         <p class="cc-note" style="margin:0 0 14px">Cómo se envía cada canal (manual, automático o asistido) y sus límites: pestaña <a href="#" onclick="LeadManagerModule.ccTab('canales');return false">Canales y límites</a>.</p>
         <div class="cc-two"><label><span class="cc-lbl">Enviar cada (minutos)</span><input class="form-input" type="number" min="1" max="240" value="${p.cada_min}" onchange="LeadManagerModule.ccSet('planificacion.cada_min', Number(this.value))"></label>
-          <label><span class="cc-lbl">Zona horaria</span><input class="form-input" list="cc-zonas" value="${esc(p.zona)}" placeholder="La de cada secuencia" onchange="LeadManagerModule.ccSet('planificacion.zona', this.value.trim())"><datalist id="cc-zonas">${_CC_ZONAS.map(z => `<option value="${z}">`).join('')}</datalist></label></div>
+          <label><span class="cc-lbl">Zona horaria</span><input class="form-input" list="cc-zonas" value="${esc(p.zona)}" placeholder="La de cada secuencia" onchange="LeadManagerModule.ccSetRep('planificacion.zona', this.value.trim())"><datalist id="cc-zonas">${_CC_ZONAS.map(z => `<option value="${z}">`).join('')}</datalist></label></div>
         <p class="cc-note">Horario de envío: de <b>${g.window_start != null ? g.window_start : 9}:00</b> a <b>${g.window_end != null ? g.window_end : 18}:00</b>${g.send_weekends ? ' (incluye fines de semana)' : ''}. Ese horario es global para todo Nova y se cambia en Configuración de envío.</p></div>
       <div class="cc-card"><h4>Fecha de fin <small>(opcional)</small></h4><p class="cc-note">La campaña deja de enviar en esta fecha. Elige qué ocurre con los prospectos que siguen en la secuencia.</p>
         <div class="cc-two"><label><span class="cc-lbl">Fecha</span><input class="form-input" type="date" value="${esc(p.fecha_fin)}" onchange="LeadManagerModule.ccSet('planificacion.fecha_fin', this.value)"></label>
           <label><span class="cc-lbl">Con quien siga en la secuencia</span><select class="form-input" onchange="LeadManagerModule.ccSet('planificacion.al_finalizar', this.value)"><option value="terminar"${p.al_finalizar === 'terminar' ? ' selected' : ''}>Terminar su secuencia</option><option value="pausar"${p.al_finalizar === 'pausar' ? ' selected' : ''}>Pausarlo</option></select></label></div></div>
-      <div class="cc-card"><h4>Pausar durante las vacaciones</h4><p class="cc-note">Elige el país de tus prospectos y qué feriados de ese país pausan el envío automático. Un feriado de otro país nunca pausará esta campaña — se reanuda sola al día siguiente.</p>
-        <label class="cc-lbl" style="display:block;margin-bottom:6px">País</label>
-        <select class="form-input" style="max-width:260px" onchange="LeadManagerModule.ccSetRep('planificacion.vacaciones_pais', this.value)">
-          <option value=""${!p.vacaciones_pais ? ' selected' : ''}>— Ninguno (no pausar por feriados) —</option>
-          ${Object.entries(_CC_FERIADOS).map(([k, v]) => `<option value="${k}"${p.vacaciones_pais === k ? ' selected' : ''}>${esc(v.nombre)}</option>`).join('')}
-        </select>
-        ${p.vacaciones_pais && _CC_FERIADOS[p.vacaciones_pais] ? `<div class="cc-days" style="flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-top:12px">${_CC_FERIADOS[p.vacaciones_pais].feriados.map(([k, l]) => `<label class="cc-rad" style="display:inline-flex;width:auto;padding:6px 10px"><input type="checkbox"${p.vacaciones.includes(k) ? ' checked' : ''} onchange="LeadManagerModule.ccVacToggle('${k}', this.checked)"><span style="margin-left:6px;font-size:14px">${esc(l)}</span></label>`).join('')}</div>` : ''}</div>`;
-  }
-  function ccVacToggle(k, on) {
-    const a = _cc.cfg.planificacion.vacaciones;
-    const i = a.indexOf(k);
-    if (on && i < 0) a.push(k); else if (!on && i >= 0) a.splice(i, 1);
-    _cc.dirty = true;
+      <div class="cc-card"><h4>Esperas entre pasos</h4>${_conteoHtml('cc-conteo', p.conteo_dias)}</div>
+      <div class="cc-card"><h4>Pausar durante las vacaciones</h4><p class="cc-note">Elige durante qué festivos se pausa la campaña. Se pausa y se reanuda automáticamente después de ellos.</p>${_festPickHtml('cc-fest', p.festivos, p.zona)}</div>`;
   }
   function _ccCrm() {
     return `<div class="cc-card"><h4>Integración con CRM</h4>${['HubSpot', 'Salesforce', 'Pipedrive'].map(n => `<div class="cc-row is-off"><span class="cc-row__t"><b>${n}</b><small>No conectado</small></span>${_CC_SOON}</div>`).join('')}<p class="cc-note">Elige el CRM que quieras usar con esta campaña. Nova todavía no tiene integraciones de CRM.</p></div>`;
@@ -25826,6 +25812,8 @@ const LeadManagerModule = (() => {
       out += `<span class="seq-start-chip" title="Fecha de inicio de la secuencia">${NI('calendar', 12)} ${future ? 'Arranca' : 'Inició'} ${d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' })}</span>`;
     }
     if (s.timezone) { const w = _suggestWindow(s.timezone); out += `<span class="seq-tz-chip" title="Zona del prospecto: ${esc(s.timezone)}. Ventana recomendada 9–11 h de su hora local.">${NI('clock', 12)} ${esc(_tzShort(s.timezone))} · envía ≈ ${w.her} tu hora</span>`; }
+    const fp = _cal(s).paises;
+    if (fp.length) out += `<span class="seq-tz-chip" title="Nova no envía en los festivos nacionales">${NI('calendar', 12)} Festivos: ${esc(fp.map(p => _festIdx[p].nombre).join(', '))}</span>`;
     return out;
   }
   function tzSearch() {
@@ -25844,6 +25832,7 @@ const LeadManagerModule = (() => {
     if (h) h.value = tz;
     if (inp) inp.value = tz ? (name + ' · ' + _tzShort(tz)) : '';
     if (list) list.style.display = 'none';
+    const f = document.getElementById('seq-fest'); if (f) _festPoner('seq-fest', f.value, tz);   // «Automático» sigue a la zona elegida
   }
   function tzBlur() { setTimeout(() => { const l = document.getElementById('seq-tz-list'); if (l) l.style.display = 'none'; }, 180); }
   // ═══════════ Rendimiento (paso 4): resumen (embudo y estadísticas) y detalle por paso, con periodo, remitente y canal ═══════════
@@ -25975,6 +25964,8 @@ const LeadManagerModule = (() => {
     const launched = (s.estado || 'draft') !== 'draft';
     if (!launched) return `<div class="lz-ban lz-ban--i"><span>Esta secuencia aún <b>no se ha lanzado</b>: no se envía nada hasta que la lances.</span></div>`;
     if (s.estado !== 'activa') return `<div class="lz-ban lz-ban--w"><span>La secuencia está <b>${esc((_CC_SEQ_EST || {})[s.estado] || s.estado)}</b>: no se están enviando actividades.</span></div>`;
+    const fi = _festInfo(s, 0);
+    if (fi && fi.hoy) return `<div class="lz-ban lz-ban--w"><span>Hoy no se envían actividades: <b>festivo en ${esc(fi.f.paisNombre)} (${esc(fi.f.nombre)})</b>. Se reanuda el ${_fmtDiaL(fi.reanuda)}. <a href="javascript:void(0)" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar planificación de envío</a></span></div>`;
     const tz = s.timezone || 'America/Lima', days = _sanSendDays(s.send_days);
     let hh = 12, wd = 1, label = '';
     try { const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(new Date()); const g = k => (p.find(x => x.type === k) || {}).value; hh = parseInt(g('hour')); wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(g('weekday')); label = g('hour') + ':' + g('minute'); } catch (_) {}
@@ -27515,7 +27506,7 @@ const LeadManagerModule = (() => {
         <button class="seqtop__ib" title="Más acciones" onclick="LeadManagerModule.seqMoreMenu(event,${id})">${ic('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>', 16)}</button>
       </div>
       <div class="seqtop__row2"><div class="seqtop__steps">${stepsHtml}</div>${g.launched ? '' : `<span class="seqtop__hint${g.p1 && g.p2 ? ' ok' : ''}">${g.p1 && g.p2 ? ic(check, 13) : ic('<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', 13)} ${falta}</span>`}</div>
-    </div>`;
+    </div>${_seqFestBanner(s)}`;
   }
   function seqFav(id) { const a = _seqFavs(), i = a.indexOf(id); if (i >= 0) a.splice(i, 1); else a.push(id); try { localStorage.setItem('lm_seq_fav', JSON.stringify(a)); } catch (_) {} _renderBody(); }
   async function seqSetEstado(id, estado) {
@@ -28412,10 +28403,12 @@ ${rhead}${foot}
     const cfg = card('Configuración', kv([
       ['Estado', esc(ES[s.estado] || s.estado || '')], ['Cliente', cli ? esc(cli.nombre) : ''], ['Campaña', cmp ? esc(cmp.nombre) : ''],
       ['Modo de envío', esc(MODE[s.send_mode] || MODE.manual)], ['Zona horaria', esc(s.timezone || '')], ['Días de envío', sendDays],
+      ['Festivos (sin envío)', esc(_cal(s).paises.map(p => _festIdx[p].nombre).join(', ') || (s.festivos === 'no' ? 'No se pausa' : 'Sin calendario'))], ['Esperas entre pasos', s.conteo_dias === 'naturales' ? 'Días naturales' : 'Días de envío'],
       ['Inicio', s.starts_on ? esc(String(s.starts_on).slice(0, 10)) : ''], ['Contactos que arrancan por día', s.drip_per_day ? s.drip_per_day : ''],
       ['Límite diario de envíos', s.daily_limit ? s.daily_limit : ''], ['Pasos', steps.length ? steps.length + (lastDia ? ' · último paso el día ' + lastDia : '') : 'Sin pasos'],
     ]) + `<div style="margin-top:12px"><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar configuración</button></div>`);
-    if (!list) return cfg + `<div class="cp-empty2" style="padding:22px">Cargando contactos…</div>`;
+    const fiestas = _cal(s).paises.length ? card('Próximos festivos', `<div class="fest-proxl">${_festProximos(_cal(s).paises, 6)}</div>`, 'esos días Nova no envía') : '';
+    if (!list) return cfg + fiestas + `<div class="cp-empty2" style="padding:22px">Cargando contactos…</div>`;
     const empresasN = new Set(list.map(c => c.company_id != null ? 'i' + c.company_id : 'n' + (c.company_nombre || '').toLowerCase())).size;
     const count = (arr, fn) => { const m = {}; arr.forEach(x => { const k = fn(x); if (k) m[k] = (m[k] || 0) + 1; }); return m; };
     const bars = (m, total, empty) => { const ks = Object.keys(m).sort((a, b) => m[b] - m[a]); return ks.map(k => `<div style="display:flex;align-items:center;gap:8px;font-size:12px;margin:3px 0"><span style="width:130px;flex:none">${esc(k)}</span><span style="flex:1;background:#EEF1F4;height:8px"><span style="display:block;height:8px;width:${Math.round(100 * m[k] / (total || 1))}%;background:#0B1220"></span></span><b style="width:34px;text-align:right">${m[k]}</b></div>`).join('') + (empty ? `<div style="font-size:12px;color:#B45309;margin-top:4px">${empty}</div>` : ''); };
@@ -29452,7 +29445,7 @@ ${rhead}${foot}
   // y, si hoy ya pasó la ventana horaria, al día siguiente. Así "aprobar el sábado" no
   // dice "hoy" sino "lun 21 jul" — que es cuando el motor realmente lo suelta.
   function _nextSendDay(scheduledAt, seqId) {
-    const mask = _seqSendDays(seqId);
+    const cal = _seqCal(seqId);
     const cfg = _sendCfg || {};
     const wEnd = cfg.window_end != null ? +cfg.window_end : 18;
     const weekends = !!cfg.send_weekends;
@@ -29462,10 +29455,9 @@ ${rhead}${foot}
     if (_dayOf(d).getTime() === _dayOf(now).getTime() && now.getHours() >= wEnd) {
       d = new Date(_dayOf(now).getTime() + 86400000); // hoy ya cerró la ventana → mañana
     }
-    for (let i = 0; i < 14; i++) {
-      const wd = (d.getDay() + 6) % 7;            // 0 = lunes
+    for (let i = 0; i < 40; i++) {
       const isWk = d.getDay() === 0 || d.getDay() === 6;
-      if (mask[wd] === '1' && (weekends || !isWk)) return _dayOf(d);
+      if (cal.permitido(d) && (weekends || !isWk)) return _dayOf(d);
       d = new Date(_dayOf(d).getTime() + 86400000);
     }
     return _dayOf(d);
@@ -30753,13 +30745,13 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (seq && seq.estado !== 'activa') return [];
     const steps = _seqSteps(id);
     const list = Array.isArray(_seqContacts) ? _seqContacts : [];
-    const mask = _seqSendDays(id);
+    const cal = _seqCal(id);
     return list.filter(e => e.estado === 'activo').map(e => {
       const eff = _effIdx(steps, e.contact_id, (e.paso || 1) - 1);
       if (eff < 0) return null;
       const st = steps[eff];
       if (!_pasoEsTareaManual(st, id)) return null;   // email automático → no es tarea manual
-      const due = _dueForEff(steps, e.contact_id, eff, e.enrolled_at, e.paso_date, mask);
+      const due = _dueForEff(steps, e.contact_id, eff, e.enrolled_at, e.paso_date, cal);
       return { e, st, due };
     }).filter(Boolean).sort((a, b) => a.due - b.due || (a.st.hora || '99:99').localeCompare(b.st.hora || '99:99')
       // Desempate cuando dos tareas caen el MISMO día y ninguna tiene hora fija
@@ -30787,7 +30779,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return list.map(row => {
       const raw = row.due_date || row.created_at;
       const d = raw ? new Date(raw + (row.due_date ? 'T00:00:00' : '')) : new Date();
-      return { kind: 'company', row, st, due: new Date(d.toDateString()) };
+      return { kind: 'company', row, st, due: _cal(seq).sinHoyFestivo(new Date(d.toDateString())) };
     }).sort((a, b) => a.due - b.due);
   }
   function _seqCoTaskRow(t, seqId, today) {
@@ -31929,8 +31921,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (!s || !s.starts_on) return null;
     const base = new Date(String(s.starts_on).slice(0, 10) + 'T00:00:00');
     if (isNaN(base)) return null;
-    const d = new Date(base); d.setDate(d.getDate() + ((st.dia || 1) - 1));
-    return _rollFwdLocal(d, _sanSendDays(s.send_days));
+    return _cal(s).desdeInicio(base, (st.dia || 1) - 1);
   }
   function _stepCalDate(st) {
     const d = _stepDateObj(st);
@@ -32119,49 +32110,155 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         if (eff < 0) return;
         const st = steps[eff];
         if (!_pasoEsTareaManual(st, sq.id)) return;   // email automático → lo envía el motor
-        const due = _dueForEff(steps, c.id, eff, sq.enrolled_at, sq.paso_date, _seqSendDays(sq.id));
+        const due = _dueForEff(steps, c.id, eff, sq.enrolled_at, sq.paso_date, _seqCal(sq.id));
         out.push({ c: c, sq: sq, st: st, due: due });
       });
     });
     return out.sort((a, b) => a.due - b.due || (a.st.hora || '99:99').localeCompare(b.st.hora || '99:99'));
   }
-  // ── Días de cadencia permitidos por secuencia (Lun→Dom, '1'=permitido) ──
+  // ── Calendario de envío por secuencia: días marcados (Lun→Dom, '1'=permitido) + festivos nacionales + forma de contar las esperas.
+  // MISMA regla que backend/services/calendario.js: si se cambia una, se cambia la otra.
   function _sanSendDays(v) { const s = String(v || ''); return (/^[01]{7}$/.test(s) && s.includes('1')) ? s : '1111100'; }
-  function _seqSendDays(seqId) { const s = (_sequences || []).find(x => x.id === seqId); return _sanSendDays(s && s.send_days); }
   function _rollFwdLocal(date, mask) { const x = new Date(date); for (let i = 0; i < 7; i++) { if (mask[(x.getDay() + 6) % 7] === '1') return x; x.setDate(x.getDate() + 1); } return x; }
-  // Fecha de la tarea del paso actual. Si ya completaste un paso (paso_date), el siguiente cuenta
-  // DESDE ese día (+ separación entre pasos): un retraso corre la cadencia, no la comprime.
-  // Sin paso_date (paso 1 o enrolamientos antiguos) ancla en la inscripción, como antes.
-  function _dueForStep(steps, paso, enrolledAt, pasoDate, mask) {
-    const idx = (paso || 1) - 1; const st = steps[idx]; if (!st) return null;
-    let due;
-    const pd = pasoDate ? new Date(String(pasoDate).slice(0, 10) + 'T00:00:00') : null;
-    if (idx > 0 && pd && !isNaN(pd)) {
-      const gap = Math.max(0, (st.dia || 1) - (steps[idx - 1].dia || 1));
-      due = pd; due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + gap);
-    } else {
-      due = new Date(enrolledAt || Date.now()); due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + ((st.dia || 1) - 1));
-    }
-    return _rollFwdLocal(due, mask);
+  function _festSet(d) {
+    if (!d || !Array.isArray(d.paises)) return;
+    _fest = d; _festIdx = {}; _calMemo = new WeakMap();
+    d.paises.forEach(p => { _festIdx[p.k] = { nombre: p.nombre, dias: Object.fromEntries(p.fechas) }; });
   }
-  // Vencimiento del paso EFECTIVO: la cadencia (paso_date) se ancla en el paso
-  // anterior que SÍ aplicó al contacto (no en steps[idx-1]), para que al saltar
-  // ramas el timing sea correcto (ej. el email de Ruta B cae en su día, no hoy).
-  function _dueForEff(steps, cid, eff, enrolledAt, pasoDate, mask) {
+  function _festPaises(festivos, tz) {
+    const v = festivos || 'auto';
+    if (v === 'no') return [];
+    if (v === 'auto') { const p = _fest.zonas[tz]; return p && _festIdx[p] ? [p] : []; }
+    return v.split(',').filter(c => _festIdx[c]);
+  }
+  const _isoLocal = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const _masDias = (d, n) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() + n); return x; };
+  const _hoyMemo = {};
+  // «Hoy» en la zona horaria del prospecto, como fecha local.
+  function _hoyEn(tz) {
+    const m = _hoyMemo[tz || ''];
+    if (m && Date.now() - m.at < 30000) return new Date(m.d);
+    let d;
+    try { const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number); d = new Date(p[0], p[1] - 1, p[2]); } catch (_) { d = _masDias(new Date(), 0); }
+    _hoyMemo[tz || ''] = { at: Date.now(), d: d.getTime() };
+    return d;
+  }
+  function _cal(s) {
+    if (s && _calMemo.has(s)) { const m = _calMemo.get(s); if (m.key === [s.send_days, s.festivos, s.conteo_dias, s.timezone].join('|')) return m.cal; }
+    const q = s || {}, mask = _sanSendDays(q.send_days), tz = q.timezone || '', paises = _festPaises(q.festivos, tz), conteo = q.conteo_dias === 'naturales' ? 'naturales' : 'envio';
+    const feriado = d => { if (!paises.length) return null; const f = _isoLocal(d); for (const p of paises) { const n = _festIdx[p].dias[f]; if (n) return { pais: p, paisNombre: _festIdx[p].nombre, nombre: n }; } return null; };
+    const permitido = d => mask[(d.getDay() + 6) % 7] === '1' && !feriado(d);
+    const rodar = d => { let x = _masDias(d, 0); for (let i = 0; i < 60; i++) { if (permitido(x)) return x; x = _masDias(x, 1); } return _masDias(d, 0); };
+    const sumar = (d, gap) => {
+      if (!(gap > 0)) return rodar(d);
+      if (conteo === 'naturales') return rodar(_masDias(d, gap));
+      let x = _masDias(d, 0), n = 0;
+      for (let i = 0; i < 1500 && n < gap; i++) { x = _masDias(x, 1); if (permitido(x)) n++; }
+      return x;
+    };
+    const desdeInicio = (base, gap) => (conteo === 'naturales' ? sumar(base, gap) : sumar(rodar(base), gap));
+    // Si algo ya toca pero HOY es festivo allí, pasa al siguiente día de envío (como una campaña pausada por festivo).
+    const sinHoyFestivo = due => { if (!paises.length) return due; const h = _hoyEn(tz); if (!feriado(h)) return due; const lim = Math.max(h.getTime(), _masDias(new Date(), 0).getTime()); return due.getTime() > lim ? due : rodar(_masDias(h, 1)); };
+    const cal = { mask, tz, paises, conteo, feriado, permitido, rodar, sumar, desdeInicio, sinHoyFestivo };
+    if (s) _calMemo.set(s, { key: [s.send_days, s.festivos, s.conteo_dias, s.timezone].join('|'), cal });
+    return cal;
+  }
+  function _seqCal(seqId) { return _cal((_sequences || []).find(x => x.id === seqId)); }
+  const _fmtDiaL = d => d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
+  const _festIco = (n) => _llI('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m10 14 4 4M14 14l-4 4"/>', n);
+  // Festivo HOY (fecha del prospecto) o el próximo en un día que se habría enviado.
+  function _festInfo(s, dias) {
+    const c = _cal(s); if (!c.paises.length) return null;
+    const h = _hoyEn(c.tz), hoy = c.feriado(h);
+    if (hoy) return { hoy: true, fecha: h, f: hoy, reanuda: c.rodar(_masDias(h, 1)) };
+    for (let i = 1; i <= dias; i++) { const d = _masDias(h, i), f = c.feriado(d); if (f && c.mask[(d.getDay() + 6) % 7] === '1') return { hoy: false, fecha: d, f, en: i, reanuda: c.rodar(_masDias(d, 1)) }; }
+    return null;
+  }
+  // Aviso dentro de la secuencia (todas sus pestañas) y en el ejecutor de tareas.
+  function _seqFestBanner(s) {
+    if (!s || ['completada', 'archivada'].includes(s.estado)) return '';
+    const i = _festInfo(s, 7); if (!i) return '';
+    const aj = `<button type="button" class="fest-ban__a" onclick="LeadManagerModule.openSequenceDrawer(${s.id})">Ajustar festivos</button>`;
+    if (i.hoy) {
+      const otra = _isoLocal(i.fecha) !== _isoLocal(new Date()) ? ` <em>En ${esc(i.f.paisNombre)} ya es ${_fmtDiaL(i.fecha)}.</em>` : '';
+      return `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>Hoy es festivo nacional en ${esc(i.f.paisNombre)}: ${esc(i.f.nombre)}</b><span>Hoy no deberías trabajar esta secuencia: Nova no envía nada. Se reanuda el <strong>${_fmtDiaL(i.reanuda)}</strong>.${otra}</span></div>${aj}</div>`;
+    }
+    return `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${i.en === 1 ? 'Mañana' : 'Próximo festivo'} en ${esc(i.f.paisNombre)}: ${_fmtDiaL(i.fecha)} · ${esc(i.f.nombre)}.</strong> Ese día no se envía; lo que tocaba pasa al ${_fmtDiaL(i.reanuda)}.</span></div>${aj}</div>`;
+  }
+  // Aviso general (Tareas y Dashboard): secuencias activas con festivo hoy o en los próximos 7 días.
+  function _festAviso() {
+    const g = new Map();
+    (_sequences || []).filter(s => s.estado === 'activa').forEach(s => { const i = _festInfo(s, 7); if (!i) return; const k = (i.hoy ? '0' : '1') + _isoLocal(i.fecha) + i.f.pais; if (!g.has(k)) g.set(k, { i, seqs: [] }); g.get(k).seqs.push(s); });
+    return [...g.keys()].sort().map(k => {
+      const { i, seqs } = g.get(k);
+      const ls = seqs.slice(0, 3).map(s => `<a href="javascript:void(0)" onclick="LeadManagerModule.openSequence(${s.id})">${esc(s.nombre)}</a>`).join(', ') + (seqs.length > 3 ? ` y ${seqs.length - 3} más` : '');
+      if (i.hoy) return `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>Hoy es festivo nacional en ${esc(i.f.paisNombre)}: ${esc(i.f.nombre)}</b><span>Hoy no deberías trabajar ${ls}. Nova no envía y sus tareas pasan al <strong>${_fmtDiaL(i.reanuda)}</strong>.</span></div></div>`;
+      return `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${i.en === 1 ? 'Mañana' : 'El ' + _fmtDiaL(i.fecha)} es festivo en ${esc(i.f.paisNombre)} (${esc(i.f.nombre)}):</strong> ${ls} se reanuda el ${_fmtDiaL(i.reanuda)}.</span></div></div>`;
+    }).join('');
+  }
+  function _festChip(s) {
+    if (!s || s.estado !== 'activa') return '';
+    const i = _festInfo(s, 0);
+    return i && i.hoy ? `<span class="fest-chip" title="${esc(i.f.nombre)} — se reanuda el ${_fmtDiaL(i.reanuda)}">Festivo hoy · ${esc(i.f.paisNombre)}</span>` : '';
+  }
+  // ── Ajustes: «Pausar durante los festivos» y «Esperas entre pasos» (secuencia y campaña) ──
+  function _festProximos(paises, n) {
+    const hoy = _isoLocal(new Date()), all = [];
+    paises.forEach(p => { const x = _fest.paises.find(q => q.k === p); if (x) x.fechas.filter(f => f[0] >= hoy).forEach(f => all.push([f[0], f[1], x.nombre])); });
+    all.sort();
+    return all.slice(0, n).map(f => `<span class="fest-prox"><b>${new Date(f[0] + 'T00:00:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}</b> ${esc(f[1])}${paises.length > 1 ? ' · ' + esc(f[2]) : ''}</span>`).join('');
+  }
+  function _festPickInner(id, v, tz) {
+    const auto = _fest.zonas[tz] && _festIdx[_fest.zonas[tz]] ? _fest.zonas[tz] : '', modo = v === 'auto' ? 'auto' : v === 'no' ? 'no' : 'sel';
+    const sel = modo === 'sel' ? v.split(',') : (modo === 'auto' && auto ? [auto] : []), anio = String(new Date().getFullYear());
+    const seg = [['auto', 'Automático' + (auto ? ' · ' + _festIdx[auto].nombre : '')], ['sel', 'Elegir países'], ['no', 'No pausar']];
+    let h = `<input type="hidden" id="${id}" value="${esc(v)}" data-tz="${esc(tz)}"><div class="fest-seg">${seg.map(([m, l]) => `<button type="button" class="${modo === m ? 'is-on' : ''}" onclick="LeadManagerModule.festMode('${id}','${m}')">${esc(l)}</button>`).join('')}</div>`;
+    if (modo === 'sel') h += `<div class="fest-cards">${_fest.paises.map(p => { const n = p.fechas.filter(f => f[0].startsWith(anio)).length, on = sel.includes(p.k); return `<label class="fest-card${on ? ' is-on' : ''}"><input type="checkbox"${on ? ' checked' : ''} onchange="LeadManagerModule.festPais('${id}','${p.k}',this.checked)"><span><b>Festivos de ${esc(p.nombre)}</b><small>${n} días / año</small></span></label>`; }).join('')}</div>`;
+    if (sel.length) h += `<p class="fest-note">La secuencia se pausa esos días y se reanuda sola. Solo festivos nacionales (no regionales ni locales). Próximos:</p><div class="fest-proxl">${_festProximos(sel, 4)}</div>`;
+    else if (modo === 'no') h += '<p class="fest-note">Se envía también en festivos.</p>';
+    else if (id === 'cc-fest' && !tz) h += '<p class="fest-note">Cada secuencia se pausa en los festivos del país de su zona horaria (p. ej. Europe/Madrid → España).</p>';
+    else h += `<p class="fest-note">${tz ? 'Nova no tiene el calendario de esa zona horaria: usa «Elegir países».' : 'Sin zona horaria no se sabe el país: elige la zona horaria o usa «Elegir países».'}</p>`;
+    return h;
+  }
+  const _festPickHtml = (id, v, tz) => `<div class="fest-pick" id="${id}-wrap">${_festPickInner(id, v || 'auto', tz || '')}</div>`;
+  function _festPoner(id, v, tz) {
+    const w = document.getElementById(id + '-wrap'), i = document.getElementById(id); if (!w || !i) return;
+    w.innerHTML = _festPickInner(id, v, tz != null ? tz : i.dataset.tz || '');
+    if (id === 'cc-fest' && _cc) ccSet('planificacion.festivos', v);
+  }
+  function festMode(id, m) {
+    const i = document.getElementById(id); if (!i) return;
+    if (m !== 'sel') return _festPoner(id, m);
+    const auto = _fest.zonas[i.dataset.tz];
+    _festPoner(id, ['auto', 'no'].includes(i.value) ? (auto && _festIdx[auto] ? auto : 'ES') : i.value);
+  }
+  function festPais(id, k, on) {
+    const i = document.getElementById(id); if (!i) return;
+    const l = new Set(['auto', 'no'].includes(i.value) ? [] : i.value.split(','));
+    if (on) l.add(k); else l.delete(k);
+    _festPoner(id, l.size ? [...l].join(',') : 'no');
+  }
+  const _CONTEO = [['envio', 'Días de envío', '«Esperar 3 días» son 3 días en los que se envía: no cuentan los fines de semana sin envío ni los festivos.'], ['naturales', 'Días naturales', 'Cuentan todos los días del calendario; si la fecha cae en un día sin envío o festivo, pasa al siguiente.']];
+  function _conteoInner(id, v) { const o = _CONTEO.find(x => x[0] === v) || _CONTEO[0]; return `<input type="hidden" id="${id}" value="${o[0]}"><div class="fest-seg">${_CONTEO.map(([k, l]) => `<button type="button" class="${o[0] === k ? 'is-on' : ''}" onclick="LeadManagerModule.conteoSet('${id}','${k}')">${l}</button>`).join('')}</div><p class="fest-note">${o[2]}</p>`; }
+  const _conteoHtml = (id, v) => `<div class="fest-pick" id="${id}-wrap">${_conteoInner(id, v || 'envio')}</div>`;
+  function conteoSet(id, v) { const w = document.getElementById(id + '-wrap'); if (!w) return; w.innerHTML = _conteoInner(id, v); if (id === 'cc-conteo' && _cc) ccSet('planificacion.conteo_dias', v); }
+  // Vencimiento del paso EFECTIVO: la cadencia (paso_date, el día que completaste el anterior) se ancla en el paso anterior que SÍ
+  // aplicó al contacto (no en steps[idx-1]), para que al saltar ramas el timing sea correcto. Sin paso_date ancla en la inscripción.
+  function _dueForEff(steps, cid, eff, enrolledAt, pasoDate, cal) {
     const st = steps[eff]; if (!st) return null;
     let prev = -1; for (let i = eff - 1; i >= 0; i--) { if (_stepCondMatch(steps[i], cid)) { prev = i; break; } }
     const pd = pasoDate ? new Date(String(pasoDate).slice(0, 10) + 'T00:00:00') : null;
     let due;
     if (prev >= 0 && pd && !isNaN(pd)) {
-      let gap = Math.max(0, (st.dia || 1) - (steps[prev].dia || 1));
-      // Sin ningún email no hay correo que esperar: el mensaje de LinkedIn de quien aceptó toca al día siguiente.
-      const k = (_contacts || []).find(x => x.id === cid);
-      if (gap > 1 && st.canal === 'linkedin' && steps[prev].canal === 'email' && k && !k.email && !k.email_personal) gap = 1;
-      due = pd; due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + gap);
+      let gap = Math.max(0, st.espera_dias > 0 ? st.espera_dias : (st.dia || 1) - (steps[prev].dia || 1));
+      // Sin ningún email no hay correo que esperar: el mensaje de LinkedIn de quien aceptó toca el siguiente día de envío.
+      const k = gap > 1 && st.canal === 'linkedin' && steps[prev].canal === 'email' ? (_contacts || []).find(x => x.id === cid) : null;
+      if (k && !k.email && !k.email_personal) gap = 1;
+      due = cal.sumar(pd, gap);
     } else {
-      due = new Date(enrolledAt || Date.now()); due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + ((st.dia || 1) - 1));
+      due = cal.desdeInicio(_masDias(new Date(enrolledAt || Date.now()), 0), (st.dia || 1) - 1);
     }
-    return _rollFwdLocal(due, mask);
+    return cal.sinHoyFestivo(due);
   }
   function _dayOf(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
   function _relDay(due) {
@@ -41873,6 +41970,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
           ${[[2, 'Cada 2 min'], [5, 'Cada 5 min (recomendado)'], [10, 'Cada 10 min'], [15, 'Cada 15 min'], [30, 'Cada 30 min'], [60, 'Cada 1 hora']].map(([v, l]) => `<option value="${v}"${(s?.send_interval_min || 5) === v ? ' selected' : ''}>${l}</option>`).join('')}
         </select><span class="seq-drip-hint">Espacio mínimo entre emails automáticos de ESTA secuencia — nunca salen 100 a la vez. Aplica a los modos automáticos y a los aprobados en cola.</span></label>
         <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Días de cadencia</span><input type="hidden" id="seq-senddays" value="${_sanSendDays(s?.send_days)}"><div class="seq-days" id="seq-days">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((lbl, i) => `<button type="button" class="seq-day${_sanSendDays(s?.send_days)[i] === '1' ? ' on' : ''}" data-d="${i}" onclick="LeadManagerModule.seqDayToggle(${i})">${lbl}</button>`).join('')}<span class="seq-days-sp"></span><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('week')">L–V</button><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('all')">Todos</button></div><span class="seq-drip-hint">Los pasos y tareas caen solo en los días marcados. Si un “día N” cae en un día no marcado, se mueve al siguiente permitido (ej. sáb/dom → lunes).</span></label>
+        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Esperas entre pasos</span>${_conteoHtml('seq-conteo', s?.conteo_dias)}</div>
+        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Pausar durante los festivos</span>${_festPickHtml('seq-fest', s?.festivos, s?.timezone)}</div>
         <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Arranque escalonado · contactos por día</span><input class="form-input" type="number" id="seq-drip" min="0" step="1" value="${s ? (s.drip_per_day ? s.drip_per_day : '') : 20}" placeholder="0 = todos arrancan el mismo día"><span class="seq-drip-hint">Al enrolar muchos contactos a la vez, reparte su “día 1” en tandas (ej. 20/día) para no saturarte de tareas ni de envíos. Se distribuyen automáticamente en los días de cadencia permitidos.${s ? ` <button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqRedistribute(${s.id})" title="Recalcula las fechas de los contactos que aún no empiezan, según el valor de arriba (guárdalo primero)">↻ Repartir ahora los ya enrolados</button>` : ''}</span></label>
         <label class="fin-cfg-field fin-pi-full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="seq-rotempresa" ${s?.rotacion_empresa ? 'checked' : ''} style="width:auto" onchange="LeadManagerModule.seqRotEmpresaToggle()"><span class="fin-cfg-lbl" style="margin:0">Un contacto por empresa a la vez</span><span class="seq-drip-hint" style="margin:0">Si una empresa tiene varios contactos enrolados, solo el de mayor prioridad queda activo — el resto espera su turno, sin contactarse en paralelo.</span></label>
         <label class="fin-cfg-field fin-pi-full" id="seq-rotpaso-wrap" style="display:${s?.rotacion_empresa ? 'flex' : 'none'}"><span class="fin-cfg-lbl">Activar al siguiente contacto de esa empresa cuando…</span><select class="form-input" id="seq-rotpaso">
@@ -41990,7 +42089,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const fail = m => { if (hint) { hint.textContent = m; hint.className = 'fin-cfg-hint fin-cfg-hint--err'; } };
     if (!nombre) return fail('El nombre es requerido');
     if (!clientId) return fail('Selecciona el cliente outbound');
-    const body = { nombre, outbound_client_id: Number(clientId), campaign_id: $('seq-campaign')?.value ? Number($('seq-campaign').value) : null, estado: $('seq-estado')?.value || 'draft', objetivo: $('seq-objetivo')?.value.trim() || '', timezone: $('seq-tz')?.value || '', drip_per_day: Math.max(0, parseInt($('seq-drip')?.value) || 0), send_days: _sanSendDays($('seq-senddays')?.value), starts_on: $('seq-starts')?.value || null, daily_limit: Math.max(0, parseInt($('seq-dlim')?.value) || 0), mercado: $('seq-mercado')?.value.trim() || '', icp: $('seq-icp')?.value.trim() || '', target_role_1: $('seq-target-1')?.value.trim() || '', target_role_2: $('seq-target-2')?.value.trim() || '', notas: $('seq-notas')?.value.trim() || '', send_mode: $('seq-mode')?.value || 'manual', send_interval_min: parseInt($('seq-interval')?.value) || 5, auto_activar: !!$('seq-autoact')?.checked, preferred_channel: $('seq-pref-channel')?.value || '', nurture_days: $('seq-nurture')?.value ? parseInt($('seq-nurture').value) : null, rotacion_empresa: !!$('seq-rotempresa')?.checked, rotacion_empresa_paso: parseInt($('seq-rotpaso')?.value) || 0 };
+    const body = { nombre, outbound_client_id: Number(clientId), campaign_id: $('seq-campaign')?.value ? Number($('seq-campaign').value) : null, estado: $('seq-estado')?.value || 'draft', objetivo: $('seq-objetivo')?.value.trim() || '', timezone: $('seq-tz')?.value || '', drip_per_day: Math.max(0, parseInt($('seq-drip')?.value) || 0), send_days: _sanSendDays($('seq-senddays')?.value), festivos: $('seq-fest')?.value, conteo_dias: $('seq-conteo')?.value, starts_on: $('seq-starts')?.value || null, daily_limit: Math.max(0, parseInt($('seq-dlim')?.value) || 0), mercado: $('seq-mercado')?.value.trim() || '', icp: $('seq-icp')?.value.trim() || '', target_role_1: $('seq-target-1')?.value.trim() || '', target_role_2: $('seq-target-2')?.value.trim() || '', notas: $('seq-notas')?.value.trim() || '', send_mode: $('seq-mode')?.value || 'manual', send_interval_min: parseInt($('seq-interval')?.value) || 5, auto_activar: !!$('seq-autoact')?.checked, preferred_channel: $('seq-pref-channel')?.value || '', nurture_days: $('seq-nurture')?.value ? parseInt($('seq-nurture').value) : null, rotacion_empresa: !!$('seq-rotempresa')?.checked, rotacion_empresa_paso: parseInt($('seq-rotpaso')?.value) || 0 };
     const btn = $('seq-save'); if (btn) btn.disabled = true;
     try {
       const res = await apiFetch(`${API}/sequences${id ? '/' + id : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -42085,10 +42184,9 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (!s || !s.starts_on) { el.innerHTML = 'La secuencia no tiene fecha de inicio — el día 1 es el del enrolamiento de cada contacto.'; return; }
     const base = new Date(String(s.starts_on).slice(0, 10) + 'T00:00:00');
     if (isNaN(base)) { el.textContent = ''; return; }
-    const d = new Date(base); d.setDate(d.getDate() + (dia - 1));
-    const r = _rollFwdLocal(d, _sanSendDays(s.send_days));
-    const moved = r.getTime() !== d.getTime();
-    el.innerHTML = `Cae el <b style="color:var(--primary)">${r.toLocaleDateString('es-PE', { weekday: 'long', day: '2-digit', month: 'long' })}</b>${moved ? ' (movido al siguiente día de cadencia permitido)' : ''}.`;
+    const c = _cal(s), r = c.desdeInicio(base, dia - 1);
+    const moved = r.getTime() !== _masDias(base, dia - 1).getTime();
+    el.innerHTML = `Cae el <b style="color:var(--primary)">${r.toLocaleDateString('es-PE', { weekday: 'long', day: '2-digit', month: 'long' })}</b>${moved ? (c.conteo === 'envio' ? ' (contando solo días de envío: salta fines de semana y festivos)' : ' (movido al siguiente día de envío)') : ''}.`;
   }
   function closeStepDrawer() { document.getElementById('lm-step-modal')?.remove(); }
   function _stepHoraHint(seqId) {
@@ -43928,6 +44026,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         </div>
         <div class="cpm-body">
           ${_derivBanner(c)}
+          ${_cpTaskCtx && !_cpTaskCtx.approve ? _seqFestBanner((_sequences || []).find(x => x.id === _cpTaskCtx.seqId)) : ''}
           ${_cpTaskBar(id)}
           <div id="cp-tabwrap">${_cpTabContent(c)}</div>
         </div>
@@ -46890,7 +46989,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    ccEmailModo, ccLiModo, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccVacToggle, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    ccEmailModo, ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, seqCompleteEmailApprove, seqNoEmailNav,

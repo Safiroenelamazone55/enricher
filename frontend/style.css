@@ -22833,3 +22833,35 @@ button.nv-chip:hover{filter:brightness(.96)}
 .vu-r em.is-warn{background:#FFF1D6;color:#9A5B00}
 .vu-r .btn{flex:none}
 .sg-var{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:12px;color:var(--text-muted)}
+
+/* Festivos nacionales: aviso, chip y ajustes */
+.fest-ban { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 14px; border: 1px solid #F3D9A4; border-radius: 10px; background: #FFF8EA; color: #6B4A06; font-size: 14px; line-height: 20px; flex: none; }
+.fest-ban strong { font-weight: 700; }
+.fest-ban__ic { display: inline-flex; flex: none; }
+.fest-ban__t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.fest-ban__t a { color: inherit; font-weight: 600; text-decoration: underline; }
+.fest-ban__t em { font-style: normal; opacity: .8; }
+.fest-ban--hoy { background: #FDECEC; border-color: #F3B4B4; border-left: 4px solid #C62828; color: #7F1D1D; padding: 12px 14px; }
+.fest-ban--hoy .fest-ban__t b { font-size: 16px; line-height: 22px; font-weight: 700; }
+.fest-ban__a { flex: none; border: 1px solid currentColor; background: transparent; color: inherit; border-radius: 8px; padding: 5px 11px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.fest-ban__a:hover { background: rgba(255, 255, 255, .7); }
+.fest-chip { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FDECEC; color: #9B1C1C; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.fest-pick { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.fest-seg { display: inline-flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--border, #E4E7DD); border-radius: 9px; overflow: hidden; }
+.fest-seg button { border: 0; border-right: 1px solid var(--border, #E4E7DD); background: #fff; color: #45586A; font: inherit; font-size: 12px; font-weight: 600; padding: 7px 13px; cursor: pointer; }
+.fest-seg button:last-child { border-right: 0; }
+.fest-seg button:hover { background: #F4F7F5; }
+.fest-seg button.is-on { background: #00804C; color: #fff; }
+.fest-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; width: 100%; max-height: 170px; overflow-y: auto; }
+.fest-card { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border, #E4E7DD); border-radius: 9px; background: #fff; cursor: pointer; }
+.fest-card:hover { border-color: #9CC9B2; }
+.fest-card.is-on { border-color: #00804C; background: #F0F8F4; }
+.fest-card input { width: auto; margin-top: 2px; accent-color: #00804C; }
+.fest-card b { display: block; font-size: 12px; font-weight: 600; color: #14211B; }
+.fest-card small { display: block; font-size: 12px; color: #64748B; }
+.fest-note { margin: 0; font-size: 12px; line-height: 17px; color: #64748B; }
+.fest-proxl { display: flex; flex-wrap: wrap; gap: 6px; }
+.fest-prox { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #F4F6F3; font-size: 12px; color: #45586A; }
+.fest-prox b { display: inline-block; color: #14211B; font-weight: 600; }
+.fest-prox b::first-letter { text-transform: uppercase; }
+.sed-start__sch .seq-start-chip, .sed-start__sch .seq-tz-chip { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }

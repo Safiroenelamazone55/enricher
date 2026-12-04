@@ -19,7 +19,7 @@ const DEFAULTS = {
   },
   tracking: { aperturas: true, clics: true, respuestas: true },
   remitentes: { modo: 'equilibrado' },
-  planificacion: { email_modo: 'manual', li_modo: 'asistido', li_plan: 'gratis', li_detectar: true, lanzamiento_auto: false, dias: [1, 2, 3, 4, 5], cada_min: 5, zona: '', fecha_fin: '', al_finalizar: 'terminar', vacaciones_pais: '', vacaciones: [] },
+  planificacion: { email_modo: 'manual', li_modo: 'asistido', li_plan: 'gratis', li_detectar: true, lanzamiento_auto: false, dias: [1, 2, 3, 4, 5], cada_min: 5, zona: '', fecha_fin: '', al_finalizar: 'terminar', festivos: 'auto', conteo_dias: 'envio' },
   general: { etiquetas: [], compartir: false, baja: 'email', enlace_baja: true },
 };
 const PROGRESOS = ['continuar', 'pausar', 'finalizar'];
@@ -51,9 +51,7 @@ function sanear(c) {
   if (!['gratis', 'premium'].includes(p.li_plan)) p.li_plan = 'gratis';
   if (!['manual', 'preaprobado', 'auto', 'mixto'].includes(p.email_modo)) p.email_modo = 'manual';
   p.li_detectar = p.li_detectar !== false;   // detectar aceptaciones y respuestas de LinkedIn con la extensión (encendido por defecto, en cualquier modo)
-  { const { CALENDARS } = require('./holidays');
-    if (!CALENDARS[p.vacaciones_pais]) { p.vacaciones_pais = ''; p.vacaciones = []; }
-    else { const validas = new Set(CALENDARS[p.vacaciones_pais].feriados.map(h => h.k)); p.vacaciones = [...new Set((p.vacaciones || []).filter(k => validas.has(k)))]; } }
+  { const H = require('./holidays'); p.festivos = H.sanFestivos(p.festivos); p.conteo_dias = H.sanConteo(p.conteo_dias); delete p.vacaciones_pais; delete p.vacaciones; }
   c.general.etiquetas = [...new Set((c.general.etiquetas || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 12);
   if (!['email', 'todo'].includes(c.general.baja)) c.general.baja = 'email';
   if (!['equilibrado', 'propiedad'].includes(c.remitentes.modo)) c.remitentes.modo = 'equilibrado';
@@ -136,18 +134,6 @@ async function trasClic(pool, messageId) {
   } catch (e) { console.error('[campaignConfig] trasClic', e.message); }
 }
 
-// ¿Hoy (en la zona horaria del prospecto) es feriado del país que la campaña configuró? null si no aplica/no es feriado.
-async function holidayHoy(pool, campaignId, tz) {
-  if (!campaignId) return null;
-  const cfg = await configGuardada(pool, campaignId);
-  if (!cfg || !cfg.planificacion.vacaciones_pais || !cfg.planificacion.vacaciones.length) return null;
-  const { holidayOn } = require('./holidays');
-  // "Hoy" en la zona horaria del prospecto, no en UTC del servidor — un feriado es por calendario local.
-  let hoy;
-  try { const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()); const g = k => (p.find(x => x.type === k) || {}).value; hoy = new Date(Date.UTC(+g('year'), +g('month') - 1, +g('day'))); } catch (_) { hoy = new Date(); }
-  return holidayOn(cfg.planificacion.vacaciones_pais, cfg.planificacion.vacaciones, hoy);
-}
-
 // Fecha de fin: al llegar, quien sigue en las secuencias de la campaña termina o se pausa
 async function tickFin(pool) {
   try {
@@ -219,7 +205,7 @@ function mount(app, { pool, requireAuth }) {
       const { rows: wa } = await pool.query(`SELECT w.id, w.nombre, w.numero, w.estado FROM wa_connections w WHERE w.user_id=$1 AND w.archivada_at IS NULL AND (w.outbound_client_id=$2 OR EXISTS (SELECT 1 FROM wa_connection_clients x WHERE x.connection_id=w.id AND x.outbound_client_id=$2)) ORDER BY w.id`, [uid, cid]).catch(() => ({ rows: [] }));
       const { rows: li } = await pool.query(`SELECT id, nombre, li_slug, estado, modo, plan, ultimo_visto, inv_dia, inv_semana, msg_dia, vis_dia, inmail_dia, total_dia, ramp_activo FROM li_accounts WHERE user_id=$1 AND outbound_client_id=$2 ORDER BY id`, [uid, cid]).catch(() => ({ rows: [] }));
       const { rows: ws } = await pool.query(`SELECT window_start, window_end, send_weekends, timezone, track_opens, track_clicks FROM lm_send_settings WHERE user_id=$1`, [uid]);
-      const { rows: seqs } = await pool.query(`SELECT s.id, s.nombre, s.estado, s.send_days, s.timezone, s.send_interval_min, s.send_mode, s.linkedin_auto, s.li_modo, s.li_plan, s.track_opens, s.track_clicks, (SELECT COUNT(*)::int FROM lm_contact_sequences x WHERE x.sequence_id=s.id AND x.estado='activo') AS activos FROM sequences s WHERE s.campaign_id=$1 AND s.user_id=$2 ORDER BY s.id`, [c.id, uid]);
+      const { rows: seqs } = await pool.query(`SELECT s.id, s.nombre, s.estado, s.send_days, s.timezone, s.festivos, s.conteo_dias, s.send_interval_min, s.send_mode, s.linkedin_auto, s.li_modo, s.li_plan, s.track_opens, s.track_clicks, (SELECT COUNT(*)::int FROM lm_contact_sequences x WHERE x.sequence_id=s.id AND x.estado='activo') AS activos FROM sequences s WHERE s.campaign_id=$1 AND s.user_id=$2 ORDER BY s.id`, [c.id, uid]);
       // Envíos de hoy: por buzón (email) y por cuenta (LinkedIn), para ver cuánto del tope diario se ha usado
       const tzWs = (ws[0] && ws[0].timezone) || 'America/Lima', hoyWs = new Intl.DateTimeFormat('en-CA', { timeZone: tzWs }).format(new Date());
       const envHoy = {}, liHoy = {};
@@ -237,6 +223,7 @@ function mount(app, { pool, requireAuth }) {
           if (/^[01]{7}$/.test(m)) cfg.planificacion.dias = [1, 2, 3, 4, 5, 6, 7].filter(d => m[d - 1] === '1');
           if (q0.send_interval_min > 0) cfg.planificacion.cada_min = q0.send_interval_min;
           cfg.planificacion.zona = q0.timezone || '';
+          cfg.planificacion.festivos = q0.festivos || 'auto'; cfg.planificacion.conteo_dias = q0.conteo_dias || 'envio';
         }
         if (ws[0]) { cfg.tracking.aperturas = ws[0].track_opens !== false; cfg.tracking.clics = ws[0].track_clicks !== false; }
       }
@@ -261,11 +248,11 @@ function mount(app, { pool, requireAuth }) {
       await cx.query('BEGIN');
       await cx.query(`UPDATE campaigns SET config = $2::jsonb, updated_at=NOW() WHERE id=$1`, [c.id, JSON.stringify({ ...cfg, guardada: true, fin_aplicado: (c.config && c.config.fin_aplicado && c.config.planificacion && c.config.planificacion.fecha_fin === cfg.planificacion.fecha_fin) ? true : false })]);
       // Se copia a las secuencias de la campaña lo que el motor ya entiende
-      await cx.query(
-        `UPDATE sequences SET send_days=$3, send_interval_min=$4, timezone=CASE WHEN $5 <> '' THEN $5 ELSE timezone END, track_opens=$6, track_clicks=$7
-          WHERE campaign_id=$1 AND user_id=$2 AND ($8::int[] IS NULL OR id = ANY($8::int[]))`,
+      const { rows: tocadas } = await cx.query(
+        `UPDATE sequences SET send_days=$3, send_interval_min=$4, timezone=CASE WHEN $5 <> '' THEN $5 ELSE timezone END, track_opens=$6, track_clicks=$7, festivos=$9, conteo_dias=$10
+          WHERE campaign_id=$1 AND user_id=$2 AND ($8::int[] IS NULL OR id = ANY($8::int[])) RETURNING id`,
         [c.id, uid, maskDe(cfg.planificacion.dias), cfg.planificacion.cada_min, cfg.planificacion.zona, cfg.tracking.aperturas, cfg.tracking.clics,
-          Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null]);
+          Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null, cfg.planificacion.festivos, cfg.planificacion.conteo_dias]);
       if (b.aplicar_email_modo === true && ['manual', 'preaprobado', 'auto'].includes(cfg.planificacion.email_modo)) {
         await cx.query(`UPDATE sequences SET send_mode=$3, updated_at=NOW() WHERE campaign_id=$1 AND user_id=$2 AND ($4::int[] IS NULL OR id = ANY($4::int[]))`,
           [c.id, uid, cfg.planificacion.email_modo, Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null]);
@@ -279,10 +266,12 @@ function mount(app, { pool, requireAuth }) {
         }
       }
       await cx.query('COMMIT');
+      // quien aún no empieza y tenía el arranque en un festivo se corre al siguiente día de envío
+      for (const s of tocadas) await require('./calendario').correrInicios(pool, s.id).catch(e => console.warn('[campaignConfig] festivos', e.message));
       res.json({ ok: true, config: cfg });
     } catch (e) { await cx.query('ROLLBACK').catch(() => {}); console.error('[campaignConfig] PUT', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
     finally { cx.release(); }
   });
 }
 
-module.exports = { mount, trasRespuesta, trasReunion, trasClic, configGuardada, holidayHoy, DEFAULTS, merge, sanear, maskDe };
+module.exports = { mount, trasRespuesta, trasReunion, trasClic, configGuardada, DEFAULTS, merge, sanear, maskDe };

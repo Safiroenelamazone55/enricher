@@ -4601,7 +4601,7 @@ app.post('/api/lm/companies/bulk-enroll', requireAuth, async (req, res) => {
   if (!ids.length) return res.status(400).json({ error: 'Sin empresas seleccionadas' });
   if (!seqId) return res.status(400).json({ error: 'Falta la secuencia' });
   try {
-    const sq = (await pool.query(`SELECT drip_per_day, send_days, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [seqId, uid])).rows[0];
+    const sq = (await pool.query(`SELECT drip_per_day, send_days, festivos, conteo_dias, timezone, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [seqId, uid])).rows[0];
     if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
     if (await _seqHasDirectContacts(uid, seqId)) return res.status(400).json({ error: 'Esta secuencia ya tiene contactos enrolados directamente — no se puede usar como Empresa primero. Elige otra secuencia (o crea una nueva) para la cola de empresas.' });
     // Solo empresas del usuario que no estén ya en la cola de esta secuencia.
@@ -4614,7 +4614,7 @@ app.post('/api/lm/companies/bulk-enroll', requireAuth, async (req, res) => {
     if (!toAdd.length) return res.json({ added: 0, requested: ids.length, spread_days: 0 });
     // ── Mismo "arranque escalonado · X por día" que ya usan los contactos (_lmAddMembership) ──
     const drip = Math.max(0, parseInt(sq.drip_per_day) || 0);
-    const mask = _sanSendDays(sq.send_days);
+    const cal = _calendario.calendario(sq);   // días de envío y festivos
     const usedByDate = {};
     (await pool.query(`SELECT due_date::text d, COUNT(*)::int n FROM lm_company_sequences WHERE user_id=$1 AND sequence_id=$2 AND due_date >= CURRENT_DATE GROUP BY due_date`, [uid, seqId]))
       .rows.forEach(r => { usedByDate[r.d] = r.n; });
@@ -4626,9 +4626,9 @@ app.post('/api/lm/companies/bulk-enroll', requireAuth, async (req, res) => {
     }
     const perDay = drip > 0 ? drip : Infinity;
     const dates = [];
-    let slot = 0, cur = _nthAllowed(base, 0, mask), curStr = _ymd(cur), inDay = usedByDate[curStr] || 0;
+    let slot = 0, cur = cal.nesimo(base, 0), curStr = _ymd(cur), inDay = usedByDate[curStr] || 0;
     for (let i = 0; i < toAdd.length; i++) {
-      while (inDay >= perDay) { slot++; cur = _nthAllowed(base, slot, mask); curStr = _ymd(cur); inDay = usedByDate[curStr] || 0; }
+      while (inDay >= perDay) { slot++; cur = cal.nesimo(base, slot); curStr = _ymd(cur); inDay = usedByDate[curStr] || 0; }
       dates.push(curStr); inDay++;
     }
     const r = await pool.query(`
@@ -5039,10 +5039,6 @@ async function _lmAdvanceStage(uid, cid, target) {
 function _sanDate(v) { const s = String(v || '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null; }
 // today (fecha local del server como UTC-midnight, para aritmética de días sin tz-shift)
 function _todayUTC() { const t = new Date(); return new Date(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())); }
-// avanza una fecha (UTC-midnight) hasta caer en un día permitido por la máscara
-function _rollFwd(d, mask) { const x = new Date(d.getTime()); for (let i = 0; i < 7; i++) { if (mask[(x.getUTCDay() + 6) % 7] === '1') return x; x.setUTCDate(x.getUTCDate() + 1); } return x; }
-// el k-ésimo (0-based) día permitido a partir de 'start'
-function _nthAllowed(start, k, mask) { let x = _rollFwd(start, mask); for (let c = 0; c < k; c++) { x.setUTCDate(x.getUTCDate() + 1); x = _rollFwd(x, mask); } return x; }
 function _ymd(d) { return d.toISOString().slice(0, 10); }
 
 // ── Modalidad de secuencia: "Empresa primero" (cola) y "Contacto directo" no se mezclan en
@@ -5060,6 +5056,7 @@ async function _seqHasCompanyQueue(uid, sid) {
 }
 // ── Lista de exclusión de empresas (no contactar) ──
 const _excl = require('./services/exclusions');
+const _festivos = require('./services/holidays'), _calendario = require('./services/calendario');
 const _cl = require('./services/clientLinks');
 // Cantera → CRM, reglas por cliente (2026-10-26): empresa excluida para el cliente = se omite entera; contacto ya
 // contactado por el cliente = no se vuelve a mover/enrolar. Ver services/clientLinks.js.
@@ -5413,9 +5410,9 @@ async function _lmAddMembership(req, res, kind) {
       }
     } catch (e) { console.warn('[lm-add-seq] lanzamiento_auto', e.message); }
     // ── Secuencia: arranque escalonado (drip) + días de cadencia ──
-    const sq = (await pool.query(`SELECT drip_per_day, send_days, starts_on::text AS starts_on, rotacion_empresa FROM sequences WHERE id=$1 AND user_id=$2`, [targetId, uid])).rows[0] || {};
+    const sq = (await pool.query(`SELECT drip_per_day, send_days, festivos, conteo_dias, timezone, starts_on::text AS starts_on, rotacion_empresa FROM sequences WHERE id=$1 AND user_id=$2`, [targetId, uid])).rows[0] || {};
     let drip = Math.max(0, parseInt(sq.drip_per_day) || 0);
-    const mask = _sanSendDays(sq.send_days);
+    const cal = _calendario.calendario(sq);   // días de envío y festivos
     // Solo contactos que existen y que NO estén ya enrolados (para no gastar cupos ni reiniciar su reloj).
     const already = new Set((await pool.query(`SELECT contact_id FROM lm_contact_sequences WHERE user_id=$1 AND sequence_id=$2 AND contact_id = ANY($3::int[])`, [uid, targetId, ids])).rows.map(r => r.contact_id));
     const exist = new Set((await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND id = ANY($2::int[])`, [uid, ids])).rows.map(r => r.id));
@@ -5532,9 +5529,9 @@ async function _lmAddMembership(req, res, kind) {
     }
     const perDay = drip > 0 ? drip : Infinity;
     const dates = [];
-    let slot = 0, cur = _nthAllowed(base, 0, mask), curStr = _ymd(cur), inDay = usedByDate[curStr] || 0;
+    let slot = 0, cur = cal.nesimo(base, 0), curStr = _ymd(cur), inDay = usedByDate[curStr] || 0;
     for (let i = 0; i < toAdd.length; i++) {
-      while (inDay >= perDay) { slot++; cur = _nthAllowed(base, slot, mask); curStr = _ymd(cur); inDay = usedByDate[curStr] || 0; }
+      while (inDay >= perDay) { slot++; cur = cal.nesimo(base, slot); curStr = _ymd(cur); inDay = usedByDate[curStr] || 0; }
       dates.push(curStr); inDay++;
     }
     // next_action_at = medianoche del día de arranque → el motor de envío toma los de hoy de inmediato y difiere los futuros.
@@ -5562,11 +5559,11 @@ async function _lmAddMembership(req, res, kind) {
 // la secuencia con cambios: sin esto, activar fines de semana DESPUÉS de enrolar dejaba
 // las fechas viejas congeladas (ej. programado para el lunes aunque S/D ya estén permitidos).
 async function _reanchorPendingEnrollments(uid, sid) {
-  const sq = (await pool.query(`SELECT drip_per_day, send_days, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [sid, uid])).rows[0];
+  const sq = (await pool.query(`SELECT drip_per_day, send_days, festivos, conteo_dias, timezone, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [sid, uid])).rows[0];
   if (!sq) return 0;
   const drip = Math.max(0, parseInt(sq.drip_per_day) || 0);
   const perDay = drip > 0 ? drip : Infinity;
-  const mask = _sanSendDays(sq.send_days);
+  const cal = _calendario.calendario(sq);   // días de envío y festivos
   const { rows: enrs } = await pool.query(
     `SELECT id FROM lm_contact_sequences WHERE user_id=$1 AND sequence_id=$2 AND estado='activo' AND paso=1
       ORDER BY start_date ASC NULLS FIRST, created_at ASC, id ASC`, [uid, sid]);
@@ -5578,9 +5575,9 @@ async function _reanchorPendingEnrollments(uid, sid) {
     if (so > base) base = so;
   }
   const ids = [], dates = [];
-  let slot = 0, cur = _nthAllowed(base, 0, mask), curStr = _ymd(cur), inDay = 0;
+  let slot = 0, cur = cal.nesimo(base, 0), curStr = _ymd(cur), inDay = 0;
   for (const e of enrs) {
-    while (inDay >= perDay) { slot++; cur = _nthAllowed(base, slot, mask); curStr = _ymd(cur); inDay = 0; }
+    while (inDay >= perDay) { slot++; cur = cal.nesimo(base, slot); curStr = _ymd(cur); inDay = 0; }
     ids.push(e.id); dates.push(curStr); inDay++;
   }
   await pool.query(
@@ -5594,11 +5591,11 @@ async function _reanchorPendingEnrollments(uid, sid) {
 app.post('/api/lm/sequences/:id/redistribute', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId, sid = parseInt(req.params.id);
   try {
-    const sq = (await pool.query(`SELECT drip_per_day, send_days, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [sid, uid])).rows[0];
+    const sq = (await pool.query(`SELECT drip_per_day, send_days, festivos, conteo_dias, timezone, starts_on::text AS starts_on FROM sequences WHERE id=$1 AND user_id=$2`, [sid, uid])).rows[0];
     if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
     const drip = Math.max(0, parseInt(sq.drip_per_day) || 0);
     if (!drip) return res.status(400).json({ error: 'Define primero “Arranque escalonado · X por día” en la secuencia' });
-    const mask = _sanSendDays(sq.send_days);
+    const cal = _calendario.calendario(sq);   // días de envío y festivos
     let base = _todayUTC();
     if (sq.starts_on && /^\d{4}-\d{2}-\d{2}$/.test(sq.starts_on)) { const [y, mo, d] = sq.starts_on.split('-').map(Number); const so = new Date(Date.UTC(y, mo - 1, d)); if (so > base) base = so; }
 
@@ -5607,9 +5604,9 @@ app.post('/api/lm/sequences/:id/redistribute', requireAuth, async (req, res) => 
     let updatedContacts = 0;
     if (enrs.length) {
       const ids = [], dates = [];
-      let slot = 0, cur = _nthAllowed(base, 0, mask), curStr = _ymd(cur), inDay = 0;
+      let slot = 0, cur = cal.nesimo(base, 0), curStr = _ymd(cur), inDay = 0;
       for (const e of enrs) {
-        while (inDay >= drip) { slot++; cur = _nthAllowed(base, slot, mask); curStr = _ymd(cur); inDay = 0; }
+        while (inDay >= drip) { slot++; cur = cal.nesimo(base, slot); curStr = _ymd(cur); inDay = 0; }
         ids.push(e.id); dates.push(curStr); inDay++;
       }
       dates.forEach(d => allDates.add(d));
@@ -5622,9 +5619,9 @@ app.post('/api/lm/sequences/:id/redistribute', requireAuth, async (req, res) => 
     let updatedCos = 0;
     if (coRows.length) {
       const ids2 = [], dates2 = [];
-      let slot2 = 0, cur2 = _nthAllowed(base, 0, mask), curStr2 = _ymd(cur2), inDay2 = 0;
+      let slot2 = 0, cur2 = cal.nesimo(base, 0), curStr2 = _ymd(cur2), inDay2 = 0;
       for (const r2 of coRows) {
-        while (inDay2 >= drip) { slot2++; cur2 = _nthAllowed(base, slot2, mask); curStr2 = _ymd(cur2); inDay2 = 0; }
+        while (inDay2 >= drip) { slot2++; cur2 = cal.nesimo(base, slot2); curStr2 = _ymd(cur2); inDay2 = 0; }
         ids2.push(r2.id); dates2.push(curStr2); inDay2++;
       }
       dates2.forEach(d => allDates.add(d));
@@ -12386,6 +12383,18 @@ function _sanPreferredChannel(v) { return ['linkedin', 'email'].includes(v) ? v 
 // null / 0 = apagado (nunca se activa sola en esta secuencia).
 function _sanNurtureDays(v) { const n = parseInt(v); return (n > 0 && n <= 365) ? n : null; }
 
+// Festivos nacionales ya calculados (año pasado → dos años adelante) y qué país corresponde a cada zona horaria.
+app.get('/api/lm/festivos', requireAuth, (req, res) => {
+  const y = new Date().getUTCFullYear();
+  res.json({ paises: _festivos.listCalendars(y - 1, y + 2), zonas: _festivos.ZONAS });
+});
+// Guarda cómo trata la secuencia los festivos y cómo cuenta las esperas (solo lo que venga en el cuerpo).
+async function _guardarCalendario(db, seq, b) {
+  if (b.festivos === undefined && b.conteo_dias === undefined) return seq;
+  const { rows: [r] } = await db.query('UPDATE sequences SET festivos=COALESCE($2, festivos), conteo_dias=COALESCE($3, conteo_dias) WHERE id=$1 RETURNING festivos, conteo_dias',
+    [seq.id, b.festivos === undefined ? null : _festivos.sanFestivos(b.festivos), b.conteo_dias === undefined ? null : _festivos.sanConteo(b.conteo_dias)]);
+  return Object.assign(seq, r);
+}
 app.get('/api/sequences', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(`
@@ -12423,6 +12432,7 @@ app.post('/api/sequences', requireAuth, async (req, res) => {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *
     `, [req.workspaceOwnerId, b.outbound_client_id || null, b.campaign_id || null, b.nombre.trim(), b.objetivo || '', estado, b.timezone || '', drip, sendDays, _sanDate(b.starts_on), dLim, b.mercado || '', b.icp || '', b.notas || '', _sanSendMode(b.send_mode), _sanInterval(b.send_interval_min), !!b.auto_activar, _sanPreferredChannel(b.preferred_channel), b.target_role_1 || '', b.target_role_2 || '', _sanNurtureDays(b.nurture_days), !!b.origen_cantera, !!b.rotacion_empresa, Math.max(0, parseInt(b.rotacion_empresa_paso) || 0)]);
     if (rows[0].campaign_id) { const _nn = await _conCodigoSec(rows[0].campaign_id, rows[0].nombre, rows[0].id); await pool.query('UPDATE sequences SET nombre=$1 WHERE id=$2', [_nn, rows[0].id]); rows[0].nombre = _nn; }
+    await _guardarCalendario(pool, rows[0], b);
     res.status(201).json(rows[0]);
   } catch (err) { console.error('[seq] POST error:', err.message); res.status(500).json({ error: 'Error al crear secuencia' }); }
 });
@@ -12471,6 +12481,7 @@ app.post('/api/sequences/:id/duplicate', requireAuth, async (req, res) => {
          st.hora || '', st.cond || '', st.accion || '', st.asunto || '', !!st.cc_off, !!st.reply_to_prev, st.post_dias || 0, st.reaccion || '']);
       map.set(st.id, n.id);
     }
+    await _guardarCalendario(cx, ns, { festivos: src.festivos, conteo_dias: src.conteo_dias });
     // las referencias entre pasos (condición y "responder al hilo de…") deben apuntar a las COPIAS, no a los pasos originales
     for (const st of steps) {
       const c = st.cond_step_id ? map.get(st.cond_step_id) : null, r = st.reply_to_step_id ? map.get(st.reply_to_step_id) : null;
@@ -12530,17 +12541,18 @@ app.put('/api/sequences/:id', requireAuth, async (req, res) => {
     if (_prevNm && _prevNm.nombre !== _nmFinal) await pool.query("UPDATE activities SET nota = '[' || $1 || ']' || substr(nota, length($2) + 3) WHERE user_id=$3 AND nota LIKE $4", [_nmFinal, _prevNm.nombre, req.workspaceOwnerId, '[' + _prevNm.nombre.replace(/[%_\\]/g, '\\$&') + ']%']).catch(() => {});
     // Estado previo para detectar cambios de cadencia/fecha/drip (→ re-anclar fechas).
     const { rows: [old] } = await pool.query(
-      `SELECT send_days, starts_on::text AS starts_on, drip_per_day FROM sequences WHERE id=$1 AND user_id=$2`,
+      `SELECT send_days, festivos, conteo_dias, starts_on::text AS starts_on, drip_per_day FROM sequences WHERE id=$1 AND user_id=$2`,
       [req.params.id, req.workspaceOwnerId]);
     const { rows } = await pool.query(`
       UPDATE sequences SET outbound_client_id=$1,campaign_id=$2,nombre=$3,objetivo=$4,pausada_por_campana=CASE WHEN estado IS DISTINCT FROM $5 THEN FALSE ELSE pausada_por_campana END,estado=$5,timezone=$6,drip_per_day=$7,send_days=$8,starts_on=$9,daily_limit=$10,mercado=$11,icp=$12,notas=$13,send_mode=$14,send_interval_min=$15,auto_activar=$16,preferred_channel=$17,target_role_1=$18,target_role_2=$19,nurture_days=$20,rotacion_empresa=$21,rotacion_empresa_paso=$22,updated_at=NOW()
       WHERE id=$23 AND user_id=$24 RETURNING *
     `, [b.outbound_client_id || null, b.campaign_id || null, _nmFinal, b.objetivo || '', estado, b.timezone || '', drip, sendDays, _sanDate(b.starts_on), dLim, b.mercado || '', b.icp || '', b.notas || '', _sanSendMode(b.send_mode), _sanInterval(b.send_interval_min), !!b.auto_activar, _sanPreferredChannel(b.preferred_channel), b.target_role_1 || '', b.target_role_2 || '', _sanNurtureDays(b.nurture_days), !!b.rotacion_empresa, Math.max(0, parseInt(b.rotacion_empresa_paso) || 0), req.params.id, req.workspaceOwnerId]);
     if (!rows.length) return res.status(404).json({ error: 'Secuencia no encontrada' });
+    await _guardarCalendario(pool, rows[0], b);
     // Cambió la cadencia, la fecha de inicio o el drip → recalcular las fechas de los
     // que aún no empiezan (paso 1). Sin esto, activar S/D después de enrolar no movía nada.
     let reanchored = 0;
-    if (old && (_sanSendDays(old.send_days) !== sendDays
+    if (old && (_sanSendDays(old.send_days) !== sendDays || old.festivos !== rows[0].festivos
              || String(old.starts_on || '') !== String(_sanDate(b.starts_on) || '')
              || (parseInt(old.drip_per_day) || 0) !== drip)) {
       reanchored = await _reanchorPendingEnrollments(req.workspaceOwnerId, rows[0].id).catch(e => { console.warn('[seq] reanchor:', e.message); return 0; });

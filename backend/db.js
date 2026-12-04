@@ -959,6 +959,9 @@ async function initDb() {
     // _maybeAutoNurture y services/nurtureWatcher.js). Por defecto NULL: no se activa
     // retroactivamente en secuencias existentes, cada una lo prende a propósito.
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS nurture_days INTEGER;`);
+    // Festivos y forma de contar las esperas (ver services/calendario.js): 'auto' = festivos del país de la zona horaria · 'no' · 'ES,FR'.
+    await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS festivos TEXT NOT NULL DEFAULT 'auto';`);
+    await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS conteo_dias TEXT NOT NULL DEFAULT 'envio';`);
 
     // Secuencia creada como anotación rápida desde Cantera (scopeMaybeCreate,
     // "+ Crear secuencia nueva (borrador)…") mientras todavía se está armando
