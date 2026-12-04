@@ -477,17 +477,20 @@ const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments
 let _com = comNuevo('');
 const comClave = x => (x.comentario || x.texto || (x.edad + '|' + x.reacciones)).slice(0, 140);
 // Se muestran TODAS, de la más nueva a la más antigua; la recomendación solo se marca, la elección es de quien comenta
+const VIEJA = 180;   // días: algo más antiguo no se recomienda comentarlo
+const comVigente = x => x.dias == null || x.dias <= VIEJA;
+const hace = d => { const n = d >= 365 ? Math.floor(d / 365) : d >= 30 ? Math.floor(d / 30) : d; return 'hace ' + n + ' ' + (d >= 365 ? (n === 1 ? 'año' : 'años') : d >= 30 ? (n === 1 ? 'mes' : 'meses') : (n === 1 ? 'día' : 'días')); };
 function comMarcar(items, nota) {
   const lista = items.map((x, n) => ({ x, n })).sort((a, b) => ((a.x.dias == null ? 999 : a.x.dias) - (b.x.dias == null ? 999 : b.x.dias)) || a.n - b.n).map(o => ({ ...o.x }));
   if (!lista.length) return lista;
-  const mes = lista.filter(p => p.dias == null || p.dias <= 30), base = mes.length ? mes : lista;
+  const vig = lista.filter(comVigente), mes = vig.filter(p => p.dias == null || p.dias <= 30), base = mes.length ? mes : vig.length ? vig : lista;
   const mejor = f => base.reduce((a, b) => (f(b) > f(a) ? b : a), base[0]);
-  const rec = mejor(p => nota(p) / (1 + (p.dias || 0) / 7)); rec.rec = true;
-  lista[0].reciente = true;
+  if (vig.length) mejor(p => nota(p) / (1 + (p.dias || 0) / 7)).rec = true;   // si todo es viejo no se recomienda nada
+  if (comVigente(lista[0])) lista[0].reciente = true;
   if (lista[0].reacciones != null) { const top = mejor(p => p.reacciones + p.comentarios * 3); if (top.reacciones + top.comentarios > 0) top.top = true; }
   return lista;
 }
-const comPosts = l => comMarcar(l, p => (p.texto.length >= 40 ? 1 : 0.1) * (1 + p.reacciones + p.comentarios * 3));
+const comPosts = l => comMarcar(l, p => (p.texto.length >= 40 ? 1 : 0.1) * (p.sinTextoPropio ? 0.25 : 1) * (1 + p.reacciones + p.comentarios * 3));
 const comComentarios = l => comMarcar(l, c => Math.min(c.comentario.length, 300));
 const comLista = () => !_com.leido ? null : _com.modo === 'com' ? _com.leido.coms : _com.leido.posts;
 function comElige(i) {
@@ -495,7 +498,8 @@ function comElige(i) {
   _com.sel = i; _com.clave = comClave(x);
   if (_com.modo === 'com') { _com.suyo = x.comentario; _com.texto = x.post; _com.autorPost = x.autorPost; } else _com.texto = x.texto;
 }
-const comRecomendada = () => Math.max(0, (comLista() || []).findIndex(x => x.rec));
+const comRecomendada = () => (comLista() || []).findIndex(x => x.rec);   // -1: nada que recomendar, no se elige solo
+const comAvisoViejo = x => x && !comVigente(x) ? 'Ojo: es de ' + hace(x.dias) + '. Comentarla ahora puede verse fuera de lugar.' : '';
 const comLimpio = extra => Object.assign(_com, { resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '', manual: false }, extra || {});
 // Une lo ya leído con lo que se ve ahora. Si la página cambió casi entera (al saltar de Publicaciones a Comentarios) manda lo nuevo.
 function comUnir(antes, ahora) {
@@ -539,12 +543,12 @@ function comPintar(forzar) {
   const ir = '<button class="com-ir" id="com-abrir">' + (com ? 'Ver todos sus comentarios ›' : 'Ver todas sus publicaciones ›') + '</button>';
   const enPagina = com ? p.actividad === 'comments' : !!p.actividad && p.actividad !== 'comments';
   const tarjetas = !ls ? '' : ls.map((x, i) => '<button class="com-p' + (i === _com.sel ? ' on' : '') + '" data-p="' + i + '"><span class="com-m">' +
-    (x.rec ? '<i class="r">★ Recomendad' + (com ? 'o' : 'a') + '</i>' : '') + (x.reciente ? '<i>Reciente</i>' : '') + (x.top ? '<i class="t">Top</i>' : '') +
+    (x.rec ? '<i class="r">★ Recomendad' + (com ? 'o' : 'a') + '</i>' : '') + (x.reciente ? '<i>Reciente</i>' : '') + (x.top ? '<i class="t">Top</i>' : '') + (!com && x.compartida ? '<i title="' + (x.sinTextoPropio ? 'No escribió nada: compartió la publicación de otro' : 'Compartió una publicación con un texto suyo') + '">↻ ' + (x.de ? 'de ' + esc(x.de.length > 18 ? x.de.slice(0, 17) + '…' : x.de) : 'Compartida') + '</i>' : '') +
     '<small>' + esc(x.edad || '') + (com ? ' · en la de ' + esc(x.autorPost || '—') : ' · 👍 ' + x.reacciones + ' · 💬 ' + x.comentarios) + '</small></span><span class="com-t">' + esc((com ? x.comentario : x.texto) || '(sin texto: imagen o video)') + '</span></button>').join('');
   const ver = !p.actividad ? ir + '<div class="pf-nota">O pega el texto abajo.</div>'
     : !ls ? '<div class="pf-nota">Leyendo la página…</div>'
     : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco en la página.' : '') + '</div>' + (enPagina ? '' : ir)
-    : '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
+    : (ls.some(comVigente) ? '' : '<div class="com-viejo"><b>Sin actividad reciente</b>' + (com ? 'Su último comentario' : 'Lo último que publicó') + ' es de ' + hace(ls[0].dias) + '. Mejor no comentar: en Nova pulsa «No tiene nada reciente».</div>') + '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
   const chips = (rot, lista, k) => '<div class="com-chips' + (_mas[k] ? ' todo' : '') + '"><b>' + rot + '</b><div class="com-tira" data-k="' + k + '">' + lista.map(([v, t]) => '<button class="com-e' + ((_estilo[k] || '') === v ? ' on' : '') + '" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div><button class="com-mas" data-k="' + k + '" aria-expanded="' + !!_mas[k] + '" title="' + (_mas[k] ? 'Volver a una fila' : 'Ver todas (también con la rueda del ratón o arrastrando)') + '">' + (_mas[k] ? '▴' : '⋯') + '</button></div>';
   const sels = '<div class="com-sels">' + [['largo', LARGOS], ['emoji', EMOJIS], ['opciones', CUANTOS]].map(([k, l]) => '<select class="com-sl" data-k="' + k + '" aria-label="' + k + '">' + l.map(([v, t]) => '<option value="' + v + '"' + ((_estilo[k] || '') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>').join('') + '</div>';
   const campos = com
@@ -630,11 +634,13 @@ async function comCopiar() {
   if (com && suyo.length < 2) return comNota('Elige o pega primero su comentario.', 'warn');
   if (!com && post.length < 10) return comNota('Elige o pega primero la publicación.', 'warn');
   const b = $('com-copiar'); b.disabled = true; comNota('Preparando la instrucción…');
-  const r = await msg('instruccion', { ...quien(), titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null, estilo: _estilo });
+  const x = _com.sel >= 0 ? (comLista() || [])[_com.sel] : null;
+  const contexto = x ? { dias: x.dias, compartida: !com && !!x.sinTextoPropio, de: !com && x.de || '' } : null;
+  const r = await msg('instruccion', { ...quien(), titular: perfilActual.titular, post, respuesta: com ? { comentario: suyo, autor_post: _com.autorPost } : null, estilo: _estilo, contexto });
   if (b) b.disabled = false;
   if (!r || r.error || !r.texto) return comNota((r && r.error) || 'Nova no respondió. Vuelve a intentarlo.', 'err');
   if (!(await comPortapapeles(r.texto))) return comNota('No pude copiar al portapapeles.', 'err');
-  comNota('✓ Copiada' + (r.registrado ? ' y registrada en su ficha' : '') + (r.secuencia ? ' (instrucción de «' + r.secuencia + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.registrado ? ' Luego marca la tarea como hecha en Nova.' : '') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
+  comNota('✓ Copiada' + (r.registrado ? ' y registrada en su ficha' : '') + (r.secuencia ? ' (instrucción de «' + ((r.secuencia.match(/^C\d{3,}-[A-Z0-9]+-S\d+/) || [r.secuencia])[0]) + '»)' : '') + '. ' + (com ? 'Pégala en tu IA; en LinkedIn pulsa «Responder» bajo su comentario y pega a continuación.' : 'Pégala en tu IA y publica su respuesta.') + (r.registrado ? ' Luego marca la tarea como hecha en Nova.' : '') + (r.sin_identidad ? ' Falta tu cargo y empresa en el cliente.' : ''), r.sin_identidad ? 'warn' : 'ok');
 }
 $('pro-body').addEventListener('input', ev => {
   const id = ev.target.id;
@@ -649,7 +655,7 @@ $('pro-body').addEventListener('change', ev => {
 });
 $('pro-body').addEventListener('click', async ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.classList.contains('com-p')) { _com.resp = ''; _com.manual = true; comElige(Number(b.dataset.p)); comNota(''); comPintar(true); comIr(Number(b.dataset.p)); }
+  if (b.classList.contains('com-p')) { _com.resp = ''; _com.manual = true; comElige(Number(b.dataset.p)); const v = comAvisoViejo((comLista() || [])[Number(b.dataset.p)]); comNota(v, v ? 'warn' : ''); comPintar(true); comIr(Number(b.dataset.p)); }
   else if (b.classList.contains('com-mas')) { _mas[b.dataset.k] = !_mas[b.dataset.k]; comPintar(true); }
   else if (b.classList.contains('com-usar')) comUsar(Number(b.dataset.i), b);
   else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); if (_mas[b.dataset.k]) { _mas[b.dataset.k] = false; comPintar(true); } }

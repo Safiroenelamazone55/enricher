@@ -258,7 +258,7 @@ async function _callModel(model, tier, cfg, contact, baseAsunto, baseCuerpo) {
 // mensual siga siendo honesto, sin ensuciar la bandeja de borradores.
 // ─────────────────────────────────────────────────────────────────────
 // Arma la instrucción para copiar (no llama a ninguna IA): contacto de Nova o, si aún no está guardado, nombre y titular leídos de LinkedIn.
-async function promptComentario(pool, userId, { contactId, sequenceId, clienteId, prompt, post, identidadIncluida, nombre, titular, respuesta, estilo }) {
+async function promptComentario(pool, userId, { contactId, sequenceId, clienteId, prompt, post, identidadIncluida, nombre, titular, respuesta, estilo, contexto }) {
   let c = null;
   if (contactId) ({ rows: [c] } = await pool.query(`
     SELECT k.id, k.nombre, k.apellido, k.cargo, k.seniority, k.departamento, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, co.target_tier,
@@ -274,7 +274,7 @@ async function promptComentario(pool, userId, { contactId, sequenceId, clienteId
   }
   const autor = c ? _contactFacts(c) : [nombre && 'Nombre: ' + nombre, titular && 'Titular: ' + titular].filter(Boolean).join('\n');
   const previos = await _comentariosPrevios(pool, userId, c && c.id);
-  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
+  return { texto: instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos, contexto }), sin_identidad: !identidadIncluida && !(yo && (yo.li_cargo || yo.li_empresa || yo.li_que_hace)) };
 }
 
 async function generateComment(pool, userId, { contactId, stepId, sequenceId, prompt, post, identidadIncluida, respuesta, estilo }) {
@@ -433,19 +433,32 @@ async function _comentariosPrevios(pool, userId, contactId) {
   return rows.map(r => String(r.nota || '').replace(/^.*?Comentario en LinkedIn(?::| ·)\s*/, '').replace(/\s+/g, ' ').slice(0, 300)).filter(Boolean);
 }
 // Cuerpo de la petición (instrucción + persona + publicación), igual para la IA de Nova y para copiar en otra.
-function _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz, previos }) {
+// Lo que la IA no puede saber por el texto: cuánto tiene y si la persona solo la compartió.
+function _bloqueContexto(x, esRespuesta) {
+  const l = [], d = Number(x && x.dias);
+  if (x && x.dias != null && d > 60) {
+    const n = d >= 365 ? Math.floor(d / 365) : Math.floor(d / 30), u = d >= 365 ? (n === 1 ? 'año' : 'años') : 'meses';
+    l.push(`· ${esRespuesta ? 'Su comentario' : 'La publicación'} tiene aproximadamente ${n} ${u}. No la trates como una novedad: nada de felicitar por algo de entonces como si acabara de pasar, ni des por hecho que las cifras o la situación siguen igual.`);
+  }
+  if (x && x.compartida && !esRespuesta) {
+    const de = String(x.de || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    l.push(`· La persona a quien comento NO escribió este texto: solo compartió la publicación${de ? ' de ' + de : ' de otro'}. No hables como si fuera su redacción.`);
+  }
+  return l.length ? `SOBRE LA FECHA Y EL ORIGEN (manda sobre cualquier otra indicación):\n${l.join('\n')}\n\n` : '';
+}
+function _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz, previos, contexto }) {
   const instr = `INSTRUCCIÓN PARA ESTE COMENTARIO:\n${String(prompt || '').trim() || '(sin instrucción específica: comenta de forma natural y relevante)'}\n\n`;
   const pub = String(post || '').trim().slice(0, 8000), r = limpiaRespuesta(respuesta);
-  if (!r) return instr + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
-  return instr + `${MODO_RESPUESTA}\n\n` + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
+  if (!r) return instr + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + _bloqueContexto(contexto, false) + (autor ? `AUTOR DE LA PUBLICACIÓN (a quien le comento):\n${autor}\n\n` : '') + `PUBLICACIÓN:\n"""\n${pub}\n"""\n\n`;
+  return instr + `${MODO_RESPUESTA}\n\n` + _bloqueMemoria({ voz, previos }) + _bloqueEstilo(estilo) + _bloqueContexto(contexto, true) + (autor ? `PERSONA A QUIEN RESPONDO:\n${autor}\n\n` : '') +
     `PUBLICACIÓN (solo contexto${r.autor_post ? '; la escribió ' + r.autor_post : ''}):\n"""\n${pub || '(no tengo su texto: no inventes qué dice ni qué muestra)'}\n"""\n\n` +
     `SU COMENTARIO (al que respondo):\n"""\n${r.comentario}\n"""\n\n`;
 }
 
 // Instrucción completa para pegar en cualquier IA (ChatGPT, Claude, Gemini…): sin API ni costo.
-function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos }) {
+function instruccionComentario({ yo, prompt, autor, post, identidadIncluida, respuesta, estilo, previos, contexto }) {
   const yoBloque = _bloqueYo(yo, identidadIncluida), propio = /\bSALIDA\b/.test(prompt || '');
-  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz: yo && yo.li_estilo, previos }) +
+  return `${REGLAS_COMENTARIO}\n\n` + (yoBloque ? `${yoBloque}\n\n` : '') + _pedidoComentario({ prompt, autor, post, respuesta, estilo, voz: yo && yo.li_estilo, previos, contexto }) +
     // Si la instrucción del paso ya define su formato de salida, manda el suyo (no se le añade otro que lo contradiga).
     // Si se piden 3 opciones, ese formato sí manda: es el que Nova sabe separar en tarjetas.
     (_numOpciones(estilo) === 3

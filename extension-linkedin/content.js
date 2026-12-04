@@ -242,7 +242,19 @@
     const texto = String((box && box.innerText) || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
     const btn = re => [...c.querySelectorAll('button[aria-label]')].find(b => re.test(b.getAttribute('aria-label') || ''));
     const reac = btn(/reaction button|bot[oó]n de reacci|^react|^reaccionar/i), com = btn(/^(comment|comentar)/i);
-    return { ajeno, autor: ajeno ? '' : autor, titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l) && !l.includes(autor)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
+    return { ajeno, autor: ajeno ? '' : autor, titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l) && !l.includes(autor)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, ...(ajeno ? {} : compartido(lineas, texto)), reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
+  }
+  // Publicación compartida: debajo de la cabecera de la persona aparece OTRA cabecera con su antigüedad.
+  // Si el texto viene después de esa segunda cabecera, la persona no escribió nada: es de quien se compartió.
+  function compartido(lineas, texto) {
+    const edades = [];
+    lineas.forEach((l, i) => { if (/^\d+\s*[a-zñ]+\.?\s*•/i.test(l)) edades.push(i); });
+    if (edades.length < 2 || edades[1] > 16) return { compartida: false, de: '', sinTextoPropio: false };
+    const primera = String(texto || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+    const donde = primera ? lineas.findIndex((l, i) => i > edades[0] && l.slice(0, 40) === primera.slice(0, 40)) : -1;
+    const sinTextoPropio = !primera || donde < 0 || donde > edades[1];
+    const de = sinTextoPropio ? (lineas.slice(edades[0] + 1, edades[1]).find(l => !/^(\+\s*)?(follow|seguir|following|siguiendo|connect|conectar)$|^•/i.test(l)) || '') : '';
+    return { compartida: true, de: de.slice(0, 120), sinTextoPropio };
   }
   const limpiaTexto = b => String(b.innerText || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
   const slugHref = h => { const m = String(h || '').match(/\/in\/([^\/?#]+)/i); if (!m) return ''; try { return decodeURIComponent(m[1]).toLowerCase(); } catch (_) { return m[1].toLowerCase(); } };

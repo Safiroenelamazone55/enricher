@@ -1169,7 +1169,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           WHERE cs.user_id=$1 AND cs.contact_id=$2 AND cs.estado <> 'finalizado'
           ORDER BY (cs.estado='activo') DESC, (st.n = cs.paso) DESC, (st.n > cs.paso) DESC, st.n LIMIT 1`, [a.user_id, k.id]));
       const prompt = String((paso && paso.plantilla) || '').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
-      const r = await promptComentario(pool, a.user_id, { respuesta, estilo: b.estilo, contactId: k ? k.id : 0, sequenceId: paso && paso.sequence_id, clienteId: a.outbound_client_id, prompt, post, nombre: String(b.nombre || '').slice(0, 200), titular: String(b.titular || '').slice(0, 300) });
+      const r = await promptComentario(pool, a.user_id, { respuesta, estilo: b.estilo, contexto: b.contexto, contactId: k ? k.id : 0, sequenceId: paso && paso.sequence_id, clienteId: a.outbound_client_id, prompt, post, nombre: String(b.nombre || '').slice(0, 200), titular: String(b.titular || '').slice(0, 300) });
       const { anotarInstruccion } = require('./aiPersonalizeService');
       const reg = k ? await anotarInstruccion(pool, a.user_id, k.id, { post, respuesta, estilo: b.estilo }).catch(e => { console.error('[li] instruccion registro', e.message); return null; }) : null;
       res.json({ ...r, secuencia: paso ? paso.seq_nombre : '', en_nova: !!k, registrado: !!reg });
