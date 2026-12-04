@@ -12793,6 +12793,9 @@ textarea.cp-f__ta { resize: vertical; min-height: 44px; line-height: 1.4; }
    sigue igual para los menús que la necesitan (ej. "Marcar resultado"). */
 .cp-mark-menu__list { display: flex; flex-direction: column; gap: 1px; }
 .cp-mark-menu > * { flex-shrink: 0; }
+.cp-tb-more { border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font: inherit; font-size:14px; line-height:16px; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; flex-shrink: 0; margin-left: auto; }
+.cp-tb-more:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.cp-clock__sep { width: 1px; align-self: stretch; min-height: 14px; background: currentColor; opacity: .22; margin: 0 6px; }
 .cp-mark-menu__b { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; background: none; border: none; font: inherit; font-size:12px; font-weight:500; color: var(--text-primary); padding: 6px 8px; border-radius: 0; cursor: pointer; line-height: 1.2; }
 .cp-mark-menu__b:hover { background: var(--surface-hover); }
 .cp-mark-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
@@ -20463,6 +20466,9 @@ button.lm-q-chip { font: inherit; font-size:12px; cursor: pointer; } button.lm-q
 .pl-modal .btn-ghost { background: var(--surface); border: 1px solid var(--border2); color: var(--text); }
 
 /* Hora del prospecto: fuera de horario (antes de las 8:00 o desde las 18:00 de su zona) la fila se pinta en rojo suave; en buen horario no cambia nada */
+.cp-taskbar__clock.is-ok { background: rgba(21, 128, 61, .08); border: 1px solid rgba(21, 128, 61, .30); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #14532D; }
+.cp-taskbar__clock.is-ok b { color: #14532D !important; }
+.cp-taskbar__clock.is-ok .ni { color: #15803D; }
 .cp-taskbar__clock.is-off { background: rgba(217, 75, 75, .09); border: 1px solid rgba(217, 75, 75, .30); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #B42318; }
 .cp-taskbar__clock.is-off b { color: #B42318 !important; }
 .cp-taskbar__clock.is-off .ni { color: #B42318; }

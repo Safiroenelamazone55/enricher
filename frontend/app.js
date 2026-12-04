@@ -25759,8 +25759,30 @@ const LeadManagerModule = (() => {
     'california': 'CA', 'nevada': 'NV', 'oregon': 'OR', 'washington': 'WA',
     'alaska': 'AK', 'hawaii': 'HI',
   };
+  // Países con una sola zona (o una claramente dominante) y nombres de ciudad que no se pueden decidir solos
+  const _TZ_PAIS = { spain: 'Europe/Madrid', espana: 'Europe/Madrid', andorra: 'Europe/Madrid', 'united kingdom': 'Europe/London', uk: 'Europe/London', 'reino unido': 'Europe/London', england: 'Europe/London', ireland: 'Europe/Dublin', irlanda: 'Europe/Dublin', portugal: 'Europe/Lisbon',
+    france: 'Europe/Paris', francia: 'Europe/Paris', germany: 'Europe/Berlin', alemania: 'Europe/Berlin', netherlands: 'Europe/Amsterdam', 'paises bajos': 'Europe/Amsterdam', belgium: 'Europe/Brussels', belgica: 'Europe/Brussels', italy: 'Europe/Rome', italia: 'Europe/Rome', switzerland: 'Europe/Zurich', suiza: 'Europe/Zurich', austria: 'Europe/Vienna',
+    poland: 'Europe/Warsaw', polonia: 'Europe/Warsaw', sweden: 'Europe/Stockholm', suecia: 'Europe/Stockholm', norway: 'Europe/Oslo', noruega: 'Europe/Oslo', denmark: 'Europe/Copenhagen', dinamarca: 'Europe/Copenhagen', finland: 'Europe/Helsinki', finlandia: 'Europe/Helsinki', greece: 'Europe/Athens', grecia: 'Europe/Athens', romania: 'Europe/Bucharest', ukraine: 'Europe/Kiev', ucrania: 'Europe/Kiev',
+    peru: 'America/Lima', colombia: 'America/Bogota', chile: 'America/Santiago', argentina: 'America/Argentina/Buenos_Aires', ecuador: 'America/Guayaquil', venezuela: 'America/Caracas', uruguay: 'America/Montevideo', bolivia: 'America/La_Paz', paraguay: 'America/Asuncion', panama: 'America/Panama', 'costa rica': 'America/Costa_Rica', guatemala: 'America/Guatemala', 'dominican republic': 'America/Santo_Domingo', 'republica dominicana': 'America/Santo_Domingo',
+    india: 'Asia/Kolkata', iran: 'Asia/Tehran', armenia: 'Asia/Yerevan', israel: 'Asia/Jerusalem', 'united arab emirates': 'Asia/Dubai', 'emiratos arabes unidos': 'Asia/Dubai', 'saudi arabia': 'Asia/Riyadh', 'arabia saudita': 'Asia/Riyadh', pakistan: 'Asia/Karachi', singapore: 'Asia/Singapore', singapur: 'Asia/Singapore', japan: 'Asia/Tokyo', japon: 'Asia/Tokyo', china: 'Asia/Shanghai', 'south africa': 'Africa/Johannesburg', sudafrica: 'Africa/Johannesburg', egypt: 'Africa/Cairo', egipto: 'Africa/Cairo', 'new zealand': 'Pacific/Auckland', 'nueva zelanda': 'Pacific/Auckland' };
+  const _TZ_AMBIGUAS = new Set(['cordoba', 'santiago', 'santa cruz', 'leon', 'cartagena', 'san jose', 'birmingham', 'portland', 'trujillo', 'la paz', 'san juan', 'valencia']);
+  const _lugar = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\b(greater|metropolitan|metroplex|metro|area|bay|city|region|province)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  function _tzDeCiudad(txt) {
+    const entero = _lugar(txt); if (!entero) return '';
+    for (const n of [entero, entero.split(/[,\/-]/)[0].trim()]) {
+      if (!n || _TZ_AMBIGUAS.has(n)) continue;
+      if (_TZ_PAIS[n]) return _TZ_PAIS[n];
+      const z = [...new Set(_LOC_DB.filter(x => _lugar(x.name) === n).map(x => x.tz))];
+      if (z.length === 1) return z[0];
+    }
+    return '';
+  }
+  // 1) estado de EE. UU.; 2) país con zona clara; 3) ciudad reconocible («New York City Metropolitan Area»). Si nada, '' (manda la secuencia).
   function _contactTz(c) {
     if (!c) return '';
+    return _tzEstadoUS(c) || _TZ_PAIS[_lugar(c.pais)] || _tzDeCiudad(c.ciudad) || _tzDeCiudad(c.region) || _tzDeCiudad(c.pais);
+  }
+  function _tzEstadoUS(c) {
     const pais = String(c.pais || '').trim().toLowerCase();
     const okUS = !pais || ['us', 'usa', 'u.s.', 'u.s.a.', 'united states', 'united states of america', 'estados unidos', 'ee.uu.', 'eeuu'].includes(pais);
     if (!okUS) return '';
@@ -25780,7 +25802,7 @@ const LeadManagerModule = (() => {
     const wins = _windowsForTz(seqTz);
     const her = wins.map(w => `<b style="color:#0f2b3d">${_prospToHer(seqTz, _hh(w[0]))}–${_prospToHer(seqTz, _hh(w[1]))}</b>`).join('  ·  ');
     const loc = wins.map(w => `${_hh(w[0])}–${_hh(w[1])}`).join(' y ');
-    return `${NI('target', 12)} Mejor enviar (tu hora): ${her} <span style="color:#B4AFA8;display:inline-flex;vertical-align:middle" title="Dos buenas franjas del día. Equivale a ${loc} hora local del prospecto (${esc(_tzShort(seqTz))}).">${NI('info', 12)}</span>`;
+    return `Recomendado (tu hora): ${her} <span style="color:#B4AFA8;display:inline-flex;vertical-align:middle" title="Dos buenas franjas del día. Equivale a ${loc} hora local del prospecto (${esc(_tzShort(seqTz))}).">${NI('info', 12)}</span>`;
   }
   // Convierte una hora local del PROSPECTO (HH:MM) a la hora local de la usuaria.
   function _prospToHer(seqTz, hhmm) {
@@ -30690,14 +30712,25 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   function seqDoClose() { document.getElementById('seq-do-modal')?.remove(); _seqDo = null; }
   function seqDoEditStep(stepId) { const seqId = _cpTaskCtx ? _cpTaskCtx.seqId : _activeSeq; openStepDrawer(seqId, stepId); }
   // Filtro de canal DENTRO del runner: cambia la cola sin salir de la tarea.
-  function _runnerFltHtml(seqId) {
-    const canals = [...new Set(_seqSteps(seqId).map(s => s.canal || 'email'))];
-    if (canals.length < 2) return '';
-    const today = new Date(new Date().toDateString());
-    const all = _seqTasks(seqId).filter(t => t.due <= today);
-    const cCounts = {}; all.forEach(t => { const cn = t.st.canal || 'email'; cCounts[cn] = (cCounts[cn] || 0) + 1; });
-    const chips = [['', `Todos · ${all.length}`]].concat(_CANALES.filter(cn => canals.includes(cn)).map(cn => [cn, `${_TOUCH[cn][0]} · ${cCounts[cn] || 0}`]));
-    return `<span class="cp-tb-flt-grp" title="Filtra la cola de tareas por canal sin salir">${chips.map(([cn, lbl]) => `<button class="cp-tb-flt${_seqTaskCanal === cn ? ' on' : ''}" onclick="LeadManagerModule.seqRunSetCanal('${cn}')">${lbl}</button>`).join('')}</span>`;
+  // Opciones de la cola (menú «⋮»): filtro por canal cuando vienes de la secuencia y «mismo contacto seguido»
+  function seqRunMenu(ev, seqId) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    document.querySelectorAll('.cp-mark-menu, .lm-di-menu').forEach(m => m.remove());
+    const close = "document.querySelectorAll('.cp-mark-menu').forEach(m=>m.remove())";
+    const item = (on, label, onclick) => `<button class="cp-mark-menu__b" onclick="${close};${onclick}"><span class="cp-mark-menu__ic">${on ? NI('check', 13) : ''}</span>${label}</button>`;
+    let html = '';
+    const canals = _cpFromTk ? [] : [...new Set(_seqSteps(seqId).map(s => s.canal || 'email'))];
+    if (canals.length > 1) {
+      const today = new Date(new Date().toDateString()), all = _seqTasks(seqId).filter(t => t.due <= today), n = {};
+      all.forEach(t => { const k = t.st.canal || 'email'; n[k] = (n[k] || 0) + 1; });
+      html += '<div class="cp-mark-menu__h">Canal de la cola</div>' + [['', `Todos · ${all.length}`]].concat(_CANALES.filter(k => canals.includes(k)).map(k => [k, `${_TOUCH[k][0]} · ${n[k] || 0}`]))
+        .map(([k, l]) => item(_seqTaskCanal === k, l, `LeadManagerModule.seqRunSetCanal('${k}')`)).join('') + '<div class="cp-mark-menu__sep"></div>';
+    }
+    html += item(_sameOn(), 'Mismo contacto seguido', 'LeadManagerModule.seqRunSameToggle()');
+    const menu = document.createElement('div'); menu.className = 'cp-mark-menu'; menu.innerHTML = html; document.body.appendChild(menu);
+    const r = ((ev && (ev.currentTarget || ev.target)) || document.body).getBoundingClientRect();
+    menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`; menu.style.top = `${r.bottom + 6}px`;
+    setTimeout(() => document.addEventListener('click', function onDoc(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', onDoc); } }), 0);
   }
   function seqRunSetCanal(cn) {
     _seqTaskCanal = cn || '';
@@ -31168,18 +31201,21 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   function _prospectHour(tz) {
     try { return parseInt(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date()), 10); } catch { return null; }
   }
-  function _prospectClockInner(tz) {
-    const h = _prospectHour(tz);
+  // «En horario» = dentro de una de las dos franjas recomendadas que se muestran en la misma fila
+  const _enFranja = tz => { const h = _prospectHour(tz); return h == null ? null : _windowsForTz(tz).some(w => (h % 24) >= w[0] && (h % 24) < w[1]); };
+  function _prospectClockInner(tz, propia) {
+    const ok = _enFranja(tz);
     const dot = c => `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${c};margin:0 4px 1px 0;vertical-align:middle"></span>`;
-    const tag = h == null ? '' : (h >= 8 && h < 18)
-      ? `<span style="color:#15803D;font-weight:500">${dot('#15803D')}buen horario</span>`
-      : `<span style="color:#B42318;font-weight:500">${dot('#D94B4B')}fuera de horario</span>`;
-    return `${NI('clock', 12)} Hora del prospecto: <b style="color:#0f2b3d">${_prospectClockLabel(tz)}</b> <span style="color:#B4AFA8">${esc(_tzShort(tz))}</span>${tag ? ' · ' + tag : ''}`;
+    const tag = ok == null ? '' : ok
+      ? `<span style="color:#15803D;font-weight:500">${dot('#15803D')}en horario recomendado</span>`
+      : `<span style="color:#B42318;font-weight:500">${dot('#D94B4B')}fuera del horario recomendado</span>`;
+    const de = propia ? 'Según la ubicación del contacto' : 'Zona de la secuencia: el contacto no tiene una ubicación reconocible';
+    return `${NI('clock', 12)} <span>Hora del prospecto: <b style="color:#0f2b3d">${_prospectClockLabel(tz)}</b> <span style="color:#B4AFA8" title="${de}">${esc(_tzShort(tz))}</span></span>${tag ? ' · ' + tag : ''}<span class="cp-clock__sep"></span><span>${_recWindowsInner(tz)}</span>`;
   }
-  const _clockOff = tz => { const h = _prospectHour(tz); return h != null && !(h >= 8 && h < 18); };   // fuera de 8:00–18:00 del prospecto
+  const _clockCls = tz => { const ok = _enFranja(tz); return ok == null ? '' : ok ? ' is-ok' : ' is-off'; };
   function _ensureProspectClock() {
     if (_cpClockTimer) return;
-    _cpClockTimer = setInterval(() => { const el = document.getElementById('cp-clock-row'); if (el && el.dataset.tz) { el.innerHTML = _prospectClockInner(el.dataset.tz); el.classList.toggle('is-off', _clockOff(el.dataset.tz)); } }, 20000);
+    _cpClockTimer = setInterval(() => { const el = document.getElementById('cp-clock-row'); if (el && el.dataset.tz) { el.innerHTML = _prospectClockInner(el.dataset.tz, el.dataset.propia === '1'); el.className = 'cp-taskbar__clock' + _clockCls(el.dataset.tz); } }, 20000);
   }
   // CC efectivo de un paso: el del cliente, salvo que el paso lo tenga desactivado (cc_off). Única regla para runner, revisión y envío.
   function _ccFor(st, obc) { return (st && st.cc_off) ? '' : String((obc && obc.cc_email) || '').trim(); }
@@ -31262,13 +31298,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="cp-taskbar cp-taskbar--slim">
       <div class="cp-taskbar__top">
         <span class="cp-taskbar__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><b class="cp-taskbar__ch">${touch[0]}</b>${st.accion && st.titulo ? `<b class="cp-taskbar__ch cp-taskbar__ch--act">${_accionLabel(st.canal, st.accion)}</b>` : ''}<span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
-        ${_cpRunCtlHtml(seqId)}
-        <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()">‹ Tareas</button>
+        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${!_cpFromTk && _seqTaskCanal ? ` · solo ${esc(_TOUCH[_seqTaskCanal][0])}` : ''}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
+        <button type="button" class="cp-tb-more" onclick="LeadManagerModule.seqRunMenu(event,${seqId})" title="Opciones de la cola de tareas" aria-label="Opciones de la cola de tareas">⋮</button>
+        <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()"${_cpFromTk ? ` title="«Siguiente» sale de tu filtro: ${esc(_tkRunLabel() || 'Todas tus tareas')}. Pulsa para volver y cambiarlo."` : ''}>‹ Tareas</button>
       </div>
       ${_cpSameHtml(cid, st)}
-      ${(() => { const ptz = _contactTz(c) || (seq && seq.timezone) || ''; if (!ptz) return ''; const own = !!_contactTz(c); return `<div class="cp-taskbar__clock${_clockOff(ptz) ? ' is-off' : ''}" id="cp-clock-row" data-tz="${esc(ptz)}">${_prospectClockInner(ptz)}${own ? `<span style="color:#B4AFA8;display:inline-flex;align-items:center;gap:3px" title="Zona horaria derivada del estado del prospecto (no de la secuencia)">${NI('pin', 11)} ${esc(c.region || '')}</span>` : ''}</div>
-      <div class="cp-taskbar__win">${_recWindowsInner(ptz)}</div>`; })()}
+      ${(() => { const ptz = _contactTz(c) || (seq && seq.timezone) || ''; if (!ptz) return ''; const own = !!_contactTz(c); return `<div class="cp-taskbar__clock${_clockCls(ptz)}" id="cp-clock-row" data-tz="${esc(ptz)}" data-propia="${own ? 1 : 0}">${_prospectClockInner(ptz, own)}</div>`; })()}
       ${st.canal === 'email' && c.email ? `<div class="cp-taskbar__mailto">
         <span class="cp-taskbar__mt"><span class="cp-taskbar__subj-l">Para</span><span class="cp-taskbar__mt-v">${esc(c.email)}</span>${_copyBtn(c.email, 'Para copiado')}</span>
         ${ccMail ? `<span class="cp-taskbar__mt cp-taskbar__mt--cc" title="El cliente pidió ir en copia"><span class="cp-taskbar__subj-l">CC</span><span class="cp-taskbar__mt-v">${esc(ccMail)}</span>${_copyBtn(ccMail, 'CC copiado')}</span>` : ''}
@@ -31554,11 +31589,6 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (x.chain) return x.cid === cid && x.stId === st.id ? `<div class="cp-same is-chain">${NI('check', 13)}<span>Hecho: <b>${esc(x.prev)}</b>. Sigues con ${esc(x.nombre)}: aprovecha que ya tienes su perfil abierto.</span></div>` : '';
     if (x.cid === cid) return '';
     return `<div class="cp-same"><span><b>${esc(x.nombre)}</b> tiene otra acción para hoy: <b>${esc(x.label)}</b>${x.pasa ? '' : ' (fuera de tu filtro)'}</span><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.seqRunSameGo()">Hacerla ahora</button><button type="button" class="cp-same__x" onclick="LeadManagerModule.seqRunSameDismiss()" aria-label="Cerrar">✕</button></div>`;
-  }
-  function _cpRunCtlHtml(seqId) {
-    const lbl = _cpFromTk ? (_tkRunLabel() || 'Todas tus tareas') : '';
-    return (_cpFromTk ? `<button type="button" class="cp-tb-flt on cp-tb-flt--tk" onclick="LeadManagerModule.seqDoExit()" title="«Siguiente» sale solo de estos resultados: ${esc(lbl)}. Pulsa para volver a Tareas y cambiar los filtros."><span>Filtro: ${esc(lbl)}</span></button>` : _runnerFltHtml(seqId)) +
-      `<button type="button" class="cp-tb-flt cp-tb-same${_sameOn() ? ' on' : ''}" aria-pressed="${_sameOn()}" onclick="LeadManagerModule.seqRunSameToggle()" title="Tras «Hecha», si el mismo contacto ya tiene otra acción para hoy, aparece enseguida">${_sameOn() ? '✓ ' : ''}Mismo contacto seguido</button>`;
   }
   // Abre la siguiente tarea; si es de OTRA secuencia, carga primero sus contactos para que el runner la reconozca.
   async function _cpOpenNext(next, seqId) {
@@ -46588,7 +46618,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,
