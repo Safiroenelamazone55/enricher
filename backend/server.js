@@ -5718,6 +5718,8 @@ const LM_STAGE_BY_DISP = {
   derivado: null, no_es_persona: null,
   no_interesado: 'perdido', no_califica: 'perdido', no_contactar: 'perdido',
 };
+// Estados que dicen «esta persona nos contestó» (al ponerlos se anota la respuesta; al deshacerlos, deja de contar).
+const _DISP_RESPUESTA = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_interesado', 'no_contactar']);
 // Disposiciones que sacan al contacto de la cola activa (pausan su secuencia).
 const LM_DISP_EXIT = ['reunion', 'mas_adelante', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar'];
 
@@ -5812,6 +5814,14 @@ const _lmDispositionHandler = async (req, res) => {
     const obcId = before.rows[0].outbound_client_id || null;
     const yaAceptado = !!before.rows[0].li_aceptado_at;
 
+    // Interacción (like o contestación a un comentario, reacción…): se anota. NO es respuesta: no cambia el estado ni pausa la secuencia.
+    if (disp === 'interaccion') {
+      await pool.query(
+        `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'interaccion',$4,$5,NOW(),'hecha')`,
+        [uid, cid, obcId, canal || 'linkedin', nota || 'Interactuó contigo en LinkedIn (like o comentario)']);
+      return res.json({ ok: true, disposition: oldDisp, paused: 0, rerouted: 0, stage: null });
+    }
+
     // 'aceptado' ya NO ocupa disposition (2026-09-03) — es un evento de LinkedIn, no un
     // estado del contacto. Rama aparte, aislada del resto: el resto de la función
     // (respondio/exit/mas_adelante/etc.) sigue exactamente igual, sin tocar.
@@ -5827,8 +5837,8 @@ const _lmDispositionHandler = async (req, res) => {
       const historico = !!(req.body || {}).historico;
       await pool.query(`UPDATE lm_contacts SET li_aceptado_at=COALESCE($3::timestamptz, NOW()), updated_at=NOW() WHERE id=$1 AND user_id=$2`, [cid, uid, accFecha]);
       await pool.query(
-        `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado)
-         VALUES ($1,$2,$3,'nota',$4,COALESCE($5::timestamptz, NOW()),'hecha')`,
+        `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado)
+         VALUES ($1,$2,$3,'aceptacion','linkedin',$4,COALESCE($5::timestamptz, NOW()),'hecha')`,
         [uid, cid, obcId, `Aceptó la conexión en LinkedIn${nota ? ' — ' + nota : ''}`, accFecha]
       ).catch(() => {});
       let rerouted = 0;
@@ -5902,6 +5912,11 @@ const _lmDispositionHandler = async (req, res) => {
 
     // ── DESHACER «Respondió» (se marcó por error y se quita): se cierra la tarea de revisión y se reanuda la secuencia que se pausó por esa marca ──
     // Solo se reanuda si NO hay una respuesta real del contacto (correo recibido): con respuesta real la decisión de reanudar sigue siendo manual.
+    // Quitar una marca puesta hace poco = fue un error: lo que se anotó como respuesta por esa marca deja de contar en los informes
+    // (queda en el historial como anulada). Los correos recibidos de verdad no se tocan.
+    if (disp === '' && _DISP_RESPUESTA.has(oldDisp)) {
+      await pool.query(`UPDATE activities SET tipo = tipo || '_anulada' WHERE user_id=$1 AND contact_id=$2 AND tipo IN ('respuesta','reunion') AND nota LIKE 'Disposición:%' AND fecha > NOW() - INTERVAL '14 days'`, [uid, cid]);
+    }
     let reanudadas = 0;
     if (oldDisp === 'respondio' && disp === '') {
       await pool.query(`UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente'`, [uid, cid]).catch(() => {});
@@ -6002,10 +6017,21 @@ const _lmDispositionHandler = async (req, res) => {
     // en el primer paso a esa disposition (idempotente por transición). Sin la
     // guarda se creaba una actividad extra cada vez que se re-guardaba el mismo estado.
     if (disp && disp !== oldDisp) {
+      let _tipo = LM_DISP_TIPO[disp] || 'nota';
+      if (_tipo === 'respuesta') {
+        const _texto = nota.replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+        // «No contactar» sin canal ni mensaje es una decisión tuya, no una respuesta
+        if (disp === 'no_contactar' && !canal && !_texto) _tipo = 'nota';
+        // Solo se reclasifica a quien ya había respondido (sin mensaje nuevo): no es otra respuesta
+        else if (_DISP_RESPUESTA.has(oldDisp) && !_texto) {
+          const { rowCount } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo IN ('respuesta','reunion') LIMIT 1`, [uid, cid]);
+          if (rowCount) _tipo = 'nota';
+        }
+      }
       await pool.query(
         `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado, canal)
          VALUES ($1,$2,$3,$4,$5,NOW(),'hecha',$6)`,
-        [uid, cid, obcId, LM_DISP_TIPO[disp] || 'nota',
+        [uid, cid, obcId, _tipo,
          `Disposición: ${LM_DISP_LBL[disp] || disp}${nota ? ' — ' + nota : ''}${_nurtureTxt}`, canal]);
     }
     // La disposición alimenta el pipeline (solo hacia adelante).
@@ -6458,7 +6484,7 @@ app.patch('/api/lm/contacts/:id/deal', requireAuth, async (req, res) => {
       if (up.rowCount) {
         await pool.query(
           `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado)
-           VALUES ($1,$2,$3,'respuesta','Disposición: Interesado — pasó a Deals',NOW(),'hecha')`,
+           VALUES ($1,$2,$3,CASE WHEN EXISTS (SELECT 1 FROM activities z WHERE z.contact_id=$2::int AND z.tipo IN ('respuesta','reunion')) THEN 'nota' ELSE 'respuesta' END,'Disposición: Interesado — pasó a Deals',NOW(),'hecha')`,
           [req.workspaceOwnerId, req.params.id, up.rows[0].outbound_client_id || null]);
       }
     }
@@ -6980,17 +7006,19 @@ app.delete('/api/lm/sequences/:id/contacts/:cid', requireAuth, async (req, res) 
 app.get('/api/lm/sequences/:id/metrics', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId, sid = req.params.id;
   try {
+    const M = require('./services/metricas');
     const { rows } = await pool.query(`
-      WITH enr AS (SELECT contact_id, estado FROM lm_contact_sequences WHERE user_id=$1 AND sequence_id=$2)
+      WITH i AS (SELECT contact_id, sequence_id, created_at, estado FROM lm_contact_sequences WHERE user_id=$1 AND sequence_id=$2)
       SELECT
-        (SELECT COUNT(*) FROM enr)::int AS enrolados,
-        (SELECT COUNT(*) FROM enr WHERE estado='terminado')::int AS terminados,
-        (SELECT COUNT(*) FROM enr WHERE estado='activo')::int AS activos,
-        (SELECT COUNT(*) FROM enr WHERE estado='pausado')::int AS pausados,
-        (SELECT COUNT(DISTINCT a.contact_id) FROM activities a WHERE a.user_id=$1 AND a.estado='hecha' AND a.contact_id IN (SELECT contact_id FROM enr))::int AS contactados,
-        (SELECT COUNT(DISTINCT a.contact_id) FROM activities a WHERE a.user_id=$1 AND a.tipo='respuesta' AND a.contact_id IN (SELECT contact_id FROM enr))::int AS respuestas,
-        (SELECT COUNT(DISTINCT a.contact_id) FROM activities a WHERE a.user_id=$1 AND a.tipo='aceptacion' AND a.contact_id IN (SELECT contact_id FROM enr))::int AS aceptaciones,
-        (SELECT COUNT(DISTINCT a.contact_id) FROM activities a WHERE a.user_id=$1 AND a.tipo='reunion' AND a.contact_id IN (SELECT contact_id FROM enr))::int AS reuniones
+        COUNT(*)::int AS enrolados,
+        COUNT(*) FILTER (WHERE i.estado='terminado')::int AS terminados,
+        COUNT(*) FILTER (WHERE i.estado='activo')::int AS activos,
+        COUNT(*) FILTER (WHERE i.estado='pausado')::int AS pausados,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.TOQUE('a')}))::int AS contactados,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.RESPUESTA('a')}))::int AS respuestas,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM lm_contacts k WHERE k.id=i.contact_id AND k.li_aceptado_at >= date_trunc('day', i.created_at)))::int AS aceptaciones,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND a.tipo='reunion' AND a.estado='hecha'))::int AS reuniones
+      FROM i
     `, [uid, sid]);
     res.json(rows[0] || {});
   } catch (err) { console.error('[lm-seq-met] GET', err.message); res.status(500).json({ error: 'Error al cargar métricas' }); }
@@ -8864,7 +8892,7 @@ app.get('/api/lm/today', requireAuth, async (req, res) => {
 // Una invitación de LinkedIn = la tarea hecha de un paso cuya acción es «invitación» (con o sin nota). La tarea se registra como 'linkedin_msg' o 'nota' con el texto «Paso N · …»,
 // y su acción se averigua por la posición N dentro de la secuencia del contacto. Es el UNIVERSO sobre el que se calcula el % de aceptación.
 const { AUTO_LI: _SQL_AUTO_LI } = require('./services/touchSql');   // acciones automáticas de la extensión de LinkedIn (una sola definición)
-const _SQL_IS_INVITE = `(a.tipo='linkedin_connect' OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) IN ('invite','invite_nota')) OR (${_SQL_AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%'))`;
+const _SQL_IS_INVITE = `(a.tipo='linkedin_connect' OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (${require('./services/metricas').PASO('st.accion')}) IN ('invite','invite_nota')) OR (${_SQL_AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%'))`;
 const _lmDashHandler = async (req, res) => {
   const uid = req.workspaceOwnerId;
   try {
@@ -8897,8 +8925,7 @@ const _lmDashHandler = async (req, res) => {
     const KP = `COALESCE(NULLIF(TRIM((SELECT c.pais FROM lm_companies c WHERE c.id=k.company_id)),''),NULLIF(TRIM(k.pais),''))`;
     if (q.country) kw += ` AND ${KP} ILIKE ${P('%' + String(q.country).slice(0, 60) + '%')}`;
     const CH =`CASE WHEN a.tipo IN ('email_enviado','email') THEN 'email' WHEN a.tipo LIKE 'linkedin%' THEN 'linkedin' WHEN a.tipo='llamada' THEN 'call' WHEN a.canal='whatsapp_llamada' THEN 'wa_call' WHEN a.canal='whatsapp_mensaje' THEN 'wa_msg' ELSE COALESCE((SELECT CASE st.canal WHEN 'whatsapp' THEN (CASE WHEN st.accion IN ('llamada','llamar') THEN 'wa_call' ELSE 'wa_msg' END) WHEN 'call' THEN 'call' WHEN 'linkedin' THEN 'linkedin' WHEN 'email' THEN 'email' END FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1), CASE WHEN a.nota ~* 'whatsapp|wpp' THEN (CASE WHEN a.nota ~* 'llamada|call' THEN 'wa_call' ELSE 'wa_msg' END) WHEN a.nota ~* 'llamada|call' THEN 'call' WHEN a.nota ~* 'linkedin|inmail|invitaci' THEN 'linkedin' ELSE 'otros' END) END`;
-    const RTYPES = `Interesado|Reunión|Más adelante|Derivó a otro|No interesado|No contactar`;
-    const REPLY = `(a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (${RTYPES})[[:space:]]*$'))`;
+    const REPLY = require('./services/metricas').RESPUESTA('a');
     const OUT = `a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]') OR ${_SQL_AUTO_LI})`;
     const IS_INVITE = _SQL_IS_INVITE;
     const ch = ['email', 'linkedin', 'call', 'wa_msg', 'wa_call', 'otros'].includes(q.channel) ? q.channel : null;
@@ -8932,7 +8959,7 @@ const _lmDashHandler = async (req, res) => {
     const _dispAct = "(a2.tipo IN ('respuesta','disposition_change') OR a2.nota LIKE 'Disposición:%')";
     const dispScope = seqP ? ` AND EXISTS(SELECT 1 FROM activities a2 WHERE a2.contact_id=k.id AND ${_dispAct} AND a2.fecha >= (SELECT COALESCE((x4.start_date + TIME '12:00')::timestamptz, x4.created_at) FROM lm_contact_sequences x4 WHERE x4.contact_id=k.id AND x4.sequence_id=${seqP} LIMIT 1))`
       : campP ? ` AND EXISTS(SELECT 1 FROM activities a2 WHERE a2.contact_id=k.id AND ${_dispAct} AND a2.fecha >= (SELECT MIN(COALESCE((x5.start_date + TIME '12:00')::timestamptz, x5.created_at)) FROM lm_contact_sequences x5 JOIN sequences s5 ON s5.id=x5.sequence_id WHERE x5.contact_id=k.id AND s5.campaign_id=${campP}))` : '';
-    const REP1 = `(SELECT DISTINCT ON (contact_id) contact_id, fecha FROM activities WHERE user_id=$1 AND (tipo='respuesta' OR (tipo='disposition_change' AND nota ~ '→ (${RTYPES})[[:space:]]*$')) ORDER BY contact_id, fecha)`;
+    const REP1 = `(SELECT DISTINCT ON (a.contact_id) a.contact_id, a.fecha FROM activities a WHERE a.user_id=$1 AND ${REPLY} ORDER BY a.contact_id, a.fecha)`;
     const [k1, k0, m1, m0, daily, countries, byCh, heat, seqs, clients, funnel, repCh, repDays, recent, heatAuto, deals, dispo] = await Promise.all([
       pool.query(kpiSql(cur), params), pool.query(kpiSql(prv), params),
       pool.query(msgSql(cur), params), pool.query(msgSql(prv), params),
@@ -8944,8 +8971,8 @@ const _lmDashHandler = async (req, res) => {
       pool.query(`SELECT ${CH} AS ch, COUNT(*) FILTER (WHERE ${OUT})::int AS touches,
                          COUNT(DISTINCT a.contact_id) FILTER (WHERE ${OUT})::int AS contacted
                     ${base} AND ${inR(iF, iT)} GROUP BY 1 HAVING COUNT(*) FILTER (WHERE ${OUT})>0`, params),
-      pool.query(`SELECT EXTRACT(DOW FROM a.fecha AT TIME ZONE 'America/Lima')::int AS dow, EXTRACT(HOUR FROM a.fecha AT TIME ZONE 'America/Lima')::int AS hr, COUNT(*)::int AS n
-                    ${base} AND a.tipo='respuesta' AND ${inR(iF, iT)} GROUP BY 1,2`, params),
+      pool.query(`SELECT EXTRACT(DOW FROM a.fecha AT TIME ZONE 'America/Lima')::int AS dow, EXTRACT(HOUR FROM a.fecha AT TIME ZONE 'America/Lima')::int AS hr, COUNT(DISTINCT (a.contact_id, a.fecha::date))::int AS n
+                    ${base} AND ${REPLY} AND ${inR(iF, iT)} GROUP BY 1,2`, params),
       pool.query(`SELECT s.id, s.nombre, oc.nombre AS cliente,
                          COUNT(DISTINCT cs.contact_id)::int AS enrolados,
                          COUNT(DISTINCT cs.contact_id) FILTER (WHERE cs.estado='activo')::int AS activos,
@@ -9039,13 +9066,12 @@ const _cleanReply = t => {
 };
 async function _attachReplyEvents(uid, rows, from, to) {
   const ids = rows.map(r => r.id); if (!ids.length) return;
-  const RT = 'Interesado|Reunión|Más adelante|Derivó a otro|No interesado|No contactar';
   const { rows: acts } = await pool.query(`
     SELECT a.contact_id, a.canal, a.fecha, a.nota, a.tipo,
            (SELECT a2.canal FROM activities a2 WHERE a2.contact_id=a.contact_id AND a2.estado='hecha' AND COALESCE(a2.canal,'')<>'' AND a2.fecha<=a.fecha ORDER BY a2.fecha DESC LIMIT 1) AS canal_prev
       FROM activities a
      WHERE a.contact_id = ANY($1::int[]) AND a.fecha::date BETWEEN $2::date AND $3::date
-       AND (a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (${RT})[[:space:]]*$'))
+       AND ${require('./services/metricas').RESPUESTA('a')}
      ORDER BY a.fecha DESC`, [ids, from, to]);
   const { rows: inb } = await pool.query(`
     SELECT contact_id, received_at AS fecha, asunto, cuerpo FROM lm_inbox_messages
@@ -9098,9 +9124,8 @@ app.get('/api/lm/dashboard/drill', requireAuth, async (req, res) => {
         + (seqP ? ' AND m.sequence_id=' + seqP : '') + (campP && !seqP ? ' AND m.sequence_id IN (SELECT id FROM sequences WHERE campaign_id=' + campP + ')' : '')
         + " AND m.sent_at IS NOT NULL AND m.sent_at::date BETWEEN $2::date AND $3::date AND " + MSG[kpi] + ' GROUP BY k.id ORDER BY MAX(m.sent_at) DESC LIMIT 500';
     } else {
-      const RT = 'Interesado|Reunión|Más adelante|Derivó a otro|No interesado|No contactar';
       const W = {
-        respuestas: "(a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (" + RT + ")[[:space:]]*$'))",
+        respuestas: require('./services/metricas').RESPUESTA('a'),
         reuniones: "a.tipo='reunion'",
         invitaciones: "a.estado='hecha' AND " + _SQL_IS_INVITE,
         contactados: "a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]') OR " + _SQL_AUTO_LI + ")",
@@ -12341,8 +12366,8 @@ app.get('/api/sequences', requireAuth, async (req, res) => {
                  AND (cs.estado='activo' OR (cs.estado='pausado' AND cs.paused_reason='sin_email'))
                  AND COALESCE(k.disposition,'') NOT IN ('derivado','no_es_persona','no_interesado','no_califica','no_contactar')) AS no_email_pending,
              (SELECT COUNT(*)::int FROM lm_contact_sequences x WHERE x.sequence_id=s.id) AS n_contactos,
-             (SELECT COUNT(*)::int FROM lm_contact_sequences x WHERE x.sequence_id=s.id AND (x.paso > 1 OR x.estado <> 'activo')) AS n_contactados,
-             (SELECT COUNT(*)::int FROM lm_contact_sequences x JOIN lm_contacts k2 ON k2.id=x.contact_id WHERE x.sequence_id=s.id AND k2.disposition IN ('respondio','interesado','reunion','aceptado')) AS n_respuestas
+             (SELECT COUNT(*)::int FROM lm_contact_sequences i WHERE i.sequence_id=s.id AND EXISTS (SELECT 1 FROM activities a WHERE ${require('./services/metricas').DE_LA_SECUENCIA('a', 'i')} AND ${require('./services/metricas').TOQUE('a')})) AS n_contactados,
+             (SELECT COUNT(*)::int FROM lm_contact_sequences i WHERE i.sequence_id=s.id AND EXISTS (SELECT 1 FROM activities a WHERE ${require('./services/metricas').DE_LA_SECUENCIA('a', 'i')} AND ${require('./services/metricas').RESPUESTA('a')})) AS n_respuestas
         FROM sequences s WHERE s.user_id=$1 ORDER BY s.created_at DESC`, [req.workspaceOwnerId]);
     res.json(rows);
   } catch (err) { console.error('[seq] GET error:', err.message); res.status(500).json({ error: 'Error al cargar secuencias' }); }
@@ -12592,7 +12617,7 @@ app.get('/api/lm/sequences/:id/performance', requireAuth, async (req, res) => {
     if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
     const [stepsQ, enrQ, msgQ, sendersQ] = await Promise.all([
       pool.query('SELECT id, dia, orden, canal, accion, titulo FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia, orden, id', [id, uid]),
-      pool.query(`SELECT cs.contact_id, cs.estado, cs.paso, cs.paused_reason, cs.next_action_at, k.nombre, k.apellido, k.disposition, k.li_aceptado_at, k.email_status,
+      pool.query(`SELECT cs.contact_id, cs.estado, cs.paso, cs.paused_reason, cs.next_action_at, cs.created_at AS alta, k.nombre, k.apellido, k.disposition, k.li_aceptado_at, k.email_status,
                          COALESCE(co.nombre, k.empresa_nombre, '') AS empresa
                     FROM lm_contact_sequences cs JOIN lm_contacts k ON k.id=cs.contact_id LEFT JOIN lm_companies co ON co.id=k.company_id
                    WHERE cs.sequence_id=$1 AND cs.user_id=$2`, [id, uid]),
@@ -12610,33 +12635,57 @@ app.get('/api/lm/sequences/:id/performance', requireAuth, async (req, res) => {
     const enr = enrQ.rows, total = enr.length;
     const idx = new Map(allSteps.map((x, i) => [x.id, i]));
     const hm = await require('./services/pasosHechos').pasosHechos(pool, id);
+    const M = require('./services/metricas');
+    const { rows: sig } = await pool.query(`
+      WITH i AS (SELECT contact_id, sequence_id, created_at FROM lm_contact_sequences WHERE sequence_id=$1 AND user_id=$2)
+      SELECT i.contact_id,
+             EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.TOQUE('a')}) AS tocado,
+             EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.RESPUESTA('a')}) AS respondio,
+             (SELECT MAX(a.fecha) FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.INTERACCION('a')}) AS interaccion_at
+        FROM i`, [id, uid]);
+    const sg = new Map(sig.map(r => [r.contact_id, r]));
+    // Aceptó DESPUÉS de entrar en esta secuencia (una aceptación anterior no es resultado de ella)
+    const acepto = e => !!e.li_aceptado_at && new Date(e.li_aceptado_at) >= new Date(new Date(e.alta).getTime() - 864e5) && inR(e.li_aceptado_at);
+    const invitados = new Set(), aceptaronInv = new Set();
     const stepStats = allSteps.map((st, i) => {
       const pasaron = enr.filter(e => e.estado === 'terminado' || (e.paso || 1) - 1 > i);
+      const conRegistro = enr.filter(e => hm.has(e.contact_id) && hm.get(e.contact_id).has(st.id));
       const done = pasaron.filter(e => hm.has(e.contact_id) && hm.get(e.contact_id).has(st.id)).length, saltados = pasaron.length - done;
       const here = enr.filter(e => e.estado !== 'terminado' && (e.paso || 1) - 1 === i).length;
       const mm = sentM.filter(m => m.step_id === st.id);
       const enviados = mm.length, rebotados = mm.filter(m => m.estado === 'bounced').length;
       const isInv = st.canal === 'linkedin' && ['invite', 'invite_nota'].includes(st.accion);
+      if (isInv) conRegistro.forEach(e => { invitados.add(e.contact_id); if (acepto(e)) aceptaronInv.add(e.contact_id); });
       return {
         id: st.id, pos: i + 1, canal: st.canal, accion: st.accion, titulo: st.titulo || '', contactados: done + here, hechos: done, saltados, en_este: here, por_venir: Math.max(0, total - pasaron.length - here),
         enviados, entregados: enviados - rebotados, abiertos: mm.filter(m => m.opened).length, clicados: mm.filter(m => m.clicked).length,
         respondidos: mm.filter(m => m.estado === 'replied' || m.replied_at).length, rebotados,
         no_enviados: msgs.filter(m => m.step_id === st.id && m.estado === 'failed').length,
-        invitados: isInv ? done : 0, aceptados: isInv ? enr.filter(e => e.li_aceptado_at && inR(e.li_aceptado_at)).length : 0,
+        invitados: isInv ? conRegistro.length : 0, aceptados: isInv ? conRegistro.filter(acepto).length : 0,
       };
     }).filter(x => !canal || x.canal === canal);
-    const contactedSet = new Set(enr.filter(e => e.estado === 'terminado' || (e.paso || 1) > 1).map(e => e.contact_id));
+    // Contactado = hay registro de que se le hizo algo (no basta con ir «más adelante»)
+    const contactedSet = new Set(enr.filter(e => hm.has(e.contact_id) || (sg.get(e.contact_id) || {}).tocado).map(e => e.contact_id));
     sentM.forEach(m => contactedSet.add(m.contact_id));
     const openedSet = new Set(sentM.filter(m => m.opened).map(m => m.contact_id)), clickedSet = new Set(sentM.filter(m => m.clicked).map(m => m.contact_id));
+    // Respondido = respuesta real desde que entró en la secuencia (aceptar o reaccionar a un comentario no lo es)
     const repliedSet = new Set(sentM.filter(m => m.estado === 'replied' || m.replied_at).map(m => m.contact_id));
+    const aceptaron = new Set(), reaccionaron = new Set();
     enr.forEach(e => {
-      if (['respondio', 'interesado', 'reunion', 'mas_adelante'].includes(e.disposition)) repliedSet.add(e.contact_id);
-      if (e.li_aceptado_at && inR(e.li_aceptado_at)) clickedSet.add(e.contact_id);
+      const x = sg.get(e.contact_id) || {};
+      if (x.respondio) repliedSet.add(e.contact_id);
+      if (acepto(e)) aceptaron.add(e.contact_id);
+      if (x.interaccion_at && inR(x.interaccion_at)) reaccionaron.add(e.contact_id);
     });
-    const interesados = enr.filter(e => ['interesado', 'reunion'].includes(e.disposition)).length;
-    const interrumpidos = enr.filter(e => (e.estado === 'pausado' && e.paused_reason && e.paused_reason !== 'rotacion_empresa') || (e.estado === 'terminado' && e.disposition)).length;
+    const interaccionSet = new Set([...clickedSet, ...aceptaron, ...reaccionaron]);
+    const interesados = enr.filter(e => ['interesado', 'reunion'].includes(e.disposition) && repliedSet.has(e.contact_id)).length;
+    const interrumpidos = enr.filter(M.esInterrumpido).length;
+    const porMotivo = new Map();
+    enr.forEach(e => { const m = M.motivoEspera(e); if (m) porMotivo.set(m, (porMotivo.get(m) || 0) + 1); });
+    const espera = { total: [...porMotivo.values()].reduce((a, b) => a + b, 0), motivos: [...porMotivo].map(([motivo, n]) => ({ motivo, n })).sort((a, b) => b.n - a.n) };
+    const cuentaSalida = e => M.esInterrumpido(e) || repliedSet.has(e.contact_id);
     const enviadosN = sentM.length, rebotadosN = sentM.filter(m => m.estado === 'bounced').length;
-    const invHechos = stepStats.reduce((n, x) => n + x.invitados, 0), acept = enr.filter(e => e.li_aceptado_at && inR(e.li_aceptado_at)).length;
+    const invHechos = invitados.size, acept = aceptaronInv.size;
     const launched = sq.estado !== 'draft';
     const titleOf = i => { const st = allSteps[i]; return st ? (st.titulo || st.accion || st.canal) : ''; };
     const nameOf = e => [e.nombre, e.apellido].filter(Boolean).join(' ');
@@ -12648,11 +12697,12 @@ app.get('/api/lm/sequences/:id/performance', requireAuth, async (req, res) => {
       .map(e => ({ contact_id: e.contact_id, prospecto: nameOf(e), empresa: e.empresa, paso: e.paso || 1, paso_titulo: titleOf((e.paso || 1) - 1), at: e.next_action_at }));
     res.json({
       secuencia: { id: sq.id, nombre: sq.nombre, estado: sq.estado }, senders: sendersQ.rows, rango: { from, to }, canal,
-      embudo: { contactado: contactedSet.size, abierto: openedSet.size, interaccion: clickedSet.size, respondido: repliedSet.size, interesado: interesados, interrumpido: interrumpidos, base: total },
+      embudo: { contactado: contactedSet.size, abierto: openedSet.size, interaccion: interaccionSet.size, respondido: repliedSet.size, interesado: interesados, interrumpido: interrumpidos, base: total },
+      interacciones: { aceptaron: aceptaron.size, reaccionaron: reaccionaron.size, clics: clickedSet.size }, espera,
       prospectos: { total, lanzados: launched ? total : 0, alcanzados: contactedSet.size },
       entregabilidad: { enviados: enviadosN, no_enviados: msgs.filter(m => m.estado === 'failed').length, entregados: enviadosN - rebotadosN },
-      positivas: { abiertos: sentM.filter(m => m.opened).length, clicados: sentM.filter(m => m.clicked).length, respondidos: repliedSet.size, enviados: enviadosN, aceptadas: acept, invitaciones: invHechos, reservados: enr.filter(e => e.disposition === 'reunion').length, interesados },
-      negativas: { rebotados: rebotadosN, baja: enr.filter(e => e.disposition === 'no_contactar').length, no_interesa: enr.filter(e => e.disposition === 'no_interesado').length },
+      positivas: { abiertos: sentM.filter(m => m.opened).length, clicados: sentM.filter(m => m.clicked).length, respondidos: repliedSet.size, enviados: enviadosN, aceptadas: acept, invitaciones: invHechos, reservados: enr.filter(e => e.disposition === 'reunion' && repliedSet.has(e.contact_id)).length, interesados },
+      negativas: { rebotados: rebotadosN, baja: enr.filter(e => e.disposition === 'no_contactar' && cuentaSalida(e)).length, no_interesa: enr.filter(e => e.disposition === 'no_interesado' && cuentaSalida(e)).length },
       pasos: stepStats, ultimas, proximas,
     });
   } catch (e) { console.error('[seq perf]', e.message); res.status(500).json({ error: 'No se pudo cargar el rendimiento' }); }

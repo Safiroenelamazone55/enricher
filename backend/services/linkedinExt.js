@@ -318,11 +318,13 @@ const slugRegex = slug => '/in/' + String(slug || '').replace(/[^a-z0-9\-_%]/gi,
 // «Ana Pérez ha visto tu perfil» / «Ana Pérez viewed your profile» → { nombre, tipo }
 function parseNotificacion(txt) {
   const t = String(txt || '').replace(/\s+/g, ' ').trim();
-  const m = t.match(/^(.{3,70}?)\s+(viewed your profile|ha visto tu perfil|vio tu perfil|reacted to|reaccion[oó] a|commented on|coment[oó]|liked|le gust[oó]|mentioned you|te mencion[oó]|accepted your invitation|acept[oó] tu invitaci[oó]n|started following you|empez[oó] a seguirte)/i);
+  const m = t.match(/^(.{3,70}?)\s+(viewed your profile|ha visto tu perfil|vio tu perfil|reacted to|(?:ha )?reaccion(?:[oó]|ado) a|replied to your|(?:ha )?respondi(?:[oó]|do) a tu|(?:ha )?contest(?:[oó]|ado) a? ?tu|commented on|(?:ha )?coment(?:[oó]|ado)|liked|le (?:ha )?gust(?:[oó]|ado)|(?:ha )?recomend(?:[oó]|ado)|loves|mentioned you|te (?:ha )?mencion(?:[oó]|ado)|accepted your invitation|(?:ha )?acept(?:[oó]|ado) tu invitaci[oó]n|started following you|(?:ha )?empez(?:[oó]|ado) a seguirte)/i);
   if (!m) return null;
-  const x = m[2].toLowerCase();
-  const tipo = /profile|perfil/.test(x) ? 'visita_perfil' : /follow|seguirte/.test(x) ? 'seguidor' : /accept/.test(x) ? 'aceptada' : 'interaccion';
-  return { nombre: m[1].trim(), tipo };
+  const x = m[2].toLowerCase(), resto = t.slice(m[0].length).toLowerCase();
+  const tipo = /profile|perfil/.test(x) ? 'visita_perfil' : /follow|seguirte/.test(x) ? 'seguidor' : /accept|acept/.test(x) ? 'aceptada' : 'interaccion';
+  const sobre = /^.{0,25}(comment|comentario)/.test(resto) ? 'tu comentario' : 'tu publicación';
+  const detalle = tipo !== 'interaccion' ? '' : /replied|respondi|contest/.test(x) ? 'Contestó ' + sobre : /mention|mencion/.test(x) ? 'Te mencionó' : /^coment|comented|commented|ha coment/.test(x) ? 'Comentó una publicación' : 'Reaccionó a ' + sobre;
+  return { nombre: m[1].trim(), tipo, detalle };
 }
 
 function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
@@ -466,6 +468,14 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         if (!k || !k.habla) continue;
         if (GESTIONADO.has(k.disposition || '')) continue;   // ya lo marcaste tú (o ya respondió): no se pisa su estado
         const extracto = String(c.extracto || '').slice(0, 300);
+        const clase = require('./metricas').clasificaMensajeLi(extracto);
+        if (clase === 'aceptacion') continue;   // aviso de conexión aceptada: la aceptación se detecta en la lista de conexiones
+        if (clase === 'interaccion') {          // reaccionó a tu mensaje: es interacción, no respuesta (no pausa ni cambia el estado)
+          if (!(await eventoNuevo(a, 'interaccion', slugDe(k.linkedin) || '', extracto, 3650))) continue;
+          out.interacciones++;
+          await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'interaccion','linkedin',$3,NOW(),'hecha')`, [a.user_id, k.id, 'Reaccionó a tu mensaje de LinkedIn: «' + extracto.slice(0, 160) + '»']).catch(() => {});
+          continue;
+        }
         if (!(await eventoNuevo(a, 'respuesta', slugDe(k.linkedin) || '', extracto || 'respuesta', 3650))) continue;   // una vez por mensaje, para siempre
         out.respuestas++;
         await aplicar(a.user_id, k.id, { disposition: 'respondio', canal: 'linkedin', nota: 'Respondió por LinkedIn' + (extracto ? ': «' + extracto.slice(0, 200) + '»' : '') });
@@ -478,10 +488,10 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         const k = cts.find(x => x.full === normNombre(it.nombre));
         if (!k) continue;
         const slug = slugDe(k.linkedin) || '';
-        if (!(await eventoNuevo(a, it.tipo, slug, it.nombre + ' · ' + it.tipo))) continue;
+        if (!(await eventoNuevo(a, it.tipo, slug, it.nombre + ' · ' + it.tipo + (it.detalle ? ' · ' + it.detalle : '')))) continue;
         out.interacciones++;
         if (it.tipo === 'aceptada') await aplicar(a.user_id, k.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado en las notificaciones de LinkedIn' });
-        else await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'nota','linkedin',$3,NOW(),'hecha')`, [a.user_id, k.id, it.tipo === 'visita_perfil' ? 'Visitó tu perfil de LinkedIn' : it.tipo === 'seguidor' ? 'Empezó a seguirte en LinkedIn' : 'Interactuó contigo en LinkedIn']).catch(() => {});
+        else await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'interaccion','linkedin',$3,NOW(),'hecha')`, [a.user_id, k.id, it.tipo === 'visita_perfil' ? 'Visitó tu perfil de LinkedIn' : it.tipo === 'seguidor' ? 'Empezó a seguirte en LinkedIn' : (it.detalle || 'Interactuó contigo') + ' en LinkedIn']).catch(() => {});
       }
     }
     return out;

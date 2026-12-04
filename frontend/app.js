@@ -25869,9 +25869,11 @@ const LeadManagerModule = (() => {
   }
   function _rdSummary(id, d) {
     const e = d.embudo, base = e.base || 0, I = _llI;
-    const FN = [['Contactado', e.contactado, ''], ['Abierto', e.abierto, ''], ['Interacción', e.interaccion, 'Clics en un email o invitaciones de LinkedIn aceptadas'], ['Respondido', e.respondido, ''], ['Interesado', e.interesado, ''], ['Interrumpido', e.interrumpido, 'Prospectos cuya secuencia se detuvo por una respuesta, un rebote o un resultado']];
+    const X = d.interacciones || { aceptaron: 0, reaccionaron: 0, clics: 0 }, W = d.espera || { total: 0, motivos: [] };
+    const FN = [['Contactado', e.contactado, 'Prospectos a los que ya se les hizo algo (comentario, invitación, mensaje, email, llamada…)'], ['Abierto', e.abierto, ''], ['Interacción', e.interaccion, `Aceptaron la invitación: ${X.aceptaron} · Reaccionaron, comentaron o visitaron: ${X.reaccionaron} · Clic en un email: ${X.clics}. No cuentan como respuesta.`], ['Respondido', e.respondido, 'Respuesta real: mensaje de LinkedIn, email, WhatsApp, llamada o reunión'], ['Interesado', e.interesado, ''], ['Interrumpido', e.interrumpido, 'La secuencia se detuvo por la persona o por un resultado (respondió, no interesado, no califica, baja, excluido). Una pausa por falta de datos no cuenta aquí.']];
+    const wait = W.total ? `<div class="rd-wait"><b>${W.total} en espera</b><span>no están interrumpidos: siguen cuando se resuelva</span>${W.motivos.map(m => `<em>${esc(m.motivo)} · ${m.n}</em>`).join('')}</div>` : '';
     const funnel = `<div class="rd-card"><div class="rd-card__hd"><h3>Proceso del prospecto en el embudo</h3><button class="rd-how" onclick="LeadManagerModule.rdHow()">${I('<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>', 15)} Cómo se calcula</button></div>
-      <div class="rd-fn">${FN.map(([l, v, tip], i) => `${i ? `<span class="rd-fn__ar">${I('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>', 14)}</span>` : ''}<div class="rd-fn__c"><div class="rd-fn__h">${l}${tip ? `<i title="${esc(tip)}">?</i>` : ''}</div><div class="rd-fn__bar"><i style="height:${Math.max(base ? Math.round(v / base * 100) : 0, v ? 4 : 0)}%"></i></div><div class="rd-fn__v"><b>${v}</b><span>${_rdPct(v, base)}%</span></div></div>`).join('')}</div></div>`;
+      <div class="rd-fn">${FN.map(([l, v, tip], i) => `${i ? `<span class="rd-fn__ar">${I('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>', 14)}</span>` : ''}<div class="rd-fn__c"><div class="rd-fn__h">${l}${tip ? `<i title="${esc(tip)}">?</i>` : ''}</div><div class="rd-fn__bar"><i style="height:${Math.max(base ? Math.round(v / base * 100) : 0, v ? 4 : 0)}%"></i></div><div class="rd-fn__v"><b>${v}</b><span>${_rdPct(v, base)}%</span></div></div>`).join('')}</div>${wait}</div>`;
     const stat = (v, l, ic, pct) => `<div class="rd-stat"><span class="rd-stat__ic">${I(ic, 22)}</span><div><div class="rd-stat__v">${pct != null ? `<b>${pct}%</b> <small>${v}</small>` : `<b>${v}</b>`}</div><div class="rd-stat__l">${l}</div></div></div>`;
     const P = d.prospectos, E = d.entregabilidad, A = d.positivas, G = d.negativas;
     const IC = { u: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>', f: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>', s: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>', x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', ok: '<polyline points="20 6 9 17 4 12"/>', m: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/>', c: '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>', r: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', in: '<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/>', cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/>', h: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>', ban: '<circle cx="12" cy="12" r="10"/><line x1="4.9" y1="4.9" x2="19.1" y2="19.1"/>', b: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' };
@@ -25928,12 +25930,12 @@ const LeadManagerModule = (() => {
   function rdDateApply() { const f = (document.getElementById('rd-f') || {}).value, t = (document.getElementById('rd-t') || {}).value; if (!f || !t || f > t) { showBanner('Elige un rango de fechas válido.', 'info'); return; } _rd.preset = 'custom'; _rd.from = f; _rd.to = t; document.getElementById('sed-pop')?.remove(); _rdReload(); }
   function rdHow() {
     const li = (a, b) => `<li><b>${a}</b> ${b}</li>`;
-    _llModal('Cómo se calcula el embudo', `<ul class="rd-how-l">${li('Contactado', 'prospectos a los que ya se les envió algo (un email, o un paso de LinkedIn, llamada, WhatsApp o tarea completado).')}${li('Abierto', 'prospectos que abrieron al menos un email de la secuencia.')}${li('Interacción', 'prospectos que hicieron clic en un enlace o aceptaron tu invitación de LinkedIn.')}${li('Respondido', 'prospectos que respondieron por cualquier canal.')}${li('Interesado', 'prospectos que marcaste como Interesado o con Reunión.')}${li('Interrumpido', 'prospectos cuya secuencia se detuvo por una respuesta, un rebote o un resultado.')}</ul><p class="ll-m__p">Aperturas, clics, envíos y rebotes de email se acotan al periodo elegido. El avance por paso y los resultados son el estado actual de la secuencia. Las aperturas pueden inflarse por la protección de privacidad de Apple Mail.</p>`, '<button class="btn btn--primary btn--sm" onclick="LeadManagerModule.llModalClose()">Entendido</button>', 560);
+    _llModal('Cómo se calcula el embudo', `<ul class="rd-how-l">${li('Contactado', 'prospectos con al menos una acción registrada en esta secuencia (comentario, invitación, mensaje, email, llamada, WhatsApp o tarea).')}${li('Abierto', 'prospectos que abrieron al menos un email de la secuencia.')}${li('Interacción', 'aceptaron tu invitación, dieron like o contestaron tu comentario, reaccionaron a un mensaje, visitaron tu perfil o hicieron clic en un enlace. No es una respuesta.')}${li('Respondido', 'prospectos que contestaron de verdad: mensaje de LinkedIn, email, WhatsApp, llamada o reunión agendada.')}${li('Interesado', 'de los que respondieron, los que marcaste como Interesado o con Reunión.')}${li('Interrumpido', 'prospectos cuya secuencia se detuvo por ellos o por un resultado: respondieron, no interesado, no califica, baja o excluidos.')}${li('En espera', 'pausados porque falta un dato, esperan que acepten la invitación o los pausaste tú. Siguen cuando se resuelve.')}</ul><p class="ll-m__p">Aperturas, clics, envíos y rebotes de email se acotan al periodo elegido. El avance por paso y los resultados son el estado actual de la secuencia. Las aperturas pueden inflarse por la protección de privacidad de Apple Mail.</p>`, '<button class="btn btn--primary btn--sm" onclick="LeadManagerModule.llModalClose()">Entendido</button>', 560);
   }
   function rdExport() {
     const d = _rd.data; if (!d || d.error) { showBanner('Espera a que cargue el rendimiento.', 'info'); return; }
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', rows = [];
-    rows.push(['Secuencia', d.secuencia.nombre], ['Periodo', _rdLabel()], [], ['Embudo'], ...Object.entries(d.embudo).map(([k, v]) => [k, v]), [], ['Paso', 'Canal', 'Título', 'Contactados', 'Hechos', 'Saltados', 'En este paso', 'Por venir', 'Enviados', 'Entregados', 'Abiertos', 'Clicados', 'Respondidos', 'Rebotados', 'No enviados', 'Invitados', 'Aceptados']);
+    rows.push(['Secuencia', d.secuencia.nombre], ['Periodo', _rdLabel()], [], ['Embudo'], ...Object.entries(d.embudo).map(([k, v]) => [k, v]), [], ['En espera', (d.espera || {}).total || 0], ...(((d.espera || {}).motivos) || []).map(m => [m.motivo, m.n]), [], ['Paso', 'Canal', 'Título', 'Contactados', 'Hechos', 'Saltados', 'En este paso', 'Por venir', 'Enviados', 'Entregados', 'Abiertos', 'Clicados', 'Respondidos', 'Rebotados', 'No enviados', 'Invitados', 'Aceptados']);
     d.pasos.forEach(x => rows.push([x.pos, x.canal, _sedTitle(x), x.contactados, x.hechos, x.saltados || 0, x.en_este, x.por_venir, x.enviados, x.entregados, x.abiertos, x.clicados, x.respondidos, x.rebotados, x.no_enviados, x.invitados, x.aceptados]));
     const csv = '\ufeff' + rows.map(r => r.map(q).join(',')).join('\n'), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `rendimiento-${String(d.secuencia.nombre).replace(/[^\w]+/g, '-').slice(0, 40)}.csv`; document.body.appendChild(a); a.click(); a.remove();
@@ -26124,7 +26126,7 @@ const LeadManagerModule = (() => {
       let est = 'pendiente';
       if (es === 'invalid' || disp === 'rebote') est = 'rebotado';
       else if (disp === 'interesado') est = 'interesado'; else if (disp === 'no_interesado') est = 'no_interesado';
-      else if (['respondio', 'aceptado', 'reunion', 'mas_adelante'].includes(disp)) est = 'respondido';
+      else if (['respondio', 'reunion', 'mas_adelante'].includes(disp)) est = 'respondido';
       else if (e.estado === 'terminado') est = 'finalizado'; else if (e.estado === 'pausado') est = 'pausa';
       else if (!email) est = 'sinemail'; else if (launched) est = 'ejecucion';
       const entreg = !email ? 'none' : (['valid', 'risky', 'catch-all', 'invalid'].includes(es) ? es : '');
@@ -26150,7 +26152,7 @@ const LeadManagerModule = (() => {
     s.add(r.email ? 'e_' + (r.entreg === 'valid' ? 'valid' : (r.entreg === 'risky' || r.entreg === 'catch-all') ? 'risky' : r.entreg === 'invalid' ? 'invalid' : 'unver') : 'e_none');
     if (r.estado === 'pausa') s.add('pausa'); if (r.estado === 'ejecucion') s.add('ejecucion'); if (r.estado === 'pendiente') s.add('pendiente'); if (r.estado === 'finalizado') s.add('finalizado');
     if (r.sent > 0) s.add('enviado'); if (r.opened > 0) s.add('abiertos'); if (r.clicked > 0) s.add('interactuo');
-    if (r.estado === 'respondido' || ['respondio', 'aceptado', 'reunion', 'mas_adelante'].includes(dis)) s.add('respondido');
+    if (r.estado === 'respondido' || ['respondio', 'reunion', 'mas_adelante'].includes(dis)) s.add('respondido');
     if (r.estado === 'rebotado' || r.bounced > 0) s.add('rebotados'); if (r.failed > 0) s.add('error');
     if (r.estado === 'interesado') s.add('interesado'); if (r.estado === 'no_interesado') s.add('no_interesado'); if (dis === 'no_contactar') s.add('cancelar');
     return [...s];
@@ -28755,7 +28757,7 @@ ${rhead}${foot}
     // ficha, Pendientes de aceptación, botones inline). Await para que los renders
     // posteriores usen datos ya frescos y no muestren estado optimista viejo.
     if (_STOP_DISPS.includes(disp)) _purgeApprovals(cid);   // ya respondió: su email por aprobar deja de existir
-    _ibSyncAfterChange(cid, disp);   // la lista del Inbox cambia al instante
+    if (disp !== 'interaccion') _ibSyncAfterChange(cid, disp);   // la lista del Inbox cambia al instante (una interacción no cambia el estado)
     await Promise.all([_reloadContacts(), _reloadActivities()]);
     return out;
   }
@@ -28878,6 +28880,7 @@ ${rhead}${foot}
     // mismo re-enrutado a los pasos "si respondió" que ya usa esa revisión).
     // También desde tareas de otros canales (email, WhatsApp…): si a este contacto ya se le envió la conexión de LinkedIn en una secuencia y aún no figura aceptada.
     if (canal === 'linkedin' || (cid && _pendingAccept().some(x => x.c.id === cid))) probItems.push(iitem('linkedin', 'Conexión de LinkedIn aceptada', 'LeadManagerModule.seqDoAccepted()'));
+    if (canal === 'linkedin') probItems.push(iitem('reply', 'Dio like o contestó mi comentario', 'LeadManagerModule.seqDoInteraction()'));
     if (canal === 'linkedin') probItems.push(iitem('ban', 'LinkedIn no válido', 'LeadManagerModule.seqDoNoLinkedIn()'));
     if (canal === 'email') probItems.push(iitem('reply', 'Email rebotó', 'LeadManagerModule.seqDoBounced()'));
     if (canal === 'whatsapp') probItems.push(iitem('ban', 'WhatsApp no disponible', 'LeadManagerModule.seqDoNoWhatsapp()'));
@@ -29000,6 +29003,16 @@ ${rhead}${foot}
       _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
       showBanner(`✓ Conexión de LinkedIn aceptada — registrada${r.rerouted ? ` · reordenó ${r.rerouted} paso(s)` : ''}`, 'success');
       _renderBody();
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+  }
+  // Like o contestación a un comentario: queda como interacción. No es respuesta, no pausa ni cambia el estado.
+  async function seqDoInteraction() {
+    if (!_cpTaskCtx) return;
+    const cid = _contactView;
+    try {
+      await _lmSetDispositionCore(cid, 'interaccion', _cpTaskCtx.seqId, '', 'linkedin');
+      showBanner('✓ Registrado como interacción (no cuenta como respuesta)', 'success');
+      _renderBody(); _cpReloadActs(cid);
     } catch (e) { showBanner('Error: ' + e.message, 'error'); }
   }
   // Omite un canal SOLO en esta inscripción (el dato inválido queda en el contacto, aparte).
@@ -31720,6 +31733,10 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     llamada:          ['Llamada',            '#0E8A4C', _TOUCH.call[2]],
     followup:         ['Follow-up',          '#C28A0B', '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>'],
     respuesta:        ['Respuesta recibida', '#0D9488', '<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'],
+    aceptacion:       ['Aceptó la conexión', '#0A66C2', _TOUCH.linkedin[2]],
+    interaccion:      ['Interacción (no es respuesta)', '#7C5CE0', '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/>'],
+    respuesta_anulada:['Marca anulada (no cuenta)', '#94A3B8', '<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>'],
+    reunion_anulada:  ['Reunión anulada (no cuenta)', '#94A3B8', '<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>'],
     reunion:          ['Reunión agendada',   '#7C3AED', '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>'],
     nota:             ['Nota interna',       '#918C85', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>'],
     stage:            ['Stage actualizado',  '#6C6862', '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>'],
@@ -38192,7 +38209,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       return _rpStack(ks.map(k => ({ name: _RP_KIND[k][0], color: _RP_KIND[k][1], rows: rows.filter(r => r.kind === k) })).filter(s => s.rows.length), _inf.gran);
     } },
     vol_ov: { t: 'Actividad diaria por canal', tip: 'Cada acción hecha ese día (emails enviados, visitas, invitaciones, mensajes y llamadas), incluidas las automáticas. A diferencia del embudo, aquí un prospecto cuenta cada vez que se le toca.', srcs: ['activity'], half: false, hd: () => _rpGran(), html: d => _RPW.volume.html(d) },
-    churn: { t: 'Abandono de prospectos a lo largo del tiempo', tip: 'Prospectos que salieron de la secuencia: pausas de secuencia y marcados como no interesado, no califica o no contactar.', srcs: ['activity'], half: true, hd: () => _rpGran(), html: d => _rpStack([{ name: 'Abandonos', color: '#DC2626', rows: d.churn || [] }], _inf.gran) },
+    churn: { t: 'Abandono de prospectos a lo largo del tiempo', tip: 'Prospectos que salieron de la secuencia porque respondieron, se dieron de baja o los marcaste como no interesado, no califica o no contactar. Las pausas por falta de datos no cuentan.', srcs: ['activity'], half: true, hd: () => _rpGran(), html: d => _rpStack([{ name: 'Abandonos', color: '#DC2626', rows: d.churn || [] }], _inf.gran) },
     capacity: { t: 'Capacidad de envío', tip: 'Promedio diario enviado frente al límite configurado de los remitentes.', srcs: ['activity'], hd: () => `<label class="rp-tg"><span class="cm-sw"><input type="checkbox"${_inf.wd ? ' checked' : ''} onchange="LeadManagerModule.infSet('wd',this.checked)"><i></i></span>Solo días laborables</label>`, html: d => {
       const C = d.capacity || {}, cid = _inf.cli || _gcli || 0;
       const card = (k, name, ico, o, extra) => { const none = !o || !o.senders && k !== 'calls'; const pct = o && o.limit ? Math.min(100, Math.round(o.avg / o.limit * 100)) : 0;
@@ -42950,12 +42967,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const cts = (c) => Array.isArray(c.sequences) ? c.sequences : [];
     if (k === 'ct') {
       if (v === 'calientes') return c => ['interesado', 'reunion'].includes(c.disposition);
-      if (v === 'respondido') return c => ['respondio', 'aceptado'].includes(c.disposition);
+      if (v === 'respondido') return c => c.disposition === 'respondio';
       if (v === 'activo') return c => cts(c).some(x => x.estado === 'activo');
       if (v === 'sinemail') return c => !c.email;
       return null;
     }
-    const nBy = new Map(); (_contacts || []).forEach(c => { if (c.company_id != null) { const o = nBy.get(c.company_id) || { n: 0, r: 0 }; o.n++; if (['respondio', 'interesado', 'reunion', 'aceptado'].includes(c.disposition)) o.r++; nBy.set(c.company_id, o); } });
+    const nBy = new Map(); (_contacts || []).forEach(c => { if (c.company_id != null) { const o = nBy.get(c.company_id) || { n: 0, r: 0 }; o.n++; if (['respondio', 'interesado', 'reunion'].includes(c.disposition)) o.r++; nBy.set(c.company_id, o); } });
     if (v === 'conctos') return c => (nBy.get(c.id) || { n: 0 }).n > 0;
     if (v === 'sinctos') return c => !(nBy.get(c.id) || { n: 0 }).n;
     if (v === 'resp') return c => (nBy.get(c.id) || { r: 0 }).r > 0;
@@ -43705,7 +43722,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (_cpHist === null) return head + '<div class="cp-empty2">Cargando historial…</div>';
     if (_cpHist.error) return head + `<div class="cp-empty2">No se pudo cargar: ${esc(_cpHist.error)}</div>`;
     const all = _cpHist;
-    const grp = e => e.kind === 'sent' ? 'envios' : (e.kind === 'inbox' && e.tipo === 'reply') || (e.kind === 'act' && ['respuesta', 'aceptacion'].includes(e.tipo)) ? 'respuestas' : (e.kind === 'act' && e.tipo === 'nota') ? 'notas' : 'otros';
+    const grp = e => e.kind === 'sent' ? 'envios' : (e.kind === 'inbox' && e.tipo === 'reply') || (e.kind === 'act' && e.tipo === 'respuesta') ? 'respuestas' : (e.kind === 'act' && e.tipo === 'nota') ? 'notas' : 'otros';
     const cnt = k => all.filter(e => grp(e) === k).length;
     const chip = (k, l, n) => `<button type="button" class="cp-hist__chip${_cpHistF === k ? ' on' : ''}" onclick="LeadManagerModule.cpHistFilter('${k}')">${l}${n != null ? ` <b>${n}</b>` : ''}</button>`;
     const list = _cpHistF === 'todo' ? all : all.filter(e => grp(e) === _cpHistF || e.kind === 'created' && false);
@@ -46566,7 +46583,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    seqDoAccepted, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,

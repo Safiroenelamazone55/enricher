@@ -40,15 +40,15 @@ async function _buildReport(pool, uid, tz) {
        JOIN lm_messages m ON m.id=e.message_id
        WHERE m.user_id=$1 AND e.tipo='click'
          AND (e.created_at AT TIME ZONE $2)::date = (NOW() AT TIME ZONE $2)::date - 1`, [uid, T]),
-    pool.query(`SELECT m.asunto, m.replied_at, k.nombre, k.apellido, k.empresa_nombre,
-                       co.nombre AS company_nombre,
-                       (SELECT e.url FROM lm_message_events e WHERE e.message_id=m.id AND e.tipo='reply'
-                         ORDER BY e.created_at DESC LIMIT 1) AS snippet
-       FROM lm_messages m JOIN lm_contacts k ON k.id=m.contact_id
-       LEFT JOIN lm_companies co ON co.id=k.company_id
-       WHERE m.user_id=$1 AND m.estado='replied'
-         AND (m.replied_at AT TIME ZONE $2)::date >= (NOW() AT TIME ZONE $2)::date - 1
-       ORDER BY m.replied_at DESC LIMIT 15`, [uid, T]),
+    // Respuestas reales de ayer y hoy por cualquier canal (antes solo email)
+    pool.query(`SELECT * FROM (SELECT DISTINCT ON (a.contact_id)
+                       CASE WHEN a.canal='linkedin' THEN 'Respondió por LinkedIn' WHEN a.canal LIKE 'whatsapp%' THEN 'Respondió por WhatsApp' ELSE COALESCE(substring(a.nota from '^Respondió a "([^"]*)"'), 'Respondió') END AS asunto,
+                       a.fecha AS replied_at, k.nombre, k.apellido, k.empresa_nombre, co.nombre AS company_nombre,
+                       NULLIF(regexp_replace(regexp_replace(a.nota, '^(Respondió a "[^"]*"|Disposición:[^—]*)( *— *)?', ''), '^\\[[^]]*\\] *', ''), '') AS snippet
+       FROM activities a JOIN lm_contacts k ON k.id=a.contact_id LEFT JOIN lm_companies co ON co.id=k.company_id
+       WHERE a.user_id=$1 AND ${require('./metricas').RESPUESTA('a')}
+         AND (a.fecha AT TIME ZONE $2)::date >= (NOW() AT TIME ZONE $2)::date - 1
+       ORDER BY a.contact_id, a.fecha DESC) t ORDER BY replied_at DESC LIMIT 15`, [uid, T]),
     pool.query(`SELECT COUNT(*)::int AS n FROM lm_contact_sequences cs
        JOIN sequences s ON s.id=cs.sequence_id AND s.estado='activa'
        WHERE cs.user_id=$1 AND cs.estado='activo'

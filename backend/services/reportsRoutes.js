@@ -5,14 +5,14 @@
 // Filtros comunes: from/to, client, campaign, tags (de campañas), reps (responsables), roles, disp.
 
 const { AUTO_LI } = require('./touchSql');   // definición única de las acciones automáticas de la extensión de LinkedIn
-const IS_INVITE = `(a.tipo='linkedin_connect' OR (${AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%') OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) IN ('invite','invite_nota')))`;
-const STEP_ACC = `(SELECT st.accion FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1)`;
-const CH = `CASE WHEN ${AUTO_LI} THEN 'linkedin' WHEN a.tipo IN ('email_enviado','email') THEN 'email' WHEN a.tipo LIKE 'linkedin%' THEN 'linkedin' WHEN a.tipo='llamada' THEN 'call' WHEN a.canal='whatsapp_llamada' THEN 'wa_call' WHEN a.canal='whatsapp_mensaje' THEN 'wa_msg' ELSE COALESCE((SELECT CASE st.canal WHEN 'whatsapp' THEN (CASE WHEN st.accion IN ('llamada','llamar') THEN 'wa_call' ELSE 'wa_msg' END) WHEN 'call' THEN 'call' WHEN 'linkedin' THEN 'linkedin' WHEN 'email' THEN 'email' END FROM lm_contact_sequences cs JOIN sequence_steps st ON st.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id AND a.nota ~ '^Paso [0-9]' ORDER BY cs.id DESC, st.dia, st.orden, st.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1), CASE WHEN a.nota ~* 'whatsapp|wpp' THEN (CASE WHEN a.nota ~* 'llamada|call' THEN 'wa_call' ELSE 'wa_msg' END) WHEN a.nota ~* 'llamada|call' THEN 'call' WHEN a.nota ~* 'linkedin|inmail|invitaci' THEN 'linkedin' ELSE 'otros' END) END`;
-const RTYPES = 'Interesado|Reunión|Más adelante|Derivó a otro|No interesado|No contactar';
-const REPLY = `(a.tipo='respuesta' OR (a.tipo='disposition_change' AND a.nota ~ '→ (${RTYPES})[[:space:]]*$'))`;
+const M = require('./metricas');             // definiciones únicas: respuesta, interesado, abandono, paso de una acción
+const IS_INVITE = `(a.tipo='linkedin_connect' OR (${AUTO_LI} AND a.nota LIKE 'Invitación de LinkedIn enviada%') OR ((a.tipo='nota' OR a.tipo LIKE 'linkedin%') AND a.nota ~ '^Paso [0-9]' AND (${M.PASO('st.accion')}) IN ('invite','invite_nota')))`;
+const STEP_ACC = `(${M.PASO('st.accion', " AND a.nota ~ '^Paso [0-9]'")})`;
+const CH = `CASE WHEN ${AUTO_LI} THEN 'linkedin' WHEN a.tipo IN ('email_enviado','email') THEN 'email' WHEN a.tipo LIKE 'linkedin%' THEN 'linkedin' WHEN a.tipo='llamada' THEN 'call' WHEN a.canal='whatsapp_llamada' THEN 'wa_call' WHEN a.canal='whatsapp_mensaje' THEN 'wa_msg' ELSE COALESCE((${M.PASO("CASE st.canal WHEN 'whatsapp' THEN (CASE WHEN st.accion IN ('llamada','llamar') THEN 'wa_call' ELSE 'wa_msg' END) WHEN 'call' THEN 'call' WHEN 'linkedin' THEN 'linkedin' WHEN 'email' THEN 'email' END", " AND a.nota ~ '^Paso [0-9]'")}), CASE WHEN a.nota ~* 'whatsapp|wpp' THEN (CASE WHEN a.nota ~* 'llamada|call' THEN 'wa_call' ELSE 'wa_msg' END) WHEN a.nota ~* 'llamada|call' THEN 'call' WHEN a.nota ~* 'linkedin|inmail|invitaci' THEN 'linkedin' ELSE 'otros' END) END`;
+const REPLY = M.RESPUESTA('a');
 const OUT = `a.estado='hecha' AND (a.tipo IN ('email_enviado','linkedin_msg','linkedin_connect','linkedin_visita','llamada') OR a.tipo LIKE 'linkedin%' OR (a.tipo='email' AND a.nota NOT LIKE '[Inbox] Respuesta%' AND a.nota NOT LIKE 'Solicitud de admin%') OR ${AUTO_LI} OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]'))`;
 const KIND = `CASE WHEN (${CH})='email' THEN 'email' WHEN (${CH})='linkedin' THEN (CASE WHEN ${IS_INVITE} THEN 'li_invite' WHEN (a.tipo='linkedin_visita' OR (${AUTO_LI} AND a.nota LIKE 'Perfil de LinkedIn visitado%') OR ${STEP_ACC}='visita') THEN 'li_visit' ELSE 'li_msg' END) WHEN (${CH})='wa_msg' THEN 'whatsapp' WHEN (${CH}) IN ('call','wa_call') THEN 'call' ELSE 'otros' END`;
-const INTERESADO_EV = `(a.tipo='disposition_change' AND a.nota ~ '→ (Interesado|Reunión)[[:space:]]*$')`;
+const INTERESADO_EV = M.EV_INTERESADO('a');
 const TASK_T = `('tarea','followup','revisar_respuesta','seguimiento_inactivo','seguimiento_aviso')`;
 const TASKISH = `(a.tipo IN ${TASK_T} OR (a.estado='hecha' AND (${AUTO_LI} OR a.tipo LIKE 'linkedin%' OR a.tipo='llamada' OR (a.tipo='nota' AND a.nota ~ '^Paso [0-9]'))))`;
 const REP = `COALESCE(NULLIF((SELECT oc.responsable FROM outbound_clients oc WHERE oc.id=k.outbound_client_id),''),'Sin responsable')`;
@@ -126,7 +126,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
       };
       const firstReach = async (cond) => (await Q(`SELECT d::text AS d, COUNT(*)::int AS n FROM (SELECT a.contact_id, (MIN(a.fecha) AT TIME ZONE '${tz}')::date AS d ${base} AND ${cond} GROUP BY a.contact_id) t WHERE d BETWEEN '${from}'::date AND '${to}'::date GROUP BY d ORDER BY d`));
       const timeline = async () => {
-        const [c, r, i, m] = await Promise.all([Q(`SELECT (a.fecha AT TIME ZONE '${tz}')::date::text AS d, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1 ORDER BY 1`), firstReach(REPLY), firstReach(INTERESADO_EV), firstReach(`(a.tipo='reunion' OR (a.tipo='disposition_change' AND a.nota ~ '→ Reunión[[:space:]]*$'))`)]);
+        const [c, r, i, m] = await Promise.all([Q(`SELECT (a.fecha AT TIME ZONE '${tz}')::date::text AS d, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1 ORDER BY 1`), firstReach(REPLY), firstReach(INTERESADO_EV), firstReach(`(a.tipo='reunion' AND a.estado='hecha')`)]);
         return { contactados: c, respondidos: r, interesados: i, reuniones: m };
       };
       const campaigns = async () => {
@@ -160,7 +160,12 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
       if (tab === 'overview') {
         const [rows, rep, bnc, eng, ps, pp, ts, tp, open, tl, cp, tsr, accs] = await Promise.all([
           outKinds(),
-          Q(`SELECT DISTINCT a.contact_id AS cid ${base} AND ${REPLY} AND ${inR('a.fecha', from, to)}`),
+          // cada respuesta se atribuye al canal por el que llegó (el último contacto previo de ese canal), no a todos los canales que se usaron
+          Q(`SELECT DISTINCT r.contact_id AS cid, COALESCE((SELECT ${KIND} FROM activities a WHERE a.contact_id=r.contact_id AND ${OUT} AND a.fecha<=r.fecha
+                      AND (COALESCE(r.canal,'')='' OR (${CH}) = ANY(CASE WHEN r.canal LIKE 'whatsapp%' THEN ARRAY['wa_msg','wa_call'] WHEN r.canal IN ('call','llamada') THEN ARRAY['call','wa_call'] ELSE ARRAY[r.canal] END))
+                    ORDER BY a.fecha DESC, a.id DESC LIMIT 1),
+                    CASE WHEN r.canal='email' THEN 'email' WHEN r.canal='linkedin' THEN 'li_msg' WHEN r.canal LIKE 'whatsapp%' THEN 'whatsapp' WHEN r.canal IN ('call','llamada') THEN 'call' END) AS kind
+               FROM activities r JOIN lm_contacts k ON k.id=r.contact_id WHERE ${kw} AND ${M.RESPUESTA('r')} AND ${inR('r.fecha', from, to)}`),
           Q(`SELECT DISTINCT m.contact_id AS cid FROM lm_messages m JOIN lm_contacts k ON k.id=m.contact_id WHERE m.user_id=$1 AND ${kw} AND m.estado='bounced' AND ${inR('m.sent_at', from, to)}`),
           Q(`SELECT DISTINCT m.contact_id AS cid FROM lm_messages m JOIN lm_contacts k ON k.id=m.contact_id WHERE m.user_id=$1 AND ${kw} AND ${inR('m.sent_at', from, to)} AND EXISTS(SELECT 1 FROM lm_message_events e WHERE e.message_id=m.id AND e.tipo IN ('open','click'))`),
           periodStats(from, to), periodStats(pFrom, pTo), taskStats(from, to), taskStats(pFrom, pTo),
@@ -168,10 +173,10 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
           timeline(), campaigns(), taskSeries(),
           Q(`SELECT ${KIND} AS kind, COUNT(*)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1`),   // ACCIONES (cada envío cuenta), además de prospectos distintos
         ]);
-        const R = setOf(rep), B = setOf(bnc), E = setOf(eng), ct = {};
+        const R = new Set(rep.map(r => r.cid + '|' + r.kind)), B = setOf(bnc), E = setOf(eng), ct = {};
         ['email', 'li_msg', 'li_invite', 'li_visit', 'whatsapp', 'call'].forEach(k => { ct[k] = { k, acciones: 0, intentados: 0, entregados: 0, comprometidos: 0, respondidos: 0, interesados: 0, rebotados: 0 }; });
         accs.forEach(r => { if (ct[r.kind]) ct[r.kind].acciones = r.n; });
-        rows.forEach(r => { const o = ct[r.kind]; if (!o) return; o.intentados++; if (r.kind === 'email' && B.has(r.cid)) o.rebotados++; else o.entregados++; if ((r.kind === 'email' && E.has(r.cid)) || (r.kind === 'li_invite' && r.acc)) o.comprometidos++; if (R.has(r.cid)) o.respondidos++; if (['interesado', 'reunion'].includes(r.disp)) o.interesados++; });
+        rows.forEach(r => { const o = ct[r.kind]; if (!o) return; o.intentados++; if (r.kind === 'email' && B.has(r.cid)) o.rebotados++; else o.entregados++; if ((r.kind === 'email' && E.has(r.cid)) || (r.kind === 'li_invite' && r.acc)) o.comprometidos++; if (R.has(r.cid + '|' + r.kind)) { o.respondidos++; if (['interesado', 'reunion'].includes(r.disp)) o.interesados++; } });
         Object.assign(out, { channelTable: Object.values(ct), problems: { cur: ps, prev: pp }, tasks: { cur: ts, prev: tp, series: tsr, ...open }, timeline: tl, campaigns: cp });
       } else if (tab === 'campaigns') {
         const [cp, tl, coh, stepsEm, stepsOt] = await Promise.all([
@@ -187,7 +192,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
           Q(`SELECT st.canal, st.accion, COUNT(*)::int AS intentos,
                     COUNT(*) FILTER (WHERE EXISTS(SELECT 1 FROM activities r WHERE r.contact_id=a.contact_id AND ${sw(REPLY, 'a', 'r')} AND r.fecha>=a.fecha))::int AS respondidos, 0 AS rebotados
                FROM activities a JOIN lm_contacts k ON k.id=a.contact_id
-               JOIN LATERAL (SELECT st2.canal, st2.accion FROM lm_contact_sequences cs JOIN sequence_steps st2 ON st2.sequence_id=cs.sequence_id WHERE cs.contact_id=a.contact_id ORDER BY cs.id DESC, st2.dia, st2.orden, st2.id OFFSET (substring(a.nota from '^Paso ([0-9]+)')::int - 1) LIMIT 1) st ON TRUE
+               JOIN LATERAL (${M.PASO('st.canal, st.accion')}) st ON TRUE
               WHERE ${kw} AND a.estado='hecha' AND a.nota ~ '^Paso [0-9]' AND a.tipo<>'email_enviado' AND st.canal<>'email' AND ${inR('a.fecha', from, to)} GROUP BY 1,2`),
         ]);
         Object.assign(out, { campaigns: cp, timeline: tl, cohorts: coh, steps: [...stepsEm, ...stepsOt] });
@@ -215,10 +220,10 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         const [kc, kp, vol, churn, capacity, heat, repHeat] = await Promise.all([
           kpi(from, to), kpi(pFrom, pTo),
           Q(`SELECT (a.fecha AT TIME ZONE '${tz}')::date::text AS d, ${KIND} AS kind, COUNT(*)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1,2 ORDER BY 1`),
-          Q(`SELECT (a.fecha AT TIME ZONE '${tz}')::date::text AS d, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND (a.tipo='pausa_secuencia' OR (a.tipo='disposition_change' AND a.nota ~ '→ (No interesado|No contactar|No califica)[[:space:]]*$')) AND ${inR('a.fecha', from, to)} GROUP BY 1 ORDER BY 1`),
+          Q(`SELECT (a.fecha AT TIME ZONE '${tz}')::date::text AS d, COUNT(DISTINCT a.contact_id)::int AS n ${base} AND ${M.EV_ABANDONO('a')} AND ${inR('a.fecha', from, to)} GROUP BY 1 ORDER BY 1`),
           cap(),
           Q(`SELECT ${KIND} AS kind, EXTRACT(DOW FROM a.fecha AT TIME ZONE '${tz}')::int AS dow, EXTRACT(HOUR FROM a.fecha AT TIME ZONE '${tz}')::int AS hr, COUNT(*)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1,2,3`),
-          Q(`SELECT EXTRACT(DOW FROM a.fecha AT TIME ZONE '${tz}')::int AS dow, EXTRACT(HOUR FROM a.fecha AT TIME ZONE '${tz}')::int AS hr, COUNT(*)::int AS n ${base} AND ${REPLY} AND ${inR('a.fecha', from, to)} GROUP BY 1,2`),
+          Q(`SELECT EXTRACT(DOW FROM a.fecha AT TIME ZONE '${tz}')::int AS dow, EXTRACT(HOUR FROM a.fecha AT TIME ZONE '${tz}')::int AS hr, COUNT(DISTINCT (a.contact_id, (a.fecha AT TIME ZONE '${tz}')::date))::int AS n ${base} AND ${REPLY} AND ${inR('a.fecha', from, to)} GROUP BY 1,2`),
         ]);
         Object.assign(out, { kpi: { cur: kc, prev: kp }, volume: vol, churn, capacity, heat, replyHeat: repHeat });
       } else if (tab === 'team') {
