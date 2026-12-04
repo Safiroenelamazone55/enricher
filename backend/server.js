@@ -4899,7 +4899,7 @@ app.patch('/api/lm/contacts/:id/variable', requireAuth, async (req, res) => {
     const { rows: [cf] } = await pool.query("SELECT field_key FROM lm_custom_field_labels WHERE user_id=$1 AND entity='contact' AND LOWER(TRIM(label))=LOWER($2)", [uid, nombre]);
     const campo = cf && LM_CUSTOM_KEYS.includes(cf.field_key) ? cf.field_key : '';
     const r = campo
-      ? await pool.query(`UPDATE lm_contacts SET ${campo}=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3`, [valor, id, uid])
+      ? await pool.query(`UPDATE lm_contacts SET ${campo}=$1, raw = COALESCE(raw,'{}'::jsonb) - $4::text, updated_at=NOW() WHERE id=$2 AND user_id=$3`, [valor, id, uid, nombre])
       : await pool.query("UPDATE lm_contacts SET raw = COALESCE(raw,'{}'::jsonb) || jsonb_build_object($1::text, $2::text), updated_at=NOW() WHERE id=$3 AND user_id=$4", [nombre, valor, id, uid]);
     if (!r.rowCount) return res.status(404).json({ error: 'Contacto no encontrado' });
     await _refreshDrafts(uid, [id]);

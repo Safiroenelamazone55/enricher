@@ -26318,7 +26318,7 @@ const LeadManagerModule = (() => {
   function llVarEdit(btn, cid) {
     const k = btn.dataset.k, c = (_contacts || []).find(x => x.id === cid); if (!c) return;
     const cf = _lmActiveCustomFields('contact').find(f => f.label === k);
-    const antes = String((cf ? c[cf.field_key] : (c.raw || {})[k]) || '');
+    const antes = String((cf && c[cf.field_key]) || (c.raw || {})[k] || '');
     const inp = document.createElement('input'); inp.className = 'll-var-in'; inp.value = antes; inp.maxLength = 2000;
     let cerrado = false;
     const fin = async guardar => {
@@ -26328,7 +26328,7 @@ const LeadManagerModule = (() => {
       try {
         const r = await apiFetch(`${API}/lm/contacts/${cid}/variable`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre: k, valor }) });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo guardar');
-        if (cf) c[cf.field_key] = valor; else c.raw = Object.assign({}, c.raw, { [k]: valor });
+        if (cf) { c[cf.field_key] = valor; if (c.raw) delete c.raw[k]; } else c.raw = Object.assign({}, c.raw, { [k]: valor });
         btn.textContent = valor || '＋ añadir'; btn.classList.toggle('is-empty', !valor); if (inp.isConnected) inp.replaceWith(btn);
       } catch (e) { showBanner('Error: ' + e.message, 'error'); if (inp.isConnected) inp.replaceWith(btn); }
     };
@@ -42677,6 +42677,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     // 'ID' EXACTO = id de nuestro export (actualizar existente). "Record ID"/"Contact ID" de
     // otras herramientas NO se mapean solos (evita actualizar contactos equivocados).
     if (h === 'id') return 'id';
+    // Una columna que se llama como una columna tuya (campo personalizado) va directa a ella.
+    { const propia = _lmActiveCustomFields(target === 'companies' ? 'company' : 'contact').find(f => _slugVar(f.label) === _slugVar(headerRaw)); if (propia) return propia.field_key; }
     // «Title Company» / «Title Match» no son el cargo y «Languages Count» no es un idioma: se conservan como extra.
     if (/^title (company|match)$/.test(h) || /^languages? count$/.test(h) || /^tenure\b/.test(h)) return '';
     // Idiomas del contacto: cada «Language N» / «Level N» va a su campo (antes todos se pegaban en uno solo).
