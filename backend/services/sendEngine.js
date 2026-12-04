@@ -122,6 +122,7 @@ async function _cfLabels(pool, uid) {
 // Un campo personalizado que se usa dentro de un mensaje es un dato corto (un nombre, una ciudad…). Si trae un texto larguísimo o con saltos de
 // línea (p. ej. un prompt de IA pegado por error en la celda), NO se inserta en el mensaje: se trata como vacío y el motor lo avisa en vez de enviarlo.
 const _saneVar = v => { const s = String(v == null ? '' : v); return !(s.length > 240 || (s.length > 100 && s.includes('\n'))); };
+const _hostDe = u => String(u || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').split(/[\/?#\s]/)[0].toLowerCase();
 // Deja en ctx._custom los valores de los campos personalizados (de la empresa y del contacto) por nombre-variable. Nunca rompe el envío.
 async function attachCustom(pool, ctx, uidFallback) {
   try {
@@ -135,19 +136,30 @@ async function attachCustom(pool, ctx, uidFallback) {
     ctx._extra = {
       personal_email: k.email_personal, phone: k.telefono, mobile: k.movil, seniority: k.seniority, department: k.departamento, departamento: k.departamento,
       buyer_role: k.buyer_role, contact_priority: k.contact_priority, linkedin: k.linkedin, region: k.region, stage: k.estado, source: k.fuente,
-      company_name: co.nombre || k.empresa_nombre, company_domain: co.dominio, company_website: co.website, company_industry: co.industria,
+      company_name: co.nombre || k.empresa_nombre, company_domain: co.dominio || _hostDe(co.website), company_website: co.website, company_industry: co.industria,
       company_size: co.tamano, company_revenue: co.ingresos, company_city: co.ciudad, company_country: co.pais, company_target_tier: co.target_tier,
       company_segmento: co.segmento, company_linkedin: co.linkedin,
     };
-    const labels = await _cfLabels(pool, uid);
-    if (!labels.length) { ctx._custom = {}; return ctx; }
+    // Variables propias del prospecto. De menor a mayor prioridad (la última manda): columnas importadas de la empresa y del
+    // contacto, columnas de IA (generales y de esta secuencia) y columnas / campos personalizados.
     const out = {};
-    for (const l of labels) {
-      const src = l.entity === 'company' ? co : k;
-      const v = src[l.field_key];
-      const slug = _slugVar(l.label);
-      if (slug && v && _saneVar(v)) { out[slug] = v; _slugAliases(slug).forEach(a => { if (!(a in out)) out[a] = v; }); }
-    }
+    const pon = (nombre, v) => {
+      const slug = _slugVar(nombre);
+      if (!slug || v == null || typeof v === 'object') return;
+      const s = String(v).trim();
+      if (!s || !_saneVar(s)) return;
+      out[slug] = s; _slugAliases(slug).forEach(a => { if (!(a in out)) out[a] = s; });
+    };
+    for (const raw of [co.raw, k.raw]) if (raw && typeof raw === 'object') for (const [n, v] of Object.entries(raw)) pon(n, v);
+    try {
+      const { rows: ia } = await pool.query(
+        `SELECT a.clave, a.nombre, v.valor FROM ai_column_values v JOIN ai_columns a ON a.id=v.column_id
+          WHERE a.user_id=$1 AND v.estado='listo' AND v.valor<>'' AND (a.scope_type='global' OR (a.scope_type='sequence' AND a.scope_id=$4))
+            AND ((a.entidad='contacto' AND v.entity_id=$2) OR (a.entidad='empresa' AND v.entity_id=$3))
+          ORDER BY (a.scope_type='sequence'), a.id`, [uid, cid, k.company_id || 0, ctx.sequence_id || 0]);
+      for (const r of ia) { pon(r.nombre, r.valor); pon(r.clave, r.valor); }
+    } catch (e) { console.warn('[sendEngine] columnas de IA:', e.message); }
+    for (const l of await _cfLabels(pool, uid)) pon(l.label, (l.entity === 'company' ? co : k)[l.field_key]);
     ctx._custom = out;
   } catch (err) { console.warn('[sendEngine] campos personalizados:', err.message); }
   return ctx;
@@ -168,6 +180,11 @@ async function _destino(pool, enr) {
 
 // ── Render de plantillas: {{first_name}}, {{company}}, {{title}}, … ──
 function renderTemplate(str, ctx) {
+  const valor = _valorDe(ctx);
+  return condicionales(String(str || ''), valor).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k0) => valor(k0));
+}
+// Valor de una variable para un contacto. Orden: datos básicos → datos del selector → columnas propias → otros nombres de lo mismo.
+function _valorDe(ctx) {
   const map = {
     first_name: ctx.nombre, last_name: ctx.apellido,
     full_name:  [ctx.nombre, ctx.apellido].filter(Boolean).join(' '),
@@ -179,13 +196,23 @@ function renderTemplate(str, ctx) {
     empresa: ctx.company_nombre || ctx.empresa_nombre, ciudad: ctx.ciudad, pais: ctx.pais,
   };
   const custom = ctx._custom || {}, extra = ctx._extra || {};
-  const valor = k0 => {
-    const k = String(k0).toLowerCase().trim().replace(/\s+/g, '_');
-    const pick = o => (o[k] != null && o[k] !== '' ? o[k] : null);
-    const v = pick(map) != null ? pick(map) : (pick(extra) != null ? pick(extra) : pick(custom));
-    return (v == null || v === '') ? '' : String(v);
+  // Mismos nombres alternativos que reconoce la vista previa. Si tienes una columna propia con ese nombre, manda la tuya.
+  const alias = {};
+  const igual = (nombres, v) => nombres.split(' ').forEach(n => { alias[n] = v; });
+  igual('firstname name first', ctx.nombre); igual('lastname last surname', ctx.apellido); igual('fullname nombre_completo', map.full_name);
+  igual('correo', ctx.email); igual('email_personal correo_personal', extra.personal_email); igual('telefono tel', extra.phone); igual('movil celular cell', extra.mobile);
+  igual('job_title jobtitle puesto position', ctx.cargo); igual('buyerrole rol_compra', extra.buyer_role); igual('priority prioridad', extra.contact_priority);
+  igual('state', extra.region); igual('estado', extra.stage); igual('fuente', extra.source); igual('cuenta account', map.company);
+  igual('company_dominio domain dominio domaine', extra.company_domain); igual('company_industria', extra.company_industry);
+  igual('company_tamano', extra.company_size); igual('company_ingresos', extra.company_revenue); igual('company_segment segmento icp', extra.company_segmento);
+  return k0 => {
+    const k = String(k0).toLowerCase().trim().replace(/[\s-]+/g, '_'), ks = _slugVar(k0);
+    for (const o of [map, extra, custom, alias]) {
+      const v = o[k] != null && o[k] !== '' ? o[k] : o[ks];
+      if (v != null && v !== '' && typeof v !== 'function') return String(v);
+    }
+    return '';
   };
-  return condicionales(String(str || ''), valor).replace(/\{\{\s*([\w ]+?)\s*\}\}/g, (m, k0) => valor(k0));
 }
 // Condicionales estilo Liquid: {% if recordError == 'SPF' %}…{% elsif recordError == 'DMARC' %}…{% else %}…{% endif %}
 // Se admite == y != contra un texto entre comillas, o solo el nombre de la variable (cierto si tiene valor). Variable vacía = condición falsa.
@@ -205,8 +232,9 @@ function condicionales(str, valor) {
 }
 // Variables de un texto que NO tienen valor para este contacto (o que no existen): salen en blanco, y eso casi siempre es un error.
 function emptyVars(str, ctx) {
-  const out = [];
-  String(str || '').replace(/\{\{\s*([\w ]+?)\s*\}\}/g, (m, k0) => { if (!renderTemplate('{{' + k0 + '}}', ctx)) out.push(k0.trim()); return m; });
+  const out = [], valor = _valorDe(ctx);
+  // Solo cuenta lo que de verdad va a salir: primero se resuelven los {% if %} y luego se miran las variables que quedaron.
+  condicionales(String(str || ''), valor).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k0) => { if (!valor(k0)) out.push(k0.trim()); return m; });
   return [...new Set(out)];
 }
 

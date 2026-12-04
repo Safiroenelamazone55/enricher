@@ -26084,7 +26084,7 @@ const LeadManagerModule = (() => {
   function _llAiLoad(id, force) {
     if (!id || _llAi.loading || (!force && _llAi.seq === id)) return;
     _llAi.loading = true;
-    apiFetch(`${API}/lm/ai-columns?scope_type=sequence&scope_id=${id}`).then(r => r.ok ? r.json() : { columnas: [], valores: {} }).then(d => {
+    return apiFetch(`${API}/lm/ai-columns?scope_type=sequence&scope_id=${id}`).then(r => r.ok ? r.json() : { columnas: [], valores: {} }).then(d => {
       _llAi = { seq: id, cols: d.columnas || [], vals: d.valores || {}, loading: false };
       if ((_llAi.cols || []).length && _section === 'sequence' && _activeSeq === id) { const vis = _llCols(); _llAi.cols.forEach(c => { const k = 'ai:' + c.id; if (!(_llSeenAi()[k])) { vis.add(k); _llSeenAi(k); } }); _llSaveCols(vis); _llRepaint(); }
     }).catch(() => { _llAi = { seq: id, cols: [], vals: {}, loading: false }; });
@@ -26119,7 +26119,7 @@ const LeadManagerModule = (() => {
       emp.forEach(c => Object.keys(c.vars || {}).forEach(k => { if (String(c.vars[k] == null ? '' : c.vars[k]).trim()) vk.add(k); }));
       return _LLC_COLS.concat([...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })));
     }
-    const vk = new Set(), ck = new Set();
+    const vk = new Set(_lmActiveCustomFields('contact').map(f => f.label)), ck = new Set();   // las columnas creadas se ven aunque estén vacías
     rows.forEach(r => { Object.keys(r.vars || {}).forEach(k => { if (String(r.vars[k] == null ? '' : r.vars[k]).trim()) vk.add(k); }); const rw = (r.co || {}).raw || {}; Object.keys(rw).forEach(k => { if (String(rw[k] == null ? '' : rw[k]).trim()) ck.add(k); }); });
     return _LL_COLS.concat(_LL_EXTRA, [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })), [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'cv:' + k, l: 'Empresa · ' + k, varcol: true }))).concat(_llAiCols());
   }
@@ -26281,8 +26281,61 @@ const LeadManagerModule = (() => {
       case 'linkedin': return r.linkedin ? `<a href="${esc(/^https?:/i.test(r.linkedin) ? r.linkedin : 'https://' + r.linkedin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(String(r.linkedin).replace(/^https?:\/\/(www\.)?/i, ''))}</a>` : '<span class="ll-dim">—</span>';
       case 'incorporado': return r.incorporado ? new Date(r.incorporado).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
       case 'verificado': return r.verificado ? new Date(r.verificado).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' }) : '<span class="ll-dim">—</span>';
-      default: { const v = _llVal(r, k); return v ? esc(v) : '<span class="ll-dim">—</span>'; }
+      default: {
+        const v = _llVal(r, k);
+        if (k.startsWith('v:') && !_isCo()) return `<button type="button" class="ll-var${v ? '' : ' is-empty'}" data-k="${esc(k.slice(2))}" onclick="event.stopPropagation();LeadManagerModule.llVarEdit(this,${r.cid})" title="Pulsa para escribir el dato de este prospecto">${v ? esc(v) : '＋ añadir'}</button>`;
+        return v ? esc(v) : '<span class="ll-dim">—</span>';
+      }
     }
+  }
+  function llVarNew() {
+    _llModal('Nueva columna', `<label class="ll-var-l">Nombre de la columna</label><input id="ll-var-n" class="form-input" maxlength="60" placeholder="Ej. recordError" oninput="document.getElementById('ll-var-s').textContent=LeadManagerModule.llVarToken(this.value)" onkeydown="if(event.key==='Enter')LeadManagerModule.llVarCreate()">
+      <p class="ll-var-h">En tus mensajes se escribe <code id="ll-var-s">{{nombre}}</code>. Después pulsa la celda de cada prospecto para poner su dato, o súbelos todos con un CSV.</p>`,
+      '<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.llVarCreate()">Crear columna</button>', 420);
+    setTimeout(() => document.getElementById('ll-var-n')?.focus(), 30);
+  }
+  const llVarToken = n => '{{' + (_slugVar(n) || 'nombre') + '}}';
+  async function llVarCreate() {
+    const label = (document.getElementById('ll-var-n')?.value || '').trim(); if (!_slugVar(label)) { showBanner('Ponle un nombre a la columna', 'error'); return; }
+    const slug = _slugVar(label);
+    if (_VAR_BASE.has(slug)) { showBanner(`{{${slug}}} ya es un dato de Nova. Usa otro nombre.`, 'error'); return; }
+    const todos = [...(_lmCustomFields.contact || []), ...(_lmCustomFields.company || [])];
+    let nombre = (todos.find(f => (f.label || '').trim() && _slugVar(f.label) === slug) || {}).label || '';
+    try {
+      if (!nombre) {
+        const libre = LM_CUSTOM_KEYS.find(k => !(_lmCustomFields.contact || []).some(f => f.field_key === k && ((f.label || '').trim() || f.n)));
+        if (!libre) throw new Error('Ya usaste los 10 campos personalizados de contacto. Libera uno en Configuración, o sube la columna con un CSV (no tiene límite).');
+        const r = await apiFetch(`${API}/lm/custom-fields`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entity: 'contact', field_key: libre, label }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo crear la columna');
+        const rr = await apiFetch(`${API}/lm/custom-fields`); if (rr.ok) { const j = await rr.json(); _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; }
+        nombre = label;
+      }
+      const set = _llCols(); set.add('v:' + nombre); _llSaveCols(set); llModalClose(); _llRepaint();
+      showBanner(`✓ Columna «${esc(nombre)}» lista. En el mensaje: {{${slug}}}`, 'success');
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+  }
+  function llVarCopy(slug) { navigator.clipboard.writeText('{{' + slug + '}}').then(() => showBanner(`Copiado {{${slug}}}`, 'success')).catch(() => showBanner(`{{${slug}}}`, 'info')); }
+  function llVarEdit(btn, cid) {
+    const k = btn.dataset.k, c = (_contacts || []).find(x => x.id === cid); if (!c) return;
+    const cf = _lmActiveCustomFields('contact').find(f => f.label === k);
+    const antes = String((cf ? c[cf.field_key] : (c.raw || {})[k]) || '');
+    const inp = document.createElement('input'); inp.className = 'll-var-in'; inp.value = antes; inp.maxLength = 2000;
+    let cerrado = false;
+    const fin = async guardar => {
+      if (cerrado) return; cerrado = true;
+      const valor = inp.value.trim();
+      if (!guardar || valor === antes) { if (inp.isConnected) inp.replaceWith(btn); return; }
+      try {
+        const r = await apiFetch(`${API}/lm/contacts/${cid}/variable`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre: k, valor }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo guardar');
+        if (cf) c[cf.field_key] = valor; else c.raw = Object.assign({}, c.raw, { [k]: valor });
+        btn.textContent = valor || '＋ añadir'; btn.classList.toggle('is-empty', !valor); if (inp.isConnected) inp.replaceWith(btn);
+      } catch (e) { showBanner('Error: ' + e.message, 'error'); if (inp.isConnected) inp.replaceWith(btn); }
+    };
+    inp.onclick = e => e.stopPropagation();
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fin(true); } else if (e.key === 'Escape') { e.stopPropagation(); fin(false); } };
+    inp.onblur = () => fin(true);
+    btn.replaceWith(inp); inp.focus(); inp.select();
   }
   function _llHtml(id) {
     const rows = _llRows(id), isE = _llMode === 'empresas', emp = _llCompanies(id, rows), vis = _llCols();
@@ -26317,7 +26370,7 @@ const LeadManagerModule = (() => {
       ${nSel ? `<div class="ll-selbar"><b>${nSel} seleccionado${nSel === 1 ? '' : 's'}</b>${!isE && fRows.length > nSel ? `<button class="is-link" onclick="LeadManagerModule.llSelAll()">Seleccionar los ${fRows.length}</button>` : ''}<button onclick="LeadManagerModule.llBulk('pause')">Pausar</button><button onclick="LeadManagerModule.llBulk('resume')">Reanudar</button><button onclick="LeadManagerModule.llBulk('verify')">Verificar emails</button><button class="is-red" onclick="LeadManagerModule.llBulk('remove')">Quitar de la secuencia</button><span class="sp"></span><button title="Quitar la selección" onclick="LeadManagerModule.llSelClear()">✕</button></div>` : ''}
       ${isE ? _llCoTable(view, loading, cols) : `      <div class="ll__tbl"><table class="ll-t"><thead><tr>
         <th class="ll-ck"><input type="checkbox" ${allSel ? 'checked' : ''} onchange="LeadManagerModule.llSelPage(this.checked)"></th>
-        ${cols.map(c => `<th>${esc(c.l)}${c.aicol ? `<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : ''}</th>`).join('')}
+        ${cols.map(c => `<th>${esc(c.l)}${c.k.startsWith('v:') ? `<button type="button" class="ll-var-tk" title="Copiar {{${_slugVar(c.k.slice(2))}}} para usarla en un mensaje" onclick="event.stopPropagation();LeadManagerModule.llVarCopy('${_slugVar(c.k.slice(2))}')">{ }</button>` : ''}${c.aicol ? `<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : ''}</th>`).join('')}
         <th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead>
         <tbody>${loading ? `<tr><td colspan="${cols.length + 2}" class="ll-empty">Cargando prospectos…</td></tr>` : view.length ? view.map(r => `<tr onclick="LeadManagerModule.openContactPage(${r.cid})"><td class="ll-ck" onclick="event.stopPropagation()"><input type="checkbox" ${_llSel.has(r.cid) ? 'checked' : ''} onchange="LeadManagerModule.llSelToggle(${r.cid},this.checked)"></td>${cols.map(c => `<td>${_llCell(c.k, r)}</td>`).join('')}<td></td></tr>`).join('') : `<tr><td colspan="${cols.length + 2}" class="ll-empty">${rows.length ? 'Ningún prospecto coincide con la búsqueda o los filtros.' : `<b>Aún no hay prospectos</b><br>Pulsa «Añadir prospectos» para importar un CSV, pegar emails o elegirlos de tu CRM.`}</td></tr>`}</tbody></table></div>`}
       <div class="ll__foot"><span><b>${all.length ? _llPage * _LL_PAGE + 1 : 0} - ${Math.min((_llPage + 1) * _LL_PAGE, all.length)}</b> de ${all.length}${(isE ? all.length !== emp.length : all.length !== rows.length) ? ` (${isE ? emp.length : rows.length} en total)` : ''}</span><span class="sp"></span><button ${_llPage <= 0 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(-1)">‹</button><button ${_llPage >= pages - 1 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(1)">›</button></div>
@@ -26517,7 +26570,7 @@ const LeadManagerModule = (() => {
   function llColAdd(ev) {
     const vis = _llCols(), hid = _llAllOrdered().filter(c => !vis.has(c.k)), sid = _activeSeq;
     const quick = [['company_context', 'Contexto de la empresa'], ['clean_company_name', 'Limpiar el nombre de la empresa'], ['icebreaker_company', 'Rompehielos desde la descripción de la empresa'], ['extract_city', 'Extraer la ciudad de la dirección'], ['latest_news', 'Encontrar las últimas noticias de la empresa']];
-    _llPop(ev, `${_llMI('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 'Crear columna personalizada', 'LeadManagerModule.llAiCols(true)')}
+    _llPop(ev, `${_llMI('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 'Crear columna (la rellenas tú)', 'LeadManagerModule.llVarNew()')}
       ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Crear columna de IA', 'LeadManagerModule.llAiCols(true)')}
       <div class="sed-pop__g">PLANTILLAS DE COLUMNA DE IA</div>
       ${quick.map(([k, l]) => `<button class="sed-pop__i" onclick="document.getElementById('sed-pop')?.remove();LeadManagerModule.llAiQuick('${k}')">${esc(l)}</button>`).join('')}
@@ -30600,6 +30653,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     s = s || {};
     const full = [s.nombre, s.apellido].filter(Boolean).join(' ');
     const empresa = s.company_nombre || s.empresa_nombre || '';
+    const dom = s.company_dominio || s.company_domain || String(s.company_website || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').split(/[\/?#\s]/)[0].toLowerCase();
     const MAP = {
       first_name: s.nombre, firstname: s.nombre, name: s.nombre, nombre: s.nombre, first: s.nombre,
       last_name: s.apellido, lastname: s.apellido, apellido: s.apellido, last: s.apellido, surname: s.apellido,
@@ -30620,23 +30674,47 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       stage: s.estado, estado: s.estado,
       source: s.fuente, fuente: s.fuente,
       company: empresa, company_name: empresa, empresa: empresa, cuenta: empresa, account: empresa,
-      company_domain: s.company_dominio, company_dominio: s.company_dominio, domain: s.company_dominio, dominio: s.company_dominio,
+      company_domain: dom, company_dominio: dom, domain: dom, dominio: dom, domaine: dom,
       company_website: s.company_website, company_industry: s.company_industria, company_industria: s.company_industria,
       company_size: s.company_tamano, company_tamano: s.company_tamano, company_revenue: s.company_ingresos, company_ingresos: s.company_ingresos,
       company_city: s.company_ciudad, company_country: s.company_pais, company_target_tier: s.company_target_tier,
       company_segmento: s.company_segmento, company_segment: s.company_segmento, segmento: s.company_segmento, icp: s.company_segmento,
     };
-    const _vf = n => { const k = String(n).trim().toLowerCase().replace(/[\s-]+/g, '_'); const v = k in MAP ? MAP[k] : _customVarMap(s)[k]; return v == null ? '' : String(v); };
-    return _condBlocks(String(tpl || ''), _vf).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (m, tok) => {
-      const k = tok.trim().toLowerCase().replace(/[\s-]+/g, '_');
-      if (!(k in MAP)) {
-        const CM = _customVarMap(s);
-        if (k in CM) { const cv = CM[k]; return (cv == null || cv === '') ? (mark ? '\u0001' + tok.trim() + '\u0002' : '') : String(cv); }
-        return m;
-      }
-      const v = MAP[k];
-      return (v == null || v === '') ? (mark ? '\u0001' + tok.trim() + '\u0002' : '') : String(v);
+    // Igual que el motor: los datos básicos mandan; en los demás nombres, tu columna propia gana al dato automático.
+    const CM = _customVarMap(s), UV = _userVars(s);
+    const busca = n => {
+      const k = String(n).trim().toLowerCase().replace(/[\s-]+/g, '_'), ks = _slugVar(n);
+      const propio = UV[k] || UV[ks] || '';
+      if (_VAR_BASE.has(k) && MAP[k]) return String(MAP[k]);
+      if (propio) return String(propio);
+      if (k in MAP) return String(MAP[k] == null ? '' : MAP[k]);
+      return (k in CM || ks in CM || k in UV || ks in UV) ? '' : null;      // null = esa variable no existe
+    };
+    return _condBlocks(String(tpl || ''), n => busca(n) || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, tok) => {
+      const v = busca(tok);
+      if (v === null) return m;
+      return v === '' ? (mark ? '\u0001' + tok.trim() + '\u0002' : '') : v;
     });
+  }
+  const _VAR_BASE = new Set('first_name last_name full_name email title company city country nombre apellido cargo empresa ciudad pais personal_email phone mobile seniority department departamento buyer_role contact_priority linkedin region stage source company_name company_domain company_website company_industry company_size company_revenue company_city company_country company_target_tier company_segmento'.split(' '));
+  // Variables propias de un prospecto: columnas importadas (empresa y contacto), columnas de IA y campos personalizados (la última manda).
+  function _userVars(s) {
+    s = s || {};
+    const c = s.raw !== undefined ? s : ((_contacts || []).find(x => x.id === (s.contact_id || s.id)) || s);
+    const co = (c.company_id && (_companies || []).find(x => x.id === c.company_id)) || {};
+    const out = {};
+    const pon = (nombre, v) => {
+      const slug = _slugVar(nombre); if (!slug || v == null || typeof v === 'object') return;
+      const t = String(v).trim(); if (!t || t.length > 240 || (t.length > 100 && t.includes('\n'))) return;
+      out[slug] = t; _slugAliases(slug).forEach(a => { if (!(a in out)) out[a] = t; });
+    };
+    [co.raw, c.raw].forEach(raw => { if (raw && typeof raw === 'object') Object.entries(raw).forEach(([n, v]) => pon(n, v)); });
+    (_llAi.cols || []).forEach(col => {
+      const x = ((_llAi.vals || {})[col.id] || {})[col.entidad === 'empresa' ? c.company_id : (c.contact_id || c.id)];
+      const v = x && typeof x === 'object' ? x.v : x; pon(col.nombre, v); pon(col.clave, v);
+    });
+    Object.entries(_customVarMap(s)).forEach(([n, v]) => { if (v != null && String(v).trim()) out[n] = String(v); });
+    return out;
   }
   // Campos personalizados con nombre (Configuración) como variables {{nombre_del_campo}}: de la empresa (company_campoN) o del contacto (campoN).
   function _slugVar(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
@@ -30685,6 +30763,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       const items = (_lmCustomFields[ent] || []).filter(f => (f.label || '').trim()).map(f => [_slugVar(f.label), f.label + ' (' + lbl + ')']);
       if (items.length) g.push(['Campos personalizados · ' + lbl, items]);
     });
+    const ids = new Set((Array.isArray(_seqContacts) ? _seqContacts : []).map(e => e.contact_id)), cols = new Map();
+    (_contacts || []).forEach(c => { if (ids.has(c.id) && c.raw && typeof c.raw === 'object') Object.keys(c.raw).forEach(n => { const sl = _slugVar(n); if (sl) cols.set(sl, n); }); });
+    (_llAi.cols || []).forEach(col => { const sl = _slugVar(col.nombre); if (sl) cols.set(sl, col.nombre); });
+    g.forEach(([, items]) => items.forEach(([sl]) => cols.delete(sl)));
+    if (cols.size) g.push(['Columnas de tus prospectos', [...cols].slice(0, 60)]);
     return g;
   }
   async function seqTaskOpenG(seqId, cid) { await seqTaskOpen(seqId, cid, true); }
@@ -30707,6 +30790,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     _cpTaskHist = []; _cpSkipped = []; _cpDone = 0;   // corrida nueva
     const has = Array.isArray(_seqContacts) && _activeSeq === seqId && _seqContacts.some(e => e.contact_id === cid);
     if (!has) { _activeSeq = seqId; _seqContacts = null; await _seqLoadContacts(seqId); }
+    await _llAiLoad(seqId);
     openContactPage(cid, { seqId: seqId });
   }
   function seqDoClose() { document.getElementById('seq-do-modal')?.remove(); _seqDo = null; }
@@ -31426,7 +31510,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const st = e ? steps[(e.paso || 1) - 1] : null;
     if (!e || !st) { seqDoClose(); return; }
     const c = _contacts.find(x => x.id === cid) || {};
-    const src = { nombre: c.nombre || e.nombre, apellido: c.apellido || e.apellido, email: c.email || e.email, cargo: c.cargo || e.cargo, company_nombre: c.company_nombre || c.empresa_nombre || e.company_nombre, ciudad: c.ciudad, region: c.region, pais: c.pais, seniority: c.seniority, departamento: c.departamento };
+    const src = { ...c, nombre: c.nombre || e.nombre, apellido: c.apellido || e.apellido, email: c.email || e.email, cargo: c.cargo || e.cargo, company_nombre: c.company_nombre || c.empresa_nombre || e.company_nombre, ciudad: c.ciudad, region: c.region, pais: c.pais, seniority: c.seniority, departamento: c.departamento };
     const full = [src.nombre, src.apellido].filter(Boolean).join(' ') || src.email || '—';
     const touch = _TOUCH[st.canal] || _TOUCH.email;
     const pos = queue.findIndex(t => t.e.contact_id === cid);
@@ -42205,6 +42289,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     });
   }
   function _rvPrev(str, ctx) {
+    if (ctx._k) {   // prospecto real: las mismas reglas que al enviar; lo que falte se ve marcado
+      return _seqRenderTpl(String(str || ''), ctx._k, true)
+        .replace(/\u0001([^\u0002]*)\u0002/g, (m, n) => `<span class="step-prev-miss">⚠ falta ${n}</span>`)
+        .replace(/(\{\{[^{}]+\}\})/g, '<span class="step-prev-miss">$1</span>');
+    }
     const map = { first_name: ctx.nombre, last_name: ctx.apellido, full_name: [ctx.nombre, ctx.apellido].filter(Boolean).join(' '), email: ctx.email, title: ctx.cargo, company: ctx.empresa, company_name: ctx.empresa, city: ctx.ciudad, country: ctx.pais, nombre: ctx.nombre, apellido: ctx.apellido, cargo: ctx.cargo, empresa: ctx.empresa, ciudad: ctx.ciudad, pais: ctx.pais };
     return _condBlocks(String(str || ''), n => { const v = map[String(n).trim().toLowerCase()]; return v == null ? '' : String(v); }).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => { const v = map[k.toLowerCase()]; return (v == null || v === '') ? `<span class="step-prev-miss">${m}</span>` : `<b class="step-prev-var">${esc(String(v))}</b>`; });
   }
@@ -42251,9 +42340,10 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const cli = (_clients || []).find(x => x.id === cid);
     const mb = cid ? _mbFor(cid) : null;
     // Contacto de ejemplo: el primero del cliente con email; si no hay, uno ficticio.
-    const kReal = (_contacts || []).find(k => k.outbound_client_id === cid && k.email);
+    const enSeq = new Set((Array.isArray(_seqContacts) && _activeSeq === seqId ? _seqContacts : []).map(e => e.contact_id));
+    const kReal = (_contacts || []).find(k => enSeq.has(k.id) && k.email) || (_contacts || []).find(k => k.outbound_client_id === cid && k.email);
     const ctx = kReal
-      ? { nombre: kReal.nombre, apellido: kReal.apellido, email: kReal.email, cargo: kReal.cargo, empresa: kReal.empresa_nombre || '', ciudad: kReal.ciudad, pais: kReal.pais }
+      ? { nombre: kReal.nombre, apellido: kReal.apellido, email: kReal.email, cargo: kReal.cargo, empresa: kReal.empresa_nombre || '', ciudad: kReal.ciudad, pais: kReal.pais, _k: kReal }
       : { nombre: 'María', apellido: 'García', email: 'maria.garcia@empresa.com', cargo: 'CEO', empresa: 'Empresa Ejemplo', ciudad: 'Austin', pais: 'EE.UU.' };
     const v = (_stepDraft && _stepDraft.variants[0]) || { asunto: '', cuerpo: '' };
     const de = mb ? mb.email : (cli?.from_email || '');
@@ -44798,7 +44888,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         <div class="lm-map-list">${rowsHtml}</div>
       </div>
       <div class="fin-pi-box__ft">
-        <span class="fin-cfg-hint" id="lm-imp-msg">${_imp.headers.length} columnas · las no asignadas se conservan como extra</span>
+        <span class="fin-cfg-hint" id="lm-imp-msg">${_imp.headers.length} columnas · las no asignadas se guardan como columnas y se usan en los mensajes como {{nombre_de_la_columna}}</span>
         <div class="fin-pi-ft-btns">
           <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.closeImport()">Cancelar</button>
           <button class="btn btn--primary btn--sm" id="lm-imp-go" ${_imp.target === 'contacts' && !_imp.obc ? 'disabled' : ''} onclick="LeadManagerModule.impRun()">Importar ${_impWord()}</button>
@@ -46618,7 +46708,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,

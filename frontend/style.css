@@ -12793,6 +12793,14 @@ textarea.cp-f__ta { resize: vertical; min-height: 44px; line-height: 1.4; }
    sigue igual para los menús que la necesitan (ej. "Marcar resultado"). */
 .cp-mark-menu__list { display: flex; flex-direction: column; gap: 1px; }
 .cp-mark-menu > * { flex-shrink: 0; }
+.ll-var { border: 1px solid transparent; background: transparent; font: inherit; color: inherit; padding: 2px 6px; margin: -2px -6px; border-radius: 6px; cursor: text; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.ll-var:hover { border-color: var(--border-strong); background: var(--surface); }
+.ll-var.is-empty { color: var(--text-muted); opacity: .75; cursor: pointer; }
+.ll-var-in { font: inherit; width: 200px; padding: 2px 6px; margin: -3px -6px; border: 1px solid var(--primary); border-radius: 6px; background: var(--surface); color: var(--text-primary); outline: none; }
+.ll-var-tk { border: 0; background: transparent; font: 11px/1 ui-monospace, monospace; color: var(--text-muted); cursor: pointer; margin-left: 6px; padding: 2px 4px; border-radius: 4px; }
+.ll-var-tk:hover { background: var(--surface); color: var(--text-primary); }
+.ll-var-l { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+.ll-var-h { font-size: 12px; line-height: 18px; color: var(--text-muted); margin: 10px 0 0; }
 .cp-tb-more { border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font: inherit; font-size:14px; line-height:16px; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; flex-shrink: 0; margin-left: auto; }
 .cp-tb-more:hover { border-color: var(--border-strong); color: var(--text-primary); }
 .cp-clock__sep { width: 1px; align-self: stretch; min-height: 14px; background: currentColor; opacity: .22; margin: 0 6px; }

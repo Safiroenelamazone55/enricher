@@ -4890,6 +4890,22 @@ app.put('/api/lm/contacts/:id', requireAuth, async (req, res) => {
     res.json(rows[0]);
   } catch (err) { console.error('[lm-ct] PUT', err.message); res.status(500).json({ error: 'Error al actualizar contacto' }); }
 });
+// Valor de UNA columna/variable de un prospecto (lista de prospectos). Campo personalizado con ese nombre o, si no, columna propia en «raw».
+app.patch('/api/lm/contacts/:id/variable', requireAuth, async (req, res) => {
+  const uid = req.workspaceOwnerId, id = parseInt(req.params.id) || 0;
+  const nombre = _lmS((req.body || {}).nombre).slice(0, 80), valor = String((req.body || {}).valor == null ? '' : (req.body || {}).valor).trim().slice(0, 2000);
+  if (!id || !nombre) return res.status(400).json({ error: 'Falta el nombre de la columna' });
+  try {
+    const { rows: [cf] } = await pool.query("SELECT field_key FROM lm_custom_field_labels WHERE user_id=$1 AND entity='contact' AND LOWER(TRIM(label))=LOWER($2)", [uid, nombre]);
+    const campo = cf && LM_CUSTOM_KEYS.includes(cf.field_key) ? cf.field_key : '';
+    const r = campo
+      ? await pool.query(`UPDATE lm_contacts SET ${campo}=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3`, [valor, id, uid])
+      : await pool.query("UPDATE lm_contacts SET raw = COALESCE(raw,'{}'::jsonb) || jsonb_build_object($1::text, $2::text), updated_at=NOW() WHERE id=$3 AND user_id=$4", [nombre, valor, id, uid]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Contacto no encontrado' });
+    await _refreshDrafts(uid, [id]);
+    res.json({ ok: true, field_key: campo, valor });
+  } catch (err) { console.error('[lm-ct] variable', err.message); res.status(500).json({ error: 'No se pudo guardar el dato' }); }
+});
 // Combinar contactos (ficha → «Combinar con otro contacto»): el contacto :id se fusiona DENTRO de into_id.
 // Todo lo que apuntaba al origen (secuencias, mensajes, actividades, tareas…) pasa al destino; los campos vacíos del destino se completan con los del origen.
 app.post('/api/lm/contacts/:id/merge', requireAuth, async (req, res) => {
