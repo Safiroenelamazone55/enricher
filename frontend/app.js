@@ -32443,11 +32443,13 @@ ${rhead}${foot}
   const _tkScore = c => { c = c || {}; if (['interesado', 'reunion'].includes(c.disposition)) return 'alto'; const p = String(c.contact_priority || '').toLowerCase(); return p === 'alta' ? 'alto' : p === 'media' ? 'medio' : p === 'baja' ? 'bajo' : (c.id ? 'muybajo' : ''); };
   const _tkPrio = n => { const m = /Prioridad (alta|media|baja)/i.exec(n || ''); return m ? { alta: 'alto', media: 'medio', baja: 'baja' }[m[1].toLowerCase()] : 'ninguno'; };
   function _tkRows(withDone) {
-    const today = _dayOf(new Date()), lim7 = new Date(today.getTime() + 8 * 864e5 - 1), eod = new Date(today.getTime() + 864e5 - 1), byId = new Map((_contacts || []).map(c => [c.id, c])), out = [], rd = _tkRead();
+    const today = _dayOf(new Date()), manana = new Date(today.getTime() + 2 * 864e5 - 1), eod = new Date(today.getTime() + 864e5 - 1), byId = new Map((_contacts || []).map(c => [c.id, c])), out = [], rd = _tkRead();
     const seqOf = id => (_sequences || []).find(x => x.id === id) || {};
-    const estOf = d => d <= eod ? 'venc' : d <= lim7 ? 'prox' : '';
+    const estOf = d => d <= eod ? 'venc' : d <= manana ? 'prox' : '';
     const camp = id => { const sq = seqOf(id); return sq.campaign_id ? String(sq.campaign_id) : ''; };
-    _allSeqTasks().forEach(t => {
+    // Como en Lemlist: la tarea de una secuencia aparece el día que el contacto llega a ese paso, no antes.
+    // Las creadas a mano se ven desde el día anterior («Próximamente»). Los emails por aprobar, en cuanto existe el borrador.
+    _allSeqTasks().filter(t => t.due <= eod).forEach(t => {
       const c = t.c, st = t.st, canal = st.canal === 'whatsapp' ? 'whatsapp' : (['email', 'linkedin', 'call', 'task', 'sms'].includes(st.canal) ? st.canal : 'task'), key = 's' + t.sq.id + '-' + c.id;
       out.push({ kind: 'seq', key, tipo: canal, titulo: st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || [''])[0], due: t.due, hora: st.hora || '', c, cid: c.id, seqId: t.sq.id, origen: seqOf(t.sq.id).nombre || t.sq.nombre || '', campId: camp(t.sq.id), accion: _accionLabel(st.canal, st.accion) || '', stepKey: st.canal + '|' + (st.accion || ''), prio: 'ninguno', estado: estOf(t.due), lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
     });
@@ -32629,8 +32631,19 @@ ${rhead}${foot}
         ${nAp ? '' : `<button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>`}
         ${nAp ? `<button class="ll-btn tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>` : ''}
         <button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button></div>
-      <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${rows.length ? 'No tienes ninguna tarea con este estado.' : '<b>No tienes tareas pendientes</b><br>Las tareas de tus secuencias y las que crees aparecerán aquí.'}</td></tr>`}</tbody></table></div>
+      <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${_tkVacio(rows)}</td></tr>`}</tbody></table></div>
       <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span></div></div>`;
+  }
+  // Lista vacía: si hoy no toca nada, decir cuándo vuelven a haber tareas de secuencia.
+  function _tkVacio(rows) {
+    if (!_tk.q && !rows.some(r => r.estado === 'venc')) {
+      const eod = new Date(_dayOf(new Date()).getTime() + 864e5 - 1), fut = _allSeqTasks().filter(t => t.due > eod);
+      if (fut.length) {
+        const d = _dayOf(fut.reduce((m, t) => (t.due < m ? t.due : m), fut[0].due)), n = fut.filter(t => _dayOf(t.due).getTime() === d.getTime()).length;
+        return `<b>No tienes tareas para hoy</b><br>${n === 1 ? 'La siguiente de tus secuencias es' : `Las siguientes ${n} de tus secuencias son`} el ${_fmtDiaL(d)}. Aparecerán aquí ese día.`;
+      }
+    }
+    return rows.length ? 'No tienes ninguna tarea con este estado.' : '<b>No tienes tareas pendientes</b><br>Las tareas de tus secuencias y las que crees aparecerán aquí.';
   }
   function tkView(v) {
     if (v.startsWith('c:')) { const x = _tkViews().find(y => y.id === v.slice(2)); if (!x) return; _tk.view = v; _tk.tree = JSON.parse(JSON.stringify(x.tree || _tkMk([]))); _tk.q = x.q || ''; }
