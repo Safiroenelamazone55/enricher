@@ -32212,7 +32212,7 @@ ${rhead}${foot}
     }
     return null;
   }
-  const _festZonas = (z, k = 3) => `<span title="${esc(z.join(', '))}">${esc(z.slice(0, k).join(', '))}${z.length > k ? ` y ${z.length - k} zonas más` : ''}</span>`;
+  const _festZonas = (z, k = 3) => `<span title="${esc(z.join(', '))}">${esc(z.slice(0, k).join(', '))}${z.length > k ? ` y ${z.length - k} ${z.length - k === 1 ? 'zona' : 'zonas'} más` : ''}</span>`;
   const _festCuando = i => (i.en === 1 ? 'Mañana' : 'El ' + _fmtDiaL(i.fecha));
   const _festBan = (hoy, titulo, texto, extra) => (hoy
     ? `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>${titulo}</b><span>${texto}</span></div>${extra || ''}</div>`
@@ -32437,7 +32437,7 @@ ${rhead}${foot}
   const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa'];
   function _tkCols() { if (_tk.cols) return _tk.cols; let v = null; try { v = JSON.parse(localStorage.getItem('lm_tk_cols') || 'null'); } catch (_) {} _tk.cols = new Set(Array.isArray(v) ? v : _TK_DEF); _tk.cols.add('titulo'); return _tk.cols; }
   function _tkViews() { try { return JSON.parse(localStorage.getItem('lm_tk_views') || '[]') || []; } catch (_) { return []; } }
-  const _TK_TIPO = { call: 'Llamar', email: 'Email', linkedin: 'LinkedIn', sms: 'SMS', whatsapp: 'WhatsApp', task: 'Manual', revisar: 'Revisar' };
+  const _TK_TIPO = { call: 'Llamar', email: 'Email', linkedin: 'LinkedIn', sms: 'SMS', whatsapp: 'WhatsApp', task: 'Manual', revisar: 'Revisar', aprobar: 'Email por aprobar' };
   const _tkRead = () => { try { return new Set(JSON.parse(localStorage.getItem('lm_tk_read') || '[]')); } catch (_) { return new Set(); } };
   function _tkMarkRead(key) { const rs = _tkRead(); if (rs.has(key)) return; rs.add(key); try { localStorage.setItem('lm_tk_read', JSON.stringify([...rs].slice(-3000))); } catch (_) {} }
   const _tkScore = c => { c = c || {}; if (['interesado', 'reunion'].includes(c.disposition)) return 'alto'; const p = String(c.contact_priority || '').toLowerCase(); return p === 'alta' ? 'alto' : p === 'media' ? 'medio' : p === 'baja' ? 'bajo' : (c.id ? 'muybajo' : ''); };
@@ -32459,7 +32459,7 @@ ${rhead}${foot}
       if (!pend && due < new Date(Date.now() - 45 * 864e5)) return;
       out.push({ kind: 'act', key, tipo: rev ? 'revisar' : (a.canal === 'llamada' || a.canal === 'call' || a.tipo === 'llamada' ? 'call' : ['email', 'linkedin', 'whatsapp', 'sms'].includes(a.canal) ? a.canal : 'task'), titulo: (a.nota || String(a.tipo || 'tarea').replace(/_/g, ' ')).slice(0, 120), due, hora: '', c, cid: a.contact_id, act: a, origen: '', campId: '', prio: _tkPrio(a.nota), resp: a.tipo === 'revisar_respuesta', estado: pend ? estOf(due) : 'hecho', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
     });
-    if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'revisar', titulo: 'Aprobar email: ' + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
+    if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'aprobar', titulo: 'Aprobar email: ' + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
     return out.sort((x, y) => x.due - y.due);
   }
   // ── Definición de los campos filtrables (los de Lemlist primero; después los propios de Nova) ──
@@ -32502,7 +32502,7 @@ ${rhead}${foot}
   const _TK_ME = { k: 'prop', op: 'es', vals: ['me'] }, _TK_EST = { k: 'estado', op: 'es', vals: ['venc', 'prox'] };
   function _tkVTree(v) {
     const D = {
-      mis: [_TK_ME, _TK_EST], llamadas: [_TK_ME, { k: 'tipo', op: 'es', vals: ['call'] }, _TK_EST], revisar: [_TK_ME, { k: 'tipo', op: 'es', vals: ['revisar'] }, _TK_EST],
+      mis: [_TK_ME, _TK_EST], llamadas: [_TK_ME, { k: 'tipo', op: 'es', vals: ['call'] }, _TK_EST], revisar: [_TK_ME, { k: 'tipo', op: 'es', vals: ['revisar', 'aprobar'] }, _TK_EST],
       calientes: [_TK_ME, { k: 'score', op: 'es', vals: ['alto', 'medio'] }, _TK_EST], respuestas: [_TK_ME, { k: 'titulo', op: 'contiene', q: 'Revisar respuesta' }, _TK_EST], todas: [],
     };
     return _tkMk(JSON.parse(JSON.stringify(D[v] || [])));
@@ -32580,12 +32580,13 @@ ${rhead}${foot}
     const I = _llI, n = _tkCount(_tk.tree), adv = _tkIsAdv();
     const left = adv ? `<span class="tkf tkf--adv" onclick="LeadManagerModule.tkAdvOpen(event)"><button class="tkf__f">Filtros avanzados <i class="ll-n">${n}</i></button><button class="tkf__m" title="Quitar filtros avanzados" onclick="event.stopPropagation();LeadManagerModule.tkClearAll()">${I('<path d="M18 6 6 18M6 6l12 12"/>', 14)}</button></span>` : _tk.tree.items.map(_tkChip).join('');
     const dirty = _tkDirty();
-    return `<div class="tkbar">${left}<button class="tkf__plus" title="Añadir filtro" onclick="LeadManagerModule.tkAddMenu(event)">${I('<path d="M12 5v14M5 12h14"/>', 15)}</button>${_tk.tree.items.length ? `<button class="tkbar__del" onclick="LeadManagerModule.tkClearAll()">Eliminar</button>` : ''}${dirty ? `<span class="sp"></span><button class="tkbar__lnk" onclick="LeadManagerModule.tkDiscard()">Descartar cambios</button><button class="ll-btn" onclick="LeadManagerModule.tkSaveView()">Guardar como vista nueva</button>` : ''}</div>`;
+    return `<div class="tkbar"><button class="tkf__plus" title="Añadir filtro" aria-label="Añadir filtro" onclick="LeadManagerModule.tkAddMenu(event)">${I('<path d="M12 5v14M5 12h14"/>', 15)}</button>${left}${_tk.tree.items.length ? `<button class="tkbar__del" onclick="LeadManagerModule.tkClearAll()">Eliminar</button>` : ''}${dirty ? `<span class="sp"></span><button class="tkbar__lnk" onclick="LeadManagerModule.tkDiscard()">Descartar cambios</button><button class="ll-btn" onclick="LeadManagerModule.tkSaveView()">Guardar como vista nueva</button>` : ''}</div>`;
   }
   // «Aprobar todos» de la vista de tareas: los emails por aprobar que muestran la vista y los filtros actuales.
   function tkApproveAll() { taskApproveAll(_tkApply(_tkRows(_tkWantsDone()), _dayOf(new Date())).filter(r => r.kind === 'ap').map(r => r.apId)); }
   function tkMoreMenu(ev) {
-    _llPop(ev, _llMI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Columnas visibles', 'LeadManagerModule.tkColsMenuMore()')
+    _llPop(ev, (document.getElementById('lm-ap-all') ? _llMI('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 'Crear tarea', 'LeadManagerModule.tkCreate()') : '')
+      + _llMI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Columnas visibles', 'LeadManagerModule.tkColsMenuMore()')
       + _llMI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', 'Vista clásica (correcciones y prioridad)', 'LeadManagerModule.tkClassic(true)'), 290, 'right');
   }
   function tkColsMenuMore() { const b = document.getElementById('tk-more'); if (b) tkColsMenu({ currentTarget: b, stopPropagation() {} }); }
@@ -32625,7 +32626,7 @@ ${rhead}${foot}
       <div class="ll__bar"><label class="ll-search">${I('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 15)}<input id="tk-q" placeholder="Buscar una tarea…" value="${esc(_tk.q)}" autocomplete="off" oninput="LeadManagerModule.tkSearch(this.value)"></label>
         <button class="ll-btn${nF ? ' is-on' : ''}" onclick="LeadManagerModule.tkFiltToggle()">${I('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${nF ? ` <i class="ll-n">${nF}</i>` : ''}</button>${_tk.filtOpen ? _tkFilterBar() : '<span class="sp"></span>'}
         <button class="ll-ico" id="tk-more" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.tkMoreMenu(event)">${I('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>', 16)}</button>
-        <button class="${nAp ? 'll-ico' : 'll-btn'}" title="Crear tarea" aria-label="Crear tarea" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)}${nAp ? '' : ' Crear tarea'}</button>
+        ${nAp ? '' : `<button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>`}
         ${nAp ? `<button class="ll-btn tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>` : ''}
         <button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button></div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${rows.length ? 'No tienes ninguna tarea con este estado.' : '<b>No tienes tareas pendientes</b><br>Las tareas de tus secuencias y las que crees aparecerán aquí.'}</td></tr>`}</tbody></table></div>
