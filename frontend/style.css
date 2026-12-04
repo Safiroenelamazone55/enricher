@@ -12792,6 +12792,7 @@ textarea.cp-f__ta { resize: vertical; min-height: 44px; line-height: 1.4; }
 /* Una opción por fila (sin columnas) — usado en el menú "⋮" del Inbox; __grid
    sigue igual para los menús que la necesitan (ej. "Marcar resultado"). */
 .cp-mark-menu__list { display: flex; flex-direction: column; gap: 1px; }
+.cp-mark-menu > * { flex-shrink: 0; }
 .cp-mark-menu__b { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; background: none; border: none; font: inherit; font-size:12px; font-weight:500; color: var(--text-primary); padding: 6px 8px; border-radius: 0; cursor: pointer; line-height: 1.2; }
 .cp-mark-menu__b:hover { background: var(--surface-hover); }
 .cp-mark-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }

@@ -28902,8 +28902,11 @@ ${rhead}${foot}
     const t = (ev && (ev.currentTarget || ev.target)) || document.body;
     const r = t.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 340))}px`;
-    menu.style.top = `${r.top - 6}px`;
-    menu.style.transform = 'translateY(-100%)';
+    // Abre hacia arriba del botón; si no cabe, se sube desde el borde inferior y, si aun así es más alto que la pantalla, se desplaza por dentro
+    menu.style.maxHeight = `${window.innerHeight - 16}px`;
+    menu.style.overflowY = 'auto';
+    const h = menu.offsetHeight;
+    menu.style.top = `${h <= r.top - 14 ? r.top - 6 - h : Math.max(8, window.innerHeight - h - 8)}px`;
     setTimeout(() => document.addEventListener('click', function onDoc(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', onDoc); } }), 0);
   }
   function seqDoDataIssue(ev) {
