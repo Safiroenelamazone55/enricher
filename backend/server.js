@@ -6870,6 +6870,7 @@ app.get('/api/lm/sequences/:id/contacts', requireAuth, async (req, res) => {
              WHEN c3.disposition IN ${TERMINAL} THEN c3.disposition
              ELSE NULL END AS real_disposition,
         (c1.id IS NOT NULL) AS derivado,
+        EXISTS (SELECT 1 FROM activities a WHERE ${require('./services/metricas').DE_LA_SECUENCIA('a', 'cs')} AND ${require('./services/metricas').RESPUESTA('a')}) AS respondio,
         COALESCE(c3.id, c2.id, c1.id, k.id) AS chain_end_id,
         ce.nombre AS end_nombre, ce.apellido AS end_apellido, ce.cargo AS end_cargo, ce.email AS end_email, ce.disposition AS end_disposition
       FROM lm_contact_sequences cs
@@ -12694,9 +12695,14 @@ app.get('/api/lm/sequences/:id/performance', requireAuth, async (req, res) => {
     const launched = sq.estado !== 'draft';
     const titleOf = i => { const st = allSteps[i]; return st ? (st.titulo || st.accion || st.canal) : ''; };
     const nameOf = e => [e.nombre, e.apellido].filter(Boolean).join(' ');
-    const ultimas = sentM.filter(m => m.sent_at).sort((a, b) => new Date(b.sent_at) - new Date(a.sent_at)).slice(0, 15).map(m => {
-      const e = enr.find(x => x.contact_id === m.contact_id) || {}, k = idx.get(m.step_id);
-      return { contact_id: m.contact_id, prospecto: nameOf(e), empresa: e.empresa || '', paso: k != null ? k + 1 : null, paso_titulo: k != null ? titleOf(k) : '', at: m.sent_at, estado: m.estado };
+    // Últimas actividades: cualquier paso ejecutado (LinkedIn, llamada, WhatsApp, tarea…), no solo los emails que envía Nova
+    const hechas = new Map();
+    const anota = (cid, step, at, estado) => { if (!at || !inR(at)) return; const k = cid + ':' + step, v = hechas.get(k); if (!v || new Date(at) > new Date(v.at) || estado) hechas.set(k, { cid, step, at: estado || !v ? at : v.at < at ? at : v.at, estado: estado || (v && v.estado) || '' }); };
+    if (!sender) (hm.eventos || []).forEach(r => { const k = idx.get(r.step_id); if (k != null && (!canal || allSteps[k].canal === canal)) anota(r.contact_id, r.step_id, r.fecha); });
+    sentM.forEach(m => anota(m.contact_id, m.step_id, m.sent_at, m.estado));
+    const ultimas = [...hechas.values()].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 15).map(x => {
+      const e = enr.find(y => y.contact_id === x.cid) || {}, k = idx.get(x.step);
+      return { contact_id: x.cid, prospecto: nameOf(e), empresa: e.empresa || '', paso: k != null ? k + 1 : null, paso_titulo: k != null ? titleOf(k) : '', at: x.at, estado: x.estado };
     });
     const proximas = enr.filter(e => e.estado === 'activo' && e.next_action_at).sort((a, b) => new Date(a.next_action_at) - new Date(b.next_action_at)).slice(0, 15)
       .map(e => ({ contact_id: e.contact_id, prospecto: nameOf(e), empresa: e.empresa, paso: e.paso || 1, paso_titulo: titleOf((e.paso || 1) - 1), at: e.next_action_at }));
