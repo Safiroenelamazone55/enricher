@@ -45416,9 +45416,10 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   function ibEnvFilter(k, v) { _ibEnvF[k] = (_ibEnvF[k] === v ? '' : v); _ibPaint(); }
   function _ibEnvHtml() {
     if (_ibEnv === null) return '<div class="cp-empty2" style="padding:22px">Cargando envíos…</div>';
-    const okC = x => !_ibCli || Number(x.outbound_client_id) === _ibCli;
+    const cliSel = _ibCli || _gcli || 0;   // el filtro global «Viendo sólo…» también vale aquí
+    const okC = x => !cliSel || Number(x.outbound_client_id) === cliSel;
     const msgs = _ibEnv.msgs.filter(okC), wa = _ibEnv.wa.filter(okC);
-    const seqs = (_sequences || []).filter(s => !_ibCli || Number(s.outbound_client_id) === _ibCli);
+    const seqs = (_sequences || []).filter(s => !cliSel || Number(s.outbound_client_id) === cliSel);
     if (!msgs.length && !wa.length) return '<div class="cp-empty2" style="padding:22px">Sin envíos para mostrar.</div>';
     return _envHtml({ msgs, wa, F: _ibEnvF, fn: 'ibEnvFilter', tzs: '', seqOpts: seqs });
   }
