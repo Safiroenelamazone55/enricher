@@ -26086,7 +26086,7 @@ const LeadManagerModule = (() => {
     _llAi.loading = true;
     return apiFetch(`${API}/lm/ai-columns?scope_type=sequence&scope_id=${id}`).then(r => r.ok ? r.json() : { columnas: [], valores: {} }).then(d => {
       _llAi = { seq: id, cols: d.columnas || [], vals: d.valores || {}, loading: false };
-      if ((_llAi.cols || []).length && _section === 'sequence' && _activeSeq === id) { const vis = _llCols(); _llAi.cols.forEach(c => { const k = 'ai:' + c.id; if (!(_llSeenAi()[k])) { vis.add(k); _llSeenAi(k); } }); _llSaveCols(vis); _llRepaint(); }
+      if ((_llAi.cols || []).length && _section === 'sequence' && _activeSeq === id && !document.getElementById('lm-step-modal')) { const vis = _llCols(); _llAi.cols.forEach(c => { const k = 'ai:' + c.id; if (!(_llSeenAi()[k])) { vis.add(k); _llSeenAi(k); } }); _llSaveCols(vis); _llRepaint(); }
     }).catch(() => { _llAi = { seq: id, cols: [], vals: {}, loading: false }; });
   }
   function _llSeenAi(add) { let o = {}; try { o = JSON.parse(localStorage.getItem('lm_ll_seen_ai') || '{}') || {}; } catch (_) {} if (add) { o[add] = 1; try { localStorage.setItem('lm_ll_seen_ai', JSON.stringify(o)); } catch (_) {} } return o; }
@@ -26288,33 +26288,237 @@ const LeadManagerModule = (() => {
       }
     }
   }
-  function llVarNew() {
-    _llModal('Nueva columna', `<label class="ll-var-l">Nombre de la columna</label><input id="ll-var-n" class="form-input" maxlength="60" placeholder="Ej. recordError" oninput="document.getElementById('ll-var-s').textContent=LeadManagerModule.llVarToken(this.value)" onkeydown="if(event.key==='Enter')LeadManagerModule.llVarCreate()">
-      <p class="ll-var-h">En tus mensajes se escribe <code id="ll-var-s">{{nombre}}</code>. Después pulsa la celda de cada prospecto para poner su dato, o súbelos todos con un CSV.</p>`,
-      '<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.llVarCreate()">Crear columna</button>', 420);
+  // ── Una columna ES una variable: mismo nombre al crearla, en la tabla y dentro del mensaje ──
+  const _varTok = n => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  // Datos de ejemplo cuyo valor es su propio nombre: así cada nombre alternativo ({{domaine}}, {{puesto}}…) sabe qué dato de Nova es.
+  const _VAR_DEMO = { nombre: 'Nombre', apellido: 'Apellido', email: 'Email', email_personal: 'Email personal', telefono: 'Teléfono', movil: 'Móvil', cargo: 'Cargo', seniority: 'Seniority', departamento: 'Departamento', buyer_role: 'Buyer Role', contact_priority: 'Prioridad', linkedin: 'LinkedIn', ciudad: 'Ciudad', region: 'Región', pais: 'País', estado: 'Estado', fuente: 'Fuente', company_nombre: 'Nombre de la empresa', company_dominio: 'Dominio de la empresa', company_website: 'Web de la empresa', company_industria: 'Industria', company_tamano: 'Nº de empleados', company_ingresos: 'Ingresos', company_ciudad: 'Ciudad de la empresa', company_pais: 'País de la empresa', company_target_tier: 'Target tier', company_segmento: 'Segmento', company_linkedin: 'LinkedIn de la empresa' };
+  // Prospectos de la secuencia (si ya están cargados); fuera de una secuencia, todos los contactos.
+  function _varContactos(seqId) {
+    if (seqId && _activeSeq === seqId && Array.isArray(_seqContacts)) { const ids = new Set(_seqContacts.map(e => e.contact_id)); return (_contacts || []).filter(c => ids.has(c.id)); }
+    return _contacts || [];
+  }
+  let _vcCat = null;
+  function _varCatalogo(seqId) {
+    const key = String(seqId || 0);
+    if (_vcCat && _vcCat.key === key && Date.now() - _vcCat.t < 1500) return _vcCat.cat;
+    const cat = new Map(), base = _seqVarMap(_VAR_DEMO), byCo = _coByIdMap();
+    Object.keys(base).forEach(k => cat.set(k, { tipo: 'base', nombre: /^(full_?name|nombre_completo)$/.test(k) ? 'Nombre completo' : String(base[k] || k) }));
+    const pon = (clave, tipo, nombre, id) => {
+      const sl = _slugVar(clave); if (!sl) return;
+      [sl, ..._slugAliases(sl)].forEach(a => { if (_VAR_BASE.has(a)) return; const p = cat.get(a); if (a !== sl && p && p.tipo !== 'base') return; cat.set(a, { tipo, nombre: String(nombre || clave), id }); });
+    };
+    _varContactos(seqId).forEach(c => { const co = c.company_id && byCo.get(c.company_id); [co && co.raw, c.raw].forEach(raw => { if (raw && typeof raw === 'object') Object.keys(raw).forEach(n => pon(n, 'columna')); }); });
+    if (!seqId || _llAi.seq === seqId) (_llAi.cols || []).forEach(col => { pon(col.nombre, 'ia', col.nombre, col.id); if (col.clave) pon(col.clave, 'ia', col.nombre, col.id); });
+    ['company', 'contact'].forEach(ent => (_lmCustomFields[ent] || []).forEach(f => { if ((f.label || '').trim()) pon(f.label, 'campo'); }));
+    _vcCat = { key, t: Date.now(), cat };
+    return cat;
+  }
+  function _varInfo(name, seqId) { const cat = _varCatalogo(seqId); return cat.get(String(name).trim().toLowerCase().replace(/[\s-]+/g, '_')) || cat.get(_slugVar(name)) || null; }
+  // Cuántos prospectos de la secuencia tienen dato en esa variable (null = no se puede saber desde aquí).
+  function _varLlenos(name, seqId) {
+    if (!(seqId && _activeSeq === seqId && Array.isArray(_seqContacts))) return null;
+    const list = _varContactos(seqId); let n = 0;
+    if (!list.length) return null;
+    list.forEach(c => { const v = _seqRenderTpl('{{' + name + '}}', c); if (v && !v.startsWith('{{')) n++; });
+    return { n, total: list.length };
+  }
+  // Variables que usan unos textos: tanto {{nombre}} como las de las condiciones {% if nombre == 'X' %}.
+  function _msgVars(textos) {
+    const out = new Map();
+    const get = (n, donde) => { const k = _slugVar(n); if (!k) return null; let o = out.get(k); if (!o) out.set(k, o = { n: String(n).trim(), cond: false, vals: new Set(), donde: new Set() }); if (donde) o.donde.add(donde); return o; };
+    textos.forEach(([t, donde]) => {
+      String(t || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, n) => { get(n, donde); return m; });
+      String(t || '').replace(/\{%\s*(?:if|elsif|elseif)\s+([\w ]+?)\s*(?:(==|!=)\s*(['"])([\s\S]*?)\3\s*)?%\}/g, (m, n, op, q, val) => { const o = get(n, donde); if (o) { o.cond = true; if (op === '==') o.vals.add(val); } return m; });
+    });
+    return out;
+  }
+  function _stepTextos(st) {
+    let vs = st.variants; if (typeof vs === 'string') { try { vs = JSON.parse(vs); } catch (_) { vs = []; } }
+    const out = [st.asunto, st.plantilla];
+    (Array.isArray(vs) ? vs : []).forEach(v => { const r = _varResolve(v, st); out.push(r.asunto, r.cuerpo); });
+    return out.join('\n');
+  }
+  function _draftTexto() { const d = _stepDraft; if (!d) return ''; return (d.mode === 'off' ? d.variants.slice(0, 1) : d.variants).map(v => (v.asunto || '') + '\n' + (v.cuerpo || '')).join('\n'); }
+  // Dónde se usa cada variable en la secuencia (el paso abierto cuenta como está escrito ahora, aunque no se haya guardado).
+  function _usosActuales(seqId) {
+    const abierto = !!(document.getElementById('lm-step-modal') && _stepDraft && _stepDraft.seqId === seqId);
+    const arr = (seqId ? _seqSteps(seqId) : []).filter(st => !(abierto && st.id === _stepOpenId)).map(st => [_stepTextos(st), st.titulo || `${(_TOUCH[st.canal] || _TOUCH.email)[0]} · día ${st.dia}`]);
+    if (abierto) { _stepSyncDraft(); arr.push([_draftTexto(), ($('step-titulo')?.value || '').trim() || 'este paso']); }
+    return _msgVars(arr);
+  }
+  function _usoTxt(u) {
+    if (!u) return 'Todavía no se usa en ningún mensaje.';
+    const d = [...u.donde];
+    return `Se usa en ${esc(d.slice(0, 3).join(', '))}${d.length > 3 ? ` y ${d.length - 3} más` : ''}${u.cond ? ` · en una condición${u.vals.size ? ` (${esc([...u.vals].join(' · '))})` : ''}` : ''}.`;
+  }
+  const _varSeqActual = () => document.getElementById('lm-step-modal') ? (_stepDraft && _stepDraft.seqId) : (document.getElementById('tpl-cuerpo') ? null : (_section === 'sequence' ? _activeSeq : null));
+  function _varRefrescar() { _vcCat = null; if (window.__vcRepintar) window.__vcRepintar(); }
+  function _llVerCol(k) {
+    let v = null; try { v = JSON.parse(localStorage.getItem('lm_ll_cols') || 'null'); } catch (_) {}
+    const set = new Set(Array.isArray(v) ? v : _LL_DEF); set.add(k); try { localStorage.setItem('lm_ll_cols', JSON.stringify([...set])); } catch (_) {}
+  }
+  function _llIrACol(k) { setTimeout(() => { const b = [...document.querySelectorAll('.ll-th-var')].find(x => x.dataset.k === k); if (b) { b.scrollIntoView({ inline: 'center', block: 'nearest' }); b.classList.add('is-nueva'); setTimeout(() => b.classList.remove('is-nueva'), 2400); } }, 80); }
+  // Nombre de variable de una columna de la tabla ('' = no es una columna propia).
+  function _colVarName(c) {
+    if (c.k.startsWith('v:')) return c.k.slice(2);
+    if (c.k.startsWith('cv:')) return c.k.slice(3);
+    if (c.k.startsWith('ai:')) { const x = (_llAi.cols || []).find(y => 'ai:' + y.id === c.k); return x ? ((x.catalog_id && x.clave) || x.nombre) : ''; }
+    return '';
+  }
+  function _llTh(c) {
+    const n = _colVarName(c); if (!n) return esc(c.l);
+    const tok = _varTok(n), x = c.aicol ? (_llAi.cols || []).find(y => 'ai:' + y.id === c.k) : null;
+    const titulo = x ? x.nombre : n, igual = tok.toLowerCase() === titulo.toLowerCase();
+    return `<button type="button" class="ll-th-var" data-k="${esc(c.k)}" title="Esta columna es la variable {{${esc(tok)}}}" onclick="LeadManagerModule.llColInfo(event,this.dataset.k)">${c.aicol ? '<i>✨</i>' : ''}${igual ? '' : `<span>${esc(c.k.startsWith('cv:') ? c.l : titulo)}</span>`}<code class="nv-chip">{{${esc(tok)}}}</code></button>`;
+  }
+  function llColInfo(ev, k) {
+    const c = _llAllCols().find(x => x.k === k); if (!c) return;
+    const tok = _varTok(_colVarName(c)), u = _usosActuales(_activeSeq).get(_slugVar(tok)), f = _varLlenos(tok, _activeSeq);
+    const ai = c.aicol ? (_llAi.cols || []).find(x => 'ai:' + x.id === k) : null, kk = encodeURIComponent(k).replace(/'/g, '%27');
+    _llPop(ev, `<div class="nv-pop"><small>Esta columna es la variable</small><code class="nv-chip">{{${esc(tok)}}}</code>${f ? `<p><b>${f.n}</b> de ${f.total} prospectos con dato</p>` : ''}<p>${_usoTxt(u)}</p></div><div class="sed-pop__sep"></div>
+      ${_llMI('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'Copiar la variable', `LeadManagerModule.llVarCopy('${tok}')`)}
+      ${ai ? _llMI('<polygon points="6 4 20 12 6 20 6 4"/>', ai.modo === 'regla' ? 'Recalcular la columna' : 'Pedir a Claude que la complete', `LeadManagerModule.llAiRun('${k}')`) : ''}
+      ${_llMI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Ocultar columna', `LeadManagerModule.llColHide(decodeURIComponent('${kk}'))`)}`, 300);
+  }
+  function llColHide(k) { const set = _llCols(); set.delete(k); _llSaveCols(set); _llRepaint(); }
+  // Crear columna: la variable se asigna a la vista, y se ofrece lo que los mensajes ya usan y aún no tiene columna.
+  let _nv = null;
+  function llVarNew(o) {
+    o = o || {};
+    const seq = o.seq || _varSeqActual() || null;
+    _nv = { seq, ia: !!o.ia && !!seq, insertar: o.insertar || null, usos: _usosActuales(seq), prompt: '', tipo: 'texto', entidad: 'contacto', web: false, creando: false };
+    _vcCat = null;
+    const sin = [..._nv.usos.values()].filter(u => !_varInfo(u.n, seq));
+    _llModal('Nueva columna', `<div class="nv">
+      ${sin.length ? `<div class="nv-sin"><span>${sin.length === 1 ? 'Tus mensajes usan esta variable y todavía no tiene columna. Púlsala:' : 'Tus mensajes usan estas variables y todavía no tienen columna. Pulsa una:'}</span><div>${sin.map(u => `<button type="button" class="nv-chip is-miss" data-n="${esc(u.n)}" onclick="LeadManagerModule.nvElegir(this.dataset.n)">{{${esc(u.n)}}}</button>`).join('')}</div></div>` : ''}
+      <label class="ll-var-l" for="ll-var-n">Nombre de la columna</label>
+      <input id="ll-var-n" class="form-input" maxlength="60" autocomplete="off" placeholder="Ej. recordError" value="${esc(o.nombre || '')}" oninput="LeadManagerModule.nvPaint()" onkeydown="if(event.key==='Enter')LeadManagerModule.llVarCreate()">
+      <div id="nv-var"></div>
+      <div id="nv-mas">${seq ? `<label class="nv-sw"><input type="checkbox" ${_nv.ia ? 'checked' : ''} onchange="LeadManagerModule.nvIa(this.checked)"><i></i><span>Usar IA para rellenar esta columna</span></label>` : ''}<div id="nv-como"></div></div></div>`,
+      '<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--primary btn--sm" id="nv-ok" onclick="LeadManagerModule.llVarCreate()">Crear columna</button>', 500).classList.add('nv-bd');
+    _nvComo(); nvPaint();
     setTimeout(() => document.getElementById('ll-var-n')?.focus(), 30);
   }
-  const llVarToken = n => '{{' + (_slugVar(n) || 'nombre') + '}}';
+  function nvElegir(n) { const i = document.getElementById('ll-var-n'); if (!i) return; i.value = n; nvPaint(); i.focus(); }
+  function nvPaint() {
+    const box = document.getElementById('nv-var'), inp = document.getElementById('ll-var-n'), ok = document.getElementById('nv-ok'); if (!box || !inp || !_nv) return;
+    const nombre = inp.value.trim(), tok = _varTok(nombre), info = tok ? _varInfo(nombre, _nv.seq) : null, propio = tok && _VAR_BASE.has(_slugVar(nombre));
+    const existe = !!info && info.tipo !== 'base';
+    let h = `<div class="nv-var"><span>Variable asignada</span><code class="nv-chip${tok ? '' : ' is-vacio'}">{{${esc(tok || 'nombre')}}}</code>${tok ? `<button type="button" class="nv-copy" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button>` : ''}</div>`;
+    let btn = 'Crear columna';
+    if (propio) h += `<p class="nv-av is-err">Ese ya es un dato de Nova y se rellena solo. Usa otro nombre.</p>`;
+    else if (existe) { const f = _varLlenos(tok, _nv.seq); h += `<p class="nv-av is-ok">✓ La columna «${esc(info.nombre)}» ya existe y está conectada a esta variable${f ? ` · ${f.n} de ${f.total} con dato` : ''}. ${_usoTxt(_nv.usos.get(_slugVar(nombre)))}</p>`; btn = _nv.insertar ? 'Insertar en el mensaje' : 'Ver en la tabla'; }
+    else if (info) h += `<p class="nv-av">Hoy Nova la rellena sola con «${esc(info.nombre)}». Si creas la columna, mandará lo que escribas en ella.</p>`;
+    else if (tok) h += `<p class="nv-av">${_usoTxt(_nv.usos.get(_slugVar(nombre)))}</p>`;
+    box.innerHTML = h;
+    const mas = document.getElementById('nv-mas'); if (mas) mas.style.display = existe || propio ? 'none' : '';
+    if (ok && !_nv.creando) { ok.textContent = btn; ok.disabled = !tok || !!propio; }
+  }
+  function nvIa(v) { if (!_nv) return; _nv.ia = !!v; _nvComo(); }
+  function nvSet(k, v) { if (_nv) _nv[k] = v; }
+  function nvIns(v) { const t = document.getElementById('nv-prompt'); if (!t || !_nv) return; const a = t.selectionStart, b = t.selectionEnd; t.value = t.value.slice(0, a) + '{' + v + '}' + t.value.slice(b); _nv.prompt = t.value; t.focus(); t.setSelectionRange(a + v.length + 2, a + v.length + 2); }
+  function _nvComo() {
+    const el = document.getElementById('nv-como'); if (!el || !_nv) return;
+    if (!_nv.ia) { el.innerHTML = '<p class="ll-var-h">La rellenas tú: pulsando la celda de cada prospecto en la tabla, o subiendo un CSV con una columna que se llame igual.</p>'; return; }
+    const op = (arr, sel) => arr.map(([k, l]) => `<option value="${k}"${sel === k ? ' selected' : ''}>${l}</option>`).join('');
+    el.innerHTML = `<label class="ll-var-l" for="nv-prompt">¿Qué debe escribir la IA en cada fila?</label>
+      <textarea id="nv-prompt" class="form-input" rows="3" placeholder="Ej. ¿{empresa} ({website}) vende en línea? Responde Sí o No." oninput="LeadManagerModule.nvSet('prompt',this.value)">${esc(_nv.prompt)}</textarea>
+      <div class="nv-ins"><span>Datos del prospecto:</span>${['nombre_pila', 'empresa', 'dominio', 'website', 'cargo', 'industria', 'pais'].map(v => `<button type="button" onclick="LeadManagerModule.nvIns('${v}')">{${v}}</button>`).join('')}</div>
+      <div class="nv-2"><select class="form-input" aria-label="Tipo de respuesta" onchange="LeadManagerModule.nvSet('tipo',this.value)">${op([['texto', 'Respuesta: texto'], ['si_no', 'Respuesta: sí / no'], ['numero', 'Respuesta: número'], ['fecha', 'Respuesta: fecha'], ['url', 'Respuesta: enlace']], _nv.tipo)}</select><select class="form-input" aria-label="Una respuesta por" onchange="LeadManagerModule.nvSet('entidad',this.value)">${op([['contacto', 'Una por contacto'], ['empresa', 'Una por empresa']], _nv.entidad)}</select></div>
+      <label class="nv-chk"><input type="checkbox" ${_nv.web ? 'checked' : ''} onchange="LeadManagerModule.nvSet('web',this.checked)"> Debe buscar en la web</label>
+      <p class="ll-var-h">La completa Claude conectado a Nova, sin créditos. <a href="#" onclick="LeadManagerModule.llModalClose();LeadManagerModule.llAiCols();return false">Ver plantillas listas</a></p>`;
+  }
+  const llVarToken = n => '{{' + (_varTok(n) || 'nombre') + '}}';
+  function _nvCerrar(tok) {
+    const n = _nv; _varRefrescar(); llModalClose();
+    if (n && n.insertar) n.insertar(tok);
+    if (document.getElementById('lm-step-modal')) _stepVarsPaint(); else _llRepaint();   // con el editor de paso abierto no se repinta la pantalla: perdería lo escrito
+  }
   async function llVarCreate() {
-    const label = (document.getElementById('ll-var-n')?.value || '').trim(); if (!_slugVar(label)) { showBanner('Ponle un nombre a la columna', 'error'); return; }
-    const slug = _slugVar(label);
-    if (_VAR_BASE.has(slug)) { showBanner(`{{${slug}}} ya es un dato de Nova. Usa otro nombre.`, 'error'); return; }
-    const todos = [...(_lmCustomFields.contact || []), ...(_lmCustomFields.company || [])];
-    let nombre = (todos.find(f => (f.label || '').trim() && _slugVar(f.label) === slug) || {}).label || '';
+    if (!_nv || _nv.creando) return;
+    const label = (document.getElementById('ll-var-n')?.value || '').trim(), slug = _slugVar(label), tok = _varTok(label);
+    if (!slug) { showBanner('Ponle un nombre a la columna', 'error'); return; }
+    if (_VAR_BASE.has(slug)) return;
+    const info = _varInfo(label, _nv.seq);
+    if (info && info.tipo !== 'base') {
+      const col = _llAllCols().find(c => { const n = _colVarName(c); return n && (_slugVar(n) === slug || (c.aicol && c.k === 'ai:' + info.id)); });
+      if (col) _llVerCol(col.k);
+      const insertaba = !!_nv.insertar; _nvCerrar(tok);
+      if (!insertaba && col) _llIrACol(col.k);
+      return;
+    }
+    const ok = document.getElementById('nv-ok');
+    if (_nv.ia && !_nv.prompt.trim()) { showBanner('Escribe qué debe poner la IA en cada fila', 'info'); document.getElementById('nv-prompt')?.focus(); return; }
+    _nv.creando = true; if (ok) { ok.disabled = true; ok.textContent = 'Creando…'; }
     try {
-      if (!nombre) {
+      let key;
+      if (_nv.ia) {
+        const r = await apiFetch(`${API}/lm/ai-columns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre: label, prompt: _nv.prompt.trim(), tipo: _nv.tipo, entidad: _nv.entidad, web: !!_nv.web, scope_type: 'sequence', scope_id: _nv.seq }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'No se pudo crear la columna');
+        key = 'ai:' + ((d.columna || {}).id); _llSeenAi(key); _llVerCol(key); await _llAiLoad(_nv.seq, true);
+      } else {
         const libre = LM_CUSTOM_KEYS.find(k => !(_lmCustomFields.contact || []).some(f => f.field_key === k && ((f.label || '').trim() || f.n)));
         if (!libre) throw new Error('Ya usaste los 10 campos personalizados de contacto. Libera uno en Configuración, o sube la columna con un CSV (no tiene límite).');
         const r = await apiFetch(`${API}/lm/custom-fields`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entity: 'contact', field_key: libre, label }) });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo crear la columna');
         const rr = await apiFetch(`${API}/lm/custom-fields`); if (rr.ok) { const j = await rr.json(); _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; }
-        nombre = label;
+        key = 'v:' + label; _llVerCol(key);
       }
-      const set = _llCols(); set.add('v:' + nombre); _llSaveCols(set); llModalClose(); _llRepaint();
-      showBanner(`✓ Columna «${esc(nombre)}» lista. En el mensaje: {{${slug}}}`, 'success');
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+      const ia = _nv.ia, insertaba = !!_nv.insertar; _nvCerrar(tok);
+      if (!insertaba) _llIrACol(key);
+      showBanner(`✓ Columna creada y conectada a la variable {{${tok}}}${ia ? '. Falta que la IA la complete.' : ''}`, 'success');
+    } catch (e) { _nv.creando = false; showBanner('Error: ' + e.message, 'error'); nvPaint(); }
   }
   function llVarCopy(slug) { navigator.clipboard.writeText('{{' + slug + '}}').then(() => showBanner(`Copiado {{${slug}}}`, 'success')).catch(() => showBanner(`{{${slug}}}`, 'info')); }
+  // Selector «Añadir variable» de los editores: buscador, tus columnas primero y «Crear variable» sin salir del mensaje.
+  let _vp = null;
+  function _vpItems(seqId) {
+    const tus = new Map();
+    _varCatalogo(seqId).forEach(v => { if (v.tipo !== 'base' && _slugVar(v.nombre) && !tus.has(_slugVar(v.nombre))) tus.set(_slugVar(v.nombre), { g: 'tus', tok: _varTok(v.nombre), label: v.nombre, ia: v.tipo === 'ia' }); });
+    return [...tus.values()].sort((a, b) => a.label.localeCompare(b.label)).concat(_VAR_GROUPS.flatMap(([g, arr]) => arr.map(([tok, label]) => ({ g: g === 'Empresa' ? 'empresa' : 'contacto', tok, label }))));
+  }
+  const _vpNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  function _vpFiltrados() { const q = _vpNorm(_vp.q).trim(); return _vp.items.filter(i => (_vp.tab === 'todo' || i.g === _vp.tab) && (!q || _vpNorm(i.label + ' ' + i.tok).includes(q))); }
+  function _vpLista() {
+    const list = _vpFiltrados(), q = _vp.q.trim();
+    if (!list.length) return `<div class="vp-no"><span>{ }</span><p>${q ? `No hay ninguna variable para «${esc(q)}»` : 'Todavía no tienes columnas propias.'}</p><button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.vpCrear()">+ ${q ? `Crear la variable «${esc(q)}»` : 'Crear variable'}</button></div>`;
+    const G = { tus: 'Tus columnas', contacto: 'Contacto', empresa: 'Empresa' }; let g = '';
+    return list.map(i => `${i.g !== g ? `<div class="vp-g">${G[g = i.g]}</div>` : ''}<button type="button" class="vp-it" data-t="${esc(i.tok)}" onclick="LeadManagerModule.vpPon(this.dataset.t)"><span>${i.ia ? '✨ ' : ''}${esc(i.label)}</span><code>{{${esc(i.tok)}}}</code></button>`).join('');
+  }
+  function varPick(ev, fn) {
+    const seq = _varSeqActual(); _vcCat = null;
+    _vp = { fn, seq, tab: 'todo', q: '', items: _vpItems(seq), el: ev.currentTarget };
+    const m = _llPop(ev, `<div class="vp"><div class="vp-tabs">${[['todo', 'Todo'], ['tus', 'Tus columnas'], ['contacto', 'Contacto'], ['empresa', 'Empresa']].map(([k, l]) => `<button type="button" data-t="${k}" class="${k === 'todo' ? 'on' : ''}" onclick="LeadManagerModule.vpTab(this.dataset.t)">${l}</button>`).join('')}</div><input id="vp-q" class="form-input" placeholder="Buscar…" autocomplete="off" oninput="LeadManagerModule.vpQ(this.value)" onkeydown="LeadManagerModule.vpKey(event)"><div id="vp-l" class="vp-l">${_vpLista()}</div><button type="button" class="vp-new" onclick="LeadManagerModule.vpCrear()">+ Crear variable</button></div>`, 360);
+    const r = _vp.el.getBoundingClientRect(); if (r.bottom + 6 + m.offsetHeight > window.innerHeight - 8) m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px';
+    setTimeout(() => document.getElementById('vp-q')?.focus(), 20);
+  }
+  function _vpPaint() { const l = document.getElementById('vp-l'); if (l && _vp) { l.innerHTML = _vpLista(); l.scrollTop = 0; } }
+  function vpQ(v) { if (_vp) { _vp.q = v; _vpPaint(); } }
+  function vpTab(t) { if (!_vp) return; _vp.tab = t; document.querySelectorAll('.vp-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); _vpPaint(); document.getElementById('vp-q')?.focus(); }
+  function vpKey(e) { if (e.key !== 'Enter' || !_vp) return; e.preventDefault(); const x = _vpFiltrados()[0]; if (x) vpPon(x.tok); else vpCrear(); }
+  const _vpInsertar = (fn, tok) => ({ seqInsertVar, tplInsertVar, tplInsertVarAsunto })[fn](tok);
+  function vpPon(tok) { if (!_vp) return; document.getElementById('sed-pop')?.remove(); _vpInsertar(_vp.fn, tok); }
+  function vpCrear() { if (!_vp) return; const { fn, seq, q } = _vp; document.getElementById('sed-pop')?.remove(); llVarNew({ nombre: q.trim(), seq, insertar: tok => _vpInsertar(fn, tok) }); }
+  // Bajo el mensaje: cada variable que usa, de dónde sale y cuántos prospectos la tienen.
+  let _vuT = null;
+  function _stepVarsSoon() { clearTimeout(_vuT); _vuT = setTimeout(_stepVarsPaint, 250); }
+  function _stepVarsPaint() {
+    const box = document.getElementById('step-vars-uso'); if (!box || !_stepDraft) return;
+    _stepSyncDraft();
+    const seq = _stepDraft.seqId, texto = _draftTexto(), orden = u => { const i = _varInfo(u.n, seq); return !i ? 0 : i.tipo !== 'base' ? 1 : 2; };
+    const vars = [..._msgVars([[texto, '']]).values()].sort((a, b) => orden(a) - orden(b));   // primero lo que falta, luego tus columnas
+    const ifs = (texto.match(/\{%\s*if\b/g) || []).length, ends = (texto.match(/\{%\s*endif\s*%\}/g) || []).length;
+    if (!vars.length && ifs === ends) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="vu"><div class="vu-h">Variables de este mensaje <i>${vars.length}</i></div><div class="vu-l">${vars.map(u => {
+      const info = _varInfo(u.n, seq), f = info ? _varLlenos(u.n, seq) : null;
+      const origen = !info ? '<b class="vu-no">Sin columna todavía</b>' : info.tipo === 'base' ? `Dato de Nova · ${esc(info.nombre)}` : info.tipo === 'ia' ? `✨ Columna de IA «${esc(info.nombre)}»` : `Conectada a tu columna «${esc(info.nombre)}»`;
+      const cond = u.cond ? `<small>Va en una condición: según su valor${u.vals.size ? ` (${esc([...u.vals].join(' · '))})` : ''} sale un texto u otro.${f && !f.n ? ' Hoy está vacía en todos, así que ese bloque no sale.' : ''}</small>` : '';
+      const der = !info ? `<button type="button" class="btn btn--primary btn--sm" data-n="${esc(u.n)}" onclick="LeadManagerModule.vuCrear(this.dataset.n)">Crear columna</button>` : f ? `<em class="${f.n === f.total ? 'is-ok' : 'is-warn'}">${f.n} de ${f.total} con dato</em>` : '';
+      return `<div class="vu-r"><code class="nv-chip${info ? '' : ' is-miss'}">{{${esc(u.n)}}}</code><div class="vu-t"><span>${origen}</span>${cond}</div>${der}</div>`;
+    }).join('')}${ifs !== ends ? `<div class="vu-r"><div class="vu-t"><span class="vu-no">Hay ${ifs} «{% if %}» y ${ends} «{% endif %}»: cada condición que abres debe cerrarse.</span></div></div>` : ''}</div></div>`;
+    if (window.__vcRepintar) window.__vcRepintar();
+  }
+  function vuCrear(n) { llVarNew({ nombre: n, seq: _stepDraft && _stepDraft.seqId }); }
   function llVarEdit(btn, cid) {
     const k = btn.dataset.k, c = (_contacts || []).find(x => x.id === cid); if (!c) return;
     const cf = _lmActiveCustomFields('contact').find(f => f.label === k);
@@ -26370,7 +26574,7 @@ const LeadManagerModule = (() => {
       ${nSel ? `<div class="ll-selbar"><b>${nSel} seleccionado${nSel === 1 ? '' : 's'}</b>${!isE && fRows.length > nSel ? `<button class="is-link" onclick="LeadManagerModule.llSelAll()">Seleccionar los ${fRows.length}</button>` : ''}<button onclick="LeadManagerModule.llBulk('pause')">Pausar</button><button onclick="LeadManagerModule.llBulk('resume')">Reanudar</button><button onclick="LeadManagerModule.llBulk('verify')">Verificar emails</button><button class="is-red" onclick="LeadManagerModule.llBulk('remove')">Quitar de la secuencia</button><span class="sp"></span><button title="Quitar la selección" onclick="LeadManagerModule.llSelClear()">✕</button></div>` : ''}
       ${isE ? _llCoTable(view, loading, cols) : `      <div class="ll__tbl"><table class="ll-t"><thead><tr>
         <th class="ll-ck"><input type="checkbox" ${allSel ? 'checked' : ''} onchange="LeadManagerModule.llSelPage(this.checked)"></th>
-        ${cols.map(c => `<th>${esc(c.l)}${c.k.startsWith('v:') ? `<button type="button" class="ll-var-tk" title="Copiar {{${_slugVar(c.k.slice(2))}}} para usarla en un mensaje" onclick="event.stopPropagation();LeadManagerModule.llVarCopy('${_slugVar(c.k.slice(2))}')">{ }</button>` : ''}${c.aicol ? `<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : ''}</th>`).join('')}
+        ${cols.map(c => `<th>${_llTh(c)}${c.aicol ?`<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : ''}</th>`).join('')}
         <th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead>
         <tbody>${loading ? `<tr><td colspan="${cols.length + 2}" class="ll-empty">Cargando prospectos…</td></tr>` : view.length ? view.map(r => `<tr onclick="LeadManagerModule.openContactPage(${r.cid})"><td class="ll-ck" onclick="event.stopPropagation()"><input type="checkbox" ${_llSel.has(r.cid) ? 'checked' : ''} onchange="LeadManagerModule.llSelToggle(${r.cid},this.checked)"></td>${cols.map(c => `<td>${_llCell(c.k, r)}</td>`).join('')}<td></td></tr>`).join('') : `<tr><td colspan="${cols.length + 2}" class="ll-empty">${rows.length ? 'Ningún prospecto coincide con la búsqueda o los filtros.' : `<b>Aún no hay prospectos</b><br>Pulsa «Añadir prospectos» para importar un CSV, pegar emails o elegirlos de tu CRM.`}</td></tr>`}</tbody></table></div>`}
       <div class="ll__foot"><span><b>${all.length ? _llPage * _LL_PAGE + 1 : 0} - ${Math.min((_llPage + 1) * _LL_PAGE, all.length)}</b> de ${all.length}${(isE ? all.length !== emp.length : all.length !== rows.length) ? ` (${isE ? emp.length : rows.length} en total)` : ''}</span><span class="sp"></span><button ${_llPage <= 0 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(-1)">‹</button><button ${_llPage >= pages - 1 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(1)">›</button></div>
@@ -26571,7 +26775,7 @@ const LeadManagerModule = (() => {
     const vis = _llCols(), hid = _llAllOrdered().filter(c => !vis.has(c.k)), sid = _activeSeq;
     const quick = [['company_context', 'Contexto de la empresa'], ['clean_company_name', 'Limpiar el nombre de la empresa'], ['icebreaker_company', 'Rompehielos desde la descripción de la empresa'], ['extract_city', 'Extraer la ciudad de la dirección'], ['latest_news', 'Encontrar las últimas noticias de la empresa']];
     _llPop(ev, `${_llMI('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 'Crear columna (la rellenas tú)', 'LeadManagerModule.llVarNew()')}
-      ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Crear columna de IA', 'LeadManagerModule.llAiCols(true)')}
+      ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Crear columna de IA', 'LeadManagerModule.llVarNew({ia:true})')}
       <div class="sed-pop__g">PLANTILLAS DE COLUMNA DE IA</div>
       ${quick.map(([k, l]) => `<button class="sed-pop__i" onclick="document.getElementById('sed-pop')?.remove();LeadManagerModule.llAiQuick('${k}')">${esc(l)}</button>`).join('')}
       <button class="sed-pop__i" style="font-weight:600" onclick="document.getElementById('sed-pop')?.remove();LeadManagerModule.llAiCols()">Explorar todas las plantillas</button>
@@ -30649,12 +30853,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     } catch (err) { showBanner('Error: ' + err.message, 'error'); }
   }
   // ── Panel de ejecución de tarea (task flow estilo Outreach) ──
-  function _seqRenderTpl(tpl, s, mark) {
-    s = s || {};
+  // Datos básicos de un prospecto, con todos los nombres con los que se pueden escribir.
+  function _seqVarMap(s) {
     const full = [s.nombre, s.apellido].filter(Boolean).join(' ');
     const empresa = s.company_nombre || s.empresa_nombre || '';
     const dom = s.company_dominio || s.company_domain || String(s.company_website || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').split(/[\/?#\s]/)[0].toLowerCase();
-    const MAP = {
+    return {
       first_name: s.nombre, firstname: s.nombre, name: s.nombre, nombre: s.nombre, first: s.nombre,
       last_name: s.apellido, lastname: s.apellido, apellido: s.apellido, last: s.apellido, surname: s.apellido,
       full_name: full, fullname: full, nombre_completo: full,
@@ -30679,7 +30883,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       company_size: s.company_tamano, company_tamano: s.company_tamano, company_revenue: s.company_ingresos, company_ingresos: s.company_ingresos,
       company_city: s.company_ciudad, company_country: s.company_pais, company_target_tier: s.company_target_tier,
       company_segmento: s.company_segmento, company_segment: s.company_segmento, segmento: s.company_segmento, icp: s.company_segmento,
+      company_linkedin: s.company_linkedin,
     };
+  }
+  function _seqRenderTpl(tpl, s, mark) {
+    s = s || {};
+    const MAP = _seqVarMap(s);
     // Igual que el motor: los datos básicos mandan; en los demás nombres, tu columna propia gana al dato automático.
     const CM = _customVarMap(s), UV = _userVars(s);
     const busca = n => {
@@ -30756,19 +30965,6 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       _slugAliases(slug).forEach(a => { if (!(a in out)) out[a] = v; });
     }));
     return out;
-  }
-  function _customVarGroups() {
-    const g = [];
-    [['company', 'Empresa'], ['contact', 'Contacto']].forEach(([ent, lbl]) => {
-      const items = (_lmCustomFields[ent] || []).filter(f => (f.label || '').trim()).map(f => [_slugVar(f.label), f.label + ' (' + lbl + ')']);
-      if (items.length) g.push(['Campos personalizados · ' + lbl, items]);
-    });
-    const ids = new Set((Array.isArray(_seqContacts) ? _seqContacts : []).map(e => e.contact_id)), cols = new Map();
-    (_contacts || []).forEach(c => { if (ids.has(c.id) && c.raw && typeof c.raw === 'object') Object.keys(c.raw).forEach(n => { const sl = _slugVar(n); if (sl) cols.set(sl, n); }); });
-    (_llAi.cols || []).forEach(col => { const sl = _slugVar(col.nombre); if (sl) cols.set(sl, col.nombre); });
-    g.forEach(([, items]) => items.forEach(([sl]) => cols.delete(sl)));
-    if (cols.size) g.push(['Columnas de tus prospectos', [...cols].slice(0, 60)]);
-    return g;
   }
   async function seqTaskOpenG(seqId, cid) { await seqTaskOpen(seqId, cid, true); }
   // Desde la lista de Contactos: si el contacto tiene una tarea que toca YA (vencida o de hoy) o un email por aprobar, se abre como «Hacer tarea»
@@ -41820,7 +42016,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     _stepOpenSeq = seqId; _stepOpenId = stepId || null;
     _stepReplyTo = stepId ? ((_steps.find(x => x.id === stepId) || {}).reply_to_step_id || null) : null;
     setTimeout(() => _stepReplyPickRender(), 0);
-    if (_activeSeq === seqId && !Array.isArray(_seqContacts)) _seqLoadContacts(seqId);
+    // las variables del mensaje se comprueban contra los prospectos y las columnas de IA: al llegar, se repinta
+    setTimeout(() => Promise.all([_activeSeq === seqId && !Array.isArray(_seqContacts) ? _seqLoadContacts(seqId) : null, _llAiLoad(seqId)]).then(() => { _vcCat = null; _stepVarsPaint(); }).catch(() => {}), 0);
     const st = stepId ? _steps.find(x => x.id === stepId) : null;
     _stepFocusTa = 'step-var-0';
     _stepDraft = {
@@ -42054,9 +42251,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     }
     el.innerHTML = isCmt
       ? `${modeSel}${_liRoleHtml(_stepDraft.seqId)}${varsHtml}${_stepContentOptsHtml(false)}<span class="step-vars__hint">Esto <b>no se envía</b>: es lo que le pides a la IA. Al hacer la tarea pegas la publicación de LinkedIn, la IA redacta el comentario con esta instrucción, lo copias y lo pegas tú en LinkedIn.<br>Escribe aquí <b>por qué</b> comentas, no de qué tema: el comentario siempre sale de una línea, en tono humano y encajando con lo que sea el post — eso ya está garantizado. Fijar un tema aquí hace que desencaje cuando el post va de otra cosa.</span>`
-      : `${modeSel}${langInfo}${fieldSel}${varsHtml}${_varSelectHtml('seqInsertVar')}${addBtn}<span class="step-vars__hint">Las variables ({{first_name}}…) se reemplazan al hacer la tarea.${single ? '' : ' Cada variante toma su plantilla por segmento y se actualiza sola al editarla. Si escribes texto propio, se desvincula.'}</span>`;
+      : `${modeSel}${langInfo}${fieldSel}${varsHtml}${_varSelectHtml('seqInsertVar')}${addBtn}<div id="step-vars-uso"></div>${single ? '' : '<span class="step-vars__hint">Cada variante toma su plantilla por segmento y se actualiza sola al editarla. Si escribes texto propio, se desvincula.</span>'}`;
     // El selector de plantilla de arriba solo aplica a "un solo mensaje"; en A/B o segmento cada variante usa el suyo.
     const topTpl = document.getElementById('step-tpl-top'); if (topTpl) topTpl.style.display = single ? '' : 'none';
+    el.oninput = _stepVarsSoon;
+    _stepVarsPaint();
   }
   const _IDIOMAS_UI = ['Español', 'Inglés', 'Francés', 'Alemán', 'Italiano', 'Portugués', 'Neerlandés', 'Árabe', 'Sueco', 'Noruego', 'Danés', 'Finés', 'Polaco', 'Checo', 'Rumano', 'Griego', 'Turco', 'Ruso', 'Ucraniano', 'Chino', 'Japonés', 'Coreano', 'Hebreo', 'Hindi', 'Indonesio', 'Filipino'];
   // Idiomas de los contactos de la secuencia del paso abierto (con cuántos hay de cada uno), si ya están cargados.
@@ -42252,6 +42451,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const e = ta.selectionEnd == null ? ta.value.length : ta.selectionEnd;
     ta.value = ta.value.slice(0, s) + ins + ta.value.slice(e);
     ta.focus(); const pos = s + ins.length; ta.setSelectionRange(pos, pos);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
   }
   async function saveStep(seqId, stepId) {
     _stepSyncDraft();
@@ -42522,9 +42722,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     ['Contacto', [['first_name', 'Nombre'], ['last_name', 'Apellido'], ['full_name', 'Nombre completo'], ['email', 'Email'], ['personal_email', 'Email personal'], ['phone', 'Teléfono'], ['mobile', 'Móvil'], ['title', 'Cargo'], ['seniority', 'Seniority'], ['department', 'Departamento'], ['buyer_role', 'Buyer Role'], ['contact_priority', 'Contact Priority'], ['linkedin', 'LinkedIn'], ['city', 'Ciudad'], ['region', 'Región'], ['country', 'País'], ['stage', 'Estado'], ['source', 'Fuente']]],
     ['Empresa', [['company', 'Nombre empresa'], ['company_domain', 'Dominio'], ['company_website', 'Website'], ['company_industry', 'Industria'], ['company_size', 'Nº empleados'], ['company_revenue', 'Ingresos'], ['company_city', 'Ciudad'], ['company_country', 'País'], ['company_target_tier', 'Target Tier / Focus'], ['company_segmento', 'Segmento / ICP']]],
   ];
-  window.__lmVarList = () => _VAR_GROUPS.concat(_customVarGroups()).flatMap(g => g[1]); // lista de variables para el autocompletado de varchips.js
+  // Para varchips.js: lista del autocompletado y si una variable está conectada a algún dato.
+  window.__lmVarList = () => _vpItems(_varSeqActual()).map(i => [i.tok, i.label]);
+  window.__lmVarKnown = (name, el) => { try { if (!(_contacts || []).length) return true; const paso = el && el.closest && el.closest('#lm-step-modal'); return !!_varInfo(name, paso && _stepDraft ? _stepDraft.seqId : null); } catch (e) { return true; } };
   function _varSelectHtml(fn) {
-    return `<div class="step-vars"><span class="step-vars__l">Insertar variable</span><select class="step-varsel" onchange="LeadManagerModule.${fn}(this.value); this.selectedIndex=0;"><option value="">＋ Elegir campo…</option>${_VAR_GROUPS.concat(_customVarGroups()).map(g => `<optgroup label="${g[0]}">${g[1].map(v => `<option value="${v[0]}">${v[1]}  ·  {{${v[0]}}}</option>`).join('')}</optgroup>`).join('')}</select></div>`;
+    return `<div class="step-vars"><button type="button" class="vp-btn" onclick="LeadManagerModule.varPick(event,'${fn}')"><b>{ }</b> Añadir variable</button></div>`;
   }
 
   function _ico(k) {
@@ -46710,7 +46912,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,

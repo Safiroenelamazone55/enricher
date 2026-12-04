@@ -255,8 +255,8 @@ const SignalsModule = (() => {
   let _cc = null;   // { seq, cb, view, sel, q, cat, cols, params, custom, cf, ocupado }
   const CATS_COL = [['limpiar', 'Limpiar'], ['redaccion', 'Redactar textos publicitarios'], ['crm', 'CRM'], ['extraer', 'Extraer'], ['investigar', 'Investigación'], ['segmentar', 'Segmento']];
   const VAR_TXT = { nombre: 'nombre completo', nombre_pila: 'nombre', apellido: 'apellido', cargo: 'cargo', empresa: 'empresa', dominio: 'dominio', website: 'web', industria: 'industria', descripcion: 'descripción', tamano: 'tamaño', pais: 'país', ciudad: 'ciudad', linkedin: 'LinkedIn', perfil: 'texto del perfil', email: 'email', direccion: 'dirección' };
-  async function openColumns(seqId, cb, modo) {
-    _cc = { seq: seqId, cb, view: 'col', sel: '', q: '', cat: null, cols: [], params: {}, custom: modo === 'custom', cf: { nombre: '', prompt: '', tipo: 'texto', entidad: 'contacto', web: false }, ocupado: '' };
+  async function openColumns(seqId, cb) {
+    _cc = { seq: seqId, cb, view: 'col', sel: '', q: '', cat: null, cols: [], params: {}, ocupado: '' };
     _modal('Plantillas de columna de IA', '<div class="sg-empty">Cargando…</div>', '', 1120).classList.add('sg-xlw');
     try { const [cat, d] = await Promise.all([_j('/lm/ai-columns/catalog'), _j('/lm/ai-columns?scope_type=sequence&scope_id=' + seqId)]); _cc.cat = cat; _cc.cols = d.columnas || []; _cc.sel = cat.recomendadas[0]; _ccPaint(); } catch (e) { cerrar(); _toast(e.message, 'error'); }
   }
@@ -287,6 +287,7 @@ const SignalsModule = (() => {
     if (!fl) {
       const ins = _ccTieneS(o.id), reg = o.modo === 'regla';
       return `<div class="sg-dh"><h3>${_e(o.nombre)}</h3><span class="sg-cr" title="Las columnas de IA de Nova no gastan créditos">Sin créditos</span></div><p class="sg-dd">${_e(o.descripcion)}</p>
+        <div class="sg-var"><span>En tus mensajes es la variable</span><code class="nv-chip">{{${_e(o.id)}}}</code></div>
         <div class="sg-meta"><div><small>Creado por</small><span class="sg-mc"><i class="sg-av">N</i>Nova</span></div><div><small>${reg ? 'Cómo se calcula' : 'Quién la completa'}</small>${quien(!reg)}${o.web ? '<span class="sg-mc sg-mc--web">🌐 Busca en la web</span>' : ''}</div></div>
         ${(o.variables || []).length ? `<small class="sg-sm">Esta columna utilizará las variables</small><div class="sg-vcs">${_varChips(o.variables)}</div>` : ''}
         ${(o.depende_de || []).length ? `<div class="sg-dep">🔗 Necesita antes: ${(o.depende_de || []).map(d => _e(((_cc.cat.columnas || []).find(x => x.id === d) || { nombre: d }).nombre)).join(', ')} (se añade sola si falta).</div>` : ''}
@@ -305,28 +306,17 @@ const SignalsModule = (() => {
   function _ccPrompt() {
     const o = _ccSelObj(); if (!o) return '';
     const txt = x => x.modo === 'regla' ? `Regla de Nova (sin IA): ${x.descripcion || 'se calcula con reglas fijas'}.` : x.prompt;
-    if (_cc.view !== 'flujo') return `<div class="sg-pt">Prompt</div><div class="sg-pb">${o.modo === 'regla' ? _e(`Regla de Nova, sin IA. ${o.descripcion}`) : _e(o.prompt)}</div>${o.modo === 'ia' ? '<p class="sg-ph">Claude lo ejecuta fila por fila. Puedes cambiar el prompt creando una columna personalizada.</p>' : ''}`;
+    if (_cc.view !== 'flujo') return `<div class="sg-pt">Prompt</div><div class="sg-pb">${o.modo === 'regla' ? _e(`Regla de Nova, sin IA. ${o.descripcion}`) : _e(o.prompt)}</div>${o.modo === 'ia' ? '<p class="sg-ph">Claude lo ejecuta fila por fila. Para escribir tu propia instrucción usa «Crear desde cero».</p>' : ''}`;
     return `<div class="sg-pt">Prompt de cada columna</div>${o.columnas.map((k, i) => `<details class="sg-pd"${i === 0 ? ' open' : ''}><summary>${(k.depende_de || []).length ? '🔗 ' : ''}${_e(k.nombre)} <small>${_e(k.id)}</small></summary><div class="sg-pb">${_e(k.modo === 'regla' ? 'Regla de Nova, sin IA: se calcula al instante.' : k.prompt)}</div></details>`).join('')}`;
-  }
-  function _ccCustom() {
-    const f = _cc.cf, V = ['nombre_pila', 'apellido', 'cargo', 'empresa', 'dominio', 'website', 'industria', 'descripcion', 'pais', 'ciudad', 'linkedin'];
-    return `<div class="sg-cust"><h3>Nueva columna de IA</h3><p class="sg-dd">Escribe qué quieres saber de cada prospecto. Claude la completa fila por fila.</p>
-      <label class="ll-f"><span>Nombre de la columna</span><input value="${_e(f.nombre)}" placeholder="¿Recibió financiación este mes?" oninput="SignalsModule.ccF('nombre',this.value)"></label>
-      <label class="ll-f"><span>Instrucción (prompt)</span><textarea id="sg-cprompt" rows="6" placeholder="¿{empresa} ({website}) anunció financiación en los últimos 30 días? Responde Sí o No." oninput="SignalsModule.ccF('prompt',this.value)">${_e(f.prompt)}</textarea></label>
-      <div class="sg-vcs"><small>Insertar variable:</small>${V.map(v => `<button type="button" class="sg-vc sg-vc--btn" onclick="SignalsModule.ccIns('${v}')">{${v}}</button>`).join('')}</div>
-      <div class="sg-two2"><label class="ll-f"><span>Tipo de respuesta</span><select onchange="SignalsModule.ccF('tipo',this.value)">${[['texto', 'Texto'], ['si_no', 'Sí / No'], ['numero', 'Número'], ['fecha', 'Fecha'], ['url', 'Enlace']].map(([k, l]) => `<option value="${k}"${f.tipo === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="ll-f"><span>Una respuesta por</span><select onchange="SignalsModule.ccF('entidad',this.value)"><option value="contacto"${f.entidad === 'contacto' ? ' selected' : ''}>Contacto</option><option value="empresa"${f.entidad === 'empresa' ? ' selected' : ''}>Empresa</option></select></label></div>
-      <label class="sg-chk"><input type="checkbox" ${f.web ? 'checked' : ''} onchange="SignalsModule.ccF('web',this.checked)"> Claude debe buscar en la web para responder</label>
-      <div class="sg-fb"><button class="btn btn--ghost btn--sm" onclick="SignalsModule.ccCustom(false)">Volver a las plantillas</button><button class="btn btn--primary btn--sm" onclick="SignalsModule.ccCrear()">Crear columna</button></div></div>`;
   }
   function _ccPaint() {
     if (!_cc || !$('sg-modal')) return;
     const md = $('sg-modal'), box = md.querySelector('.ll-m'); box.classList.add('sg-xl');
     const o = _ccSelObj(), fl = _cc.view === 'flujo', ins = o && (fl ? _ccFlujoEst(o).n === o.columnas.length : _ccTieneS(o.id));
-    const body = _cc.custom ? _ccCustom() : `<div class="sg-3"><aside class="sg-3l"><div class="sg-vt"><button class="${!fl ? 'on' : ''}" onclick="SignalsModule.ccView('col')">Columna de IA</button><button class="${fl ? 'on' : ''}" onclick="SignalsModule.ccView('flujo')">Flujo de columnas de IA</button></div>
+    const body = `<div class="sg-3"><aside class="sg-3l"><div class="sg-vt"><button class="${!fl ? 'on' : ''}" onclick="SignalsModule.ccView('col')">Columna de IA</button><button class="${fl ? 'on' : ''}" onclick="SignalsModule.ccView('flujo')">Flujo de columnas de IA</button></div>
       <div class="sg-srch sg-srch--s">${svg('search', 14)}<input placeholder="Buscar…" value="${_e(_cc.q)}" oninput="SignalsModule.ccQ(this.value)"></div><div class="sg-ll">${_ccLista()}</div></aside>
       <section class="sg-3m">${_ccDetalle()}</section><section class="sg-3r">${_ccPrompt()}</section></div>`;
-    const pie = _cc.custom ? '' : `<div class="sg-pie"><span>¿Falta el caso de uso? <a href="#" onclick="SignalsModule.ccFalta();return false">Cuéntanos qué necesitas</a></span><span><button class="btn btn--ghost btn--sm" onclick="SignalsModule.ccCustom(true)">Crear desde cero</button> <button class="btn btn--primary btn--sm" ${ins && !(fl && _ccFlujoEst(o).n < o.columnas.length) ? 'disabled' : ''} onclick="SignalsModule.ccUsar()">${_cc.ocupado ? 'Creando…' : fl ? (_ccFlujoEst(o).n ? 'Añadir las que faltan' : 'Usar este flujo') : (ins ? 'Ya añadida' : 'Usar esta plantilla')}</button></span></div>`;
+    const pie = `<div class="sg-pie"><span>¿Falta el caso de uso? <a href="#" onclick="SignalsModule.ccFalta();return false">Cuéntanos qué necesitas</a></span><span><button class="btn btn--ghost btn--sm" onclick="SignalsModule.ccDesdeCero()">Crear desde cero</button> <button class="btn btn--primary btn--sm" ${ins && !(fl && _ccFlujoEst(o).n < o.columnas.length) ? 'disabled' : ''} onclick="SignalsModule.ccUsar()">${_cc.ocupado ? 'Creando…' : fl ? (_ccFlujoEst(o).n ? 'Añadir las que faltan' : 'Usar este flujo') : (ins ? 'Ya añadida' : 'Usar esta plantilla')}</button></span></div>`;
     md.querySelector('.ll-m__bd').innerHTML = body; md.querySelector('.ll-m__ft')?.remove();
     if (pie) { const ft = document.createElement('div'); ft.className = 'll-m__ft sg-ft'; ft.innerHTML = pie; box.appendChild(ft); }
   }
@@ -334,9 +324,7 @@ const SignalsModule = (() => {
   const ccView = v => { _cc.view = v; _cc.sel = v === 'flujo' ? _cc.cat.flujos[0].id : _cc.cat.recomendadas[0]; _cc.params = {}; _ccPaint(); };
   function ccQ(v) { _cc.q = v; _ccPaint(); const i = $('sg-modal').querySelector('.sg-srch input'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }
   const ccP = (k, v) => { _cc.params[k] = v; };
-  const ccF = (k, v) => { _cc.cf[k] = v; };
-  const ccCustom = on => { _cc.custom = on; _ccPaint(); };
-  function ccIns(v) { const t = $('sg-cprompt'); if (!t) return; const a = t.selectionStart, b = t.selectionEnd; t.value = t.value.slice(0, a) + '{' + v + '}' + t.value.slice(b); _cc.cf.prompt = t.value; t.focus(); t.setSelectionRange(a + v.length + 2, a + v.length + 2); }
+  function ccDesdeCero() { const seq = _cc.seq; cerrar(); LeadManagerModule.llVarNew({ ia: true, seq }); }
   async function _ccRefresh() { const d = await _j('/lm/ai-columns?scope_type=sequence&scope_id=' + _cc.seq); _cc.cols = d.columnas || []; if (typeof _cc.cb === 'function') _cc.cb(d); _ccPaint(); }
   async function ccUsar() {
     const o = _ccSelObj(); if (!o || _cc.ocupado) return; const fl = _cc.view === 'flujo';
@@ -350,10 +338,6 @@ const SignalsModule = (() => {
     _cc.ocupado = ''; _ccPaint();
   }
   async function ccDel(id) { if (!confirm('¿Quitar esta columna y sus datos?')) return; try { await _j('/lm/ai-columns/' + id, { method: 'DELETE' }); await _ccRefresh(); } catch (e) { _toast(e.message, 'error'); } }
-  async function ccCrear() {
-    const f = _cc.cf; if (!f.nombre.trim() || !f.prompt.trim()) { _toast('Ponle nombre y escribe la instrucción', 'info'); return; }
-    try { await _post('/lm/ai-columns', { nombre: f.nombre.trim(), prompt: f.prompt.trim(), tipo: f.tipo, entidad: f.entidad, web: !!f.web, scope_type: 'sequence', scope_id: _cc.seq }); _cc.cf = { nombre: '', prompt: '', tipo: 'texto', entidad: 'contacto', web: false }; _cc.custom = false; await _ccRefresh(); _toast('Columna creada. Pídele a Claude que la complete.'); } catch (e) { _toast(e.message, 'error'); }
-  }
   function ccPedir() { const falta = (_cc.cols || []).filter(c => c.modo === 'ia' && c.listos < c.total).map(c => '«' + c.nombre + '»'); if (!falta.length) { _toast('No hay celdas pendientes', 'info'); return; } _copiar(`Completa en Nova las columnas de IA ${falta.join(', ')} de la secuencia ${_cc.seq}: usa list_ai_columns, get_ai_column_pending (de 10 en 10; completa primero las columnas previas) y set_ai_column_values hasta que no falten celdas. Busca en la web solo si buscar_en_la_web es true. Si no hay dato, escribe «Sin datos».`, 'Pedido copiado: pégalo en tu chat con Claude (con Nova conectado)'); }
   function ccFalta() { _copiar('Crea en Nova una columna de IA personalizada en mi secuencia para este caso de uso: [describe qué quieres saber de cada prospecto]. Usa create_ai_column con un prompt claro y luego complétala con get_ai_column_pending y set_ai_column_values.', 'Pedido copiado: descríbele tu caso a Claude'); }
   // Acciones rápidas desde la tabla (menú «+ Añadir» y cabecera de la columna)
@@ -399,5 +383,5 @@ const SignalsModule = (() => {
 
   function setOnChange(fn) { _onChange = fn; }
   return { mount, mountConnect, openColumns, nuevo, nuevoIA, editar, borrar, toggle, estado, filtroAg, filtroEs, ver, claude, hook, descIn, descGo, sugerir, cerrar, copia,
-    wf, wid, wlim, wq, wcat, wtipo, wq2, wqadd, wqdel, wtpl, wback, wnext, wsave, ccSel, ccView, ccQ, ccP, ccF, ccCustom, ccIns, ccUsar, ccDel, ccCrear, ccPedir, ccFalta, quickAdd, pedirColumna, pedirEmails, cnTab, cnEj, cnQuitar, setOnChange };
+    wf, wid, wlim, wq, wcat, wtipo, wq2, wqadd, wqdel, wtpl, wback, wnext, wsave, ccSel, ccView, ccQ, ccP, ccDesdeCero, ccUsar, ccDel, ccPedir, ccFalta, quickAdd, pedirColumna, pedirEmails, cnTab, cnEj, cnQuitar, setOnChange };
 })();

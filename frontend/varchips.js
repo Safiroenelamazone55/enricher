@@ -1,4 +1,5 @@
-/* Variables {{...}} como chips en los editores de mensaje de Lead Manager (paso y plantilla).
+/* Variables {{...}} y condiciones {% if %} como chips en los editores de mensaje de Lead Manager (paso y plantilla).
+   - Azul = conectada a un dato o a una columna. Ámbar = todavía no existe. Las condiciones van en violeta, con su variable marcada igual.
    - Se pintan como una sola pieza (fondo celeste + texto azul) sobre el mismo textarea/input: el valor sigue siendo texto plano.
    - Borrar (Backspace/Supr) junto a una variable, o con parte de ella seleccionada, la quita entera, llaves incluidas.
    - Las flechas saltan la variable completa; con el mouse el cursor nunca queda dentro.
@@ -7,6 +8,9 @@
   'use strict';
   const SEL = 'textarea.step-var-ta, input.step-var-asunto, #tpl-cuerpo, #tpl-asunto, #step-asu-only';
   const TOK = /\{\{[^{}\n]*\}\}/g;
+  const TAG = /\{%[^\n]*?%\}/g;
+  const COND = /^(\{%\s*(?:if|elsif|elseif)\s+)([\w ]+?)(\s*(?:(?:==|!=)[^\n]*)?%\})$/;
+  const conocida = (n, el) => !window.__lmVarKnown || window.__lmVarKnown(n.trim(), el);
   const COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'textTransform', 'textIndent', 'wordSpacing', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing', 'textAlign'];
   const reg = new Set();
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -49,18 +53,25 @@
       if (el._vcw !== el.offsetWidth) styleSync();
       const caret = st.open ? el.selectionStart : -1;
       let out = '', last = 0;
-      const put = (a, b) => { let seg = esc(v.slice(a, b)); return seg; };
-      const T = tokens(v);
-      const cuts = [];
-      T.forEach(([x, y]) => cuts.push([x, y]));
-      let i = 0;
-      const emit = (a, b, isTok) => {
-        if (b <= a) return;
-        if (caret >= a && caret <= b && !isTok) { out += put(a, caret) + '<span class="vc-caret"></span>' + put(caret, b); return; }
-        out += isTok ? '<mark class="vc-tok">' + put(a, b) + '</mark>' : put(a, b);
+      const put = (a, b) => esc(v.slice(a, b));
+      const cuts = tokens(v).map(([x, y]) => [x, y, 'var']);
+      let m; TAG.lastIndex = 0;
+      while ((m = TAG.exec(v))) { const x = m.index, y = x + m[0].length; if (!cuts.some(c => x < c[1] && y > c[0])) cuts.push([x, y, 'tag']); }
+      cuts.sort((p, q) => p[0] - q[0]);
+      const pinta = (a, b, tipo) => {
+        const seg = v.slice(a, b);
+        if (tipo === 'var') { const n = seg.slice(2, -2); return '<mark class="vc-tok' + (n.trim() && !conocida(n, el) ? ' is-miss' : '') + '">' + esc(seg) + '</mark>'; }
+        const c = COND.exec(seg);
+        return '<mark class="vc-tag">' + (c ? esc(c[1]) + '<mark class="vc-tok' + (conocida(c[2], el) ? '' : ' is-miss') + '">' + esc(c[2]) + '</mark>' + esc(c[3]) : esc(seg)) + '</mark>';
       };
-      cuts.forEach(([x, y]) => { emit(last, x, false); emit(x, y, true); last = y; });
-      emit(last, v.length, false);
+      const emit = (a, b, tipo) => {
+        if (b <= a) return;
+        if (tipo) { out += pinta(a, b, tipo); return; }
+        if (caret >= a && caret <= b) { out += put(a, caret) + '<span class="vc-caret"></span>' + put(caret, b); return; }
+        out += put(a, b);
+      };
+      cuts.forEach(([x, y, tipo]) => { emit(last, x); emit(x, y, tipo); last = y; });
+      emit(last, v.length);
       if (caret >= 0 && caret === v.length && !out.includes('vc-caret')) out += '<span class="vc-caret"></span>';
       back.innerHTML = out + (multi ? '​' : '');
       back.scrollTop = el.scrollTop; back.scrollLeft = el.scrollLeft;
@@ -140,6 +151,7 @@
   }
 
   function scan(root) { if (root.querySelectorAll) { if (root.matches && root.matches(SEL)) attach(root); root.querySelectorAll(SEL).forEach(attach); } }
+  window.__vcRepintar = () => reg.forEach(el => { el._vcv = undefined; });   // cambió qué variables existen
   function start() {
     scan(document.body);
     new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) scan(n); }))).observe(document.body, { childList: true, subtree: true });
