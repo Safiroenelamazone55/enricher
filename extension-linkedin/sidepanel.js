@@ -378,22 +378,34 @@ function quien() {
   const contacto = c ? c.id : (_alias && _alias.slug === p.slug ? _alias.id : 0);
   return { slug: p.sales ? '' : p.slug, miembro: p.sales ? p.salesId : (p.miembro || ''), sales_url: p.salesUrl || '', contact_id: contacto || 0, nombre: p.nombre, empresa: p.empresa || '' };
 }
-const pedirPro = () => msg('prospecto', quien());
+const pedirPro = () => conLimite(msg('prospecto', quien()), 20000);
+// Ninguna consulta puede dejar el panel congelado: pasado el límite se da por perdida y se reintenta en la vuelta siguiente
+function conLimite(pr, ms) { return Promise.race([pr, new Promise(res => setTimeout(() => res({ error: 'sin_respuesta' }), ms))]); }
+// La dirección de la pestaña dice que sigue siendo la misma persona: su ficha no se quita aunque la página aún no muestre el nombre
+const mismaPersona = p => !!(p && perfilActual.hayPerfil && (perfilActual.sales ? p.urlSales === perfilActual.salesId : p.urlSlug && p.urlSlug === perfilActual.slug));
 let _alias = null, _ir = null, _cargaDesde = 0;   // _ir: de qué contacto venimos al pulsar «Ver sus publicaciones»
 const plano = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[,(|].*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function refrescarPerfil(forzar) {
   if (_proBusy) return; _proBusy = true;
   try {
     const { token } = await chrome.storage.local.get({ token: '' });
-    const p = await msg('perfil_leer', { windowId: _ventana });
+    const p = await conLimite(msg('perfil_leer', { windowId: _ventana }), 8000);
     const nuevo = !!(p && p.hayPerfil);
-    // Mientras la página carga (misma persona) se conserva la ficha: el panel no parpadea ni pierde lo escrito
-    if (!nuevo && p && p.cargando && perfilActual.hayPerfil && (!p.slug || p.slug === perfilActual.slug)) {
+    if (!nuevo && mismaPersona(p)) {
+      // Al pasar entre perfil, publicaciones y comentarios solo cambia la vista
+      if (!perfilActual.sales) { if (p.urlActividad) perfilActual.actividad = p.urlActividad; else delete perfilActual.actividad; }
+      if (pestana === 'prospecto') { pintarProspecto(); await comRefrescar(); }
+      return;
+    }
+    // Sin respuesta puntual (o página cargando sin dirección legible): se conserva la ficha un momento
+    if (!nuevo && p && perfilActual.hayPerfil && ((p.error && !p.urlSlug) || (p.cargando && !p.urlSlug && !p.slug))) {
       _cargaDesde = _cargaDesde || Date.now(); if (Date.now() - _cargaDesde < 20000) return;
     }
     _cargaDesde = 0;
-    const cambio = nuevo && (!perfilActual.hayPerfil || perfilActual.slug !== p.slug || plano(perfilActual.nombre) !== plano(p.nombre));
-    if (nuevo && !cambio) for (const k of ['titular', 'empresa', 'ubicacion', 'grado', 'foto', 'miembro']) if (!p[k] && perfilActual[k]) p[k] = perfilActual[k];
+    // En «Actividad» el nombre puede venir abreviado: si la dirección es la misma y el nombre empieza igual, es la misma ficha
+    const mismoNombre = () => plano(perfilActual.nombre) === plano(p.nombre) || (!!p.actividad && plano(perfilActual.nombre).split(' ')[0] === plano(p.nombre).split(' ')[0]);
+    const cambio = nuevo && (!perfilActual.hayPerfil || perfilActual.slug !== p.slug || !mismoNombre());
+    if (nuevo && !cambio) { if (p.actividad && perfilActual.nombre) p.nombre = perfilActual.nombre; for (const k of ['titular', 'empresa', 'ubicacion', 'grado', 'foto', 'miembro']) if (!p[k] && perfilActual[k]) p[k] = perfilActual[k]; }
     // de Sales Navigator a su actividad pública es la misma persona: la cabecera conserva lo que ya se sabía
     if (nuevo && cambio && p.actividad && _ir && plano(_ir.nombre) === plano(p.nombre) && perfilActual.hayPerfil) for (const k of ['titular', 'empresa', 'ubicacion', 'grado', 'foto']) if (!p[k]) p[k] = perfilActual[k] || '';
     perfilActual = nuevo ? p : { hayPerfil: false };
@@ -461,7 +473,7 @@ const EMOJIS = [['', 'Sin emojis'], ['uno', 'Máximo uno']];
 const CUANTOS = [['', '1 comentario'], ['3', '3 para elegir']];
 let _estilo = { enfoque: '', tono: '', largo: '', emoji: '', opciones: '' };
 chrome.storage.local.get({ comEstilo: _estilo }, r => { if (r && r.comEstilo) _estilo = r.comEstilo; });
-const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', leido: null, resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' });
+const comNuevo = (slug, pag) => ({ slug, pag: pag || '', modo: pag === 'comments' ? 'com' : 'post', manual: false, leido: null, resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' });
 let _com = comNuevo('');
 const comClave = x => (x.comentario || x.texto || (x.edad + '|' + x.reacciones)).slice(0, 140);
 // Se muestran TODAS, de la más nueva a la más antigua; la recomendación solo se marca, la elección es de quien comenta
@@ -484,22 +496,37 @@ function comElige(i) {
   if (_com.modo === 'com') { _com.suyo = x.comentario; _com.texto = x.post; _com.autorPost = x.autorPost; } else _com.texto = x.texto;
 }
 const comRecomendada = () => Math.max(0, (comLista() || []).findIndex(x => x.rec));
-const comLimpio = extra => Object.assign(_com, { resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '' }, extra || {});
+const comLimpio = extra => Object.assign(_com, { resp: '', texto: '', suyo: '', autorPost: '', sel: -1, clave: '', nota: '', nivel: '', manual: false }, extra || {});
+// Une lo ya leído con lo que se ve ahora. Si la página cambió casi entera (al saltar de Publicaciones a Comentarios) manda lo nuevo.
+function comUnir(antes, ahora) {
+  const claves = l => new Set(l.map(comClave));
+  const va = claves(antes), vn = claves(ahora);
+  if (!ahora.some(x => !va.has(comClave(x)))) return null;   // nada nuevo: no se toca lo que estás mirando
+  const comunes = antes.filter(x => vn.has(comClave(x))).length;
+  return comunes < antes.length / 2 ? ahora : ahora.concat(antes.filter(x => !vn.has(comClave(x))));
+}
 function comAjusta() { const p = perfilActual; if (_com.slug !== p.slug || (p.actividad && p.actividad !== _com.pag)) _com = comNuevo(p.slug, p.actividad || ''); }
-let _comN = 0;
 async function comRefrescar() {
   const p = perfilActual; if (!p.hayPerfil) return;
   comAjusta();
   const escribiendo = document.activeElement && /^com-(txt|suyo|resp)$/.test(document.activeElement.id);
   if (!p.actividad || escribiendo) { comPintar(); return; }
-  const r = await msg('publicaciones_leer', { windowId: _ventana });
-  if (!r || !r.actividad || r.slug !== _com.slug) return;
-  const n = (r.posts || []).length * 100 + (r.comentarios || []).length;
-  if (_com.leido && n <= _comN && (comLista() || []).length) return;     // solo se repinta si al bajar en la página aparecen más
-  _comN = n;
-  _com.leido = { posts: comPosts(r.posts || []), coms: comComentarios(r.comentarios || []) };
-  if (!_com.texto && !_com.suyo) comElige(comRecomendada()); else if (_com.clave) _com.sel = (comLista() || []).findIndex(x => comClave(x) === _com.clave);
-  comPintar();
+  const actual = _com;
+  const r = await conLimite(msg('publicaciones_leer', { windowId: _ventana }), 8000);
+  if (actual !== _com || !r || !r.actividad || r.slug !== _com.slug) return;
+  const posts = r.posts || [], coms = r.comentarios || [];
+  if (!_com.leido) _com.leido = { posts: comPosts(posts), coms: comComentarios(coms) };
+  else {
+    const p2 = comUnir(_com.leido.posts, posts), c2 = comUnir(_com.leido.coms, coms);
+    if (!p2 && !c2) { comPintar(); return; }
+    if (p2) _com.leido.posts = comPosts(p2); if (c2) _com.leido.coms = comComentarios(c2);
+  }
+  const sigue = _com.clave ? (comLista() || []).findIndex(x => comClave(x) === _com.clave) : -1;
+  // lo elegido solo se respeta si lo elegiste tú o sigue en la lista; la recomendación automática se actualiza sola
+  if (sigue >= 0 && _com.manual) _com.sel = sigue;
+  else if (!_com.manual && (_com.clave || (!_com.texto && !_com.suyo))) { Object.assign(_com, { texto: '', suyo: '', autorPost: '', sel: -1, clave: '' }); comElige(comRecomendada()); }
+  else _com.sel = sigue;
+  comPintar(true);
 }
 function comPintar(forzar) {
   const box = $('pf-com'), p = perfilActual; if (!box) return;
@@ -518,7 +545,7 @@ function comPintar(forzar) {
     : !ls ? '<div class="pf-nota">Leyendo la página…</div>'
     : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco en la página.' : '') + '</div>' + (enPagina ? '' : ir)
     : '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
-  const chips = (rot, lista, k) => '<div class="com-chips"><b>' + rot + '</b>' + lista.map(([v, t]) => '<button class="com-e' + ((_estilo[k] || '') === v ? ' on' : '') + '" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div>';
+  const chips = (rot, lista, k) => '<div class="com-chips' + (_mas[k] ? ' todo' : '') + '"><b>' + rot + '</b><div class="com-tira" data-k="' + k + '">' + lista.map(([v, t]) => '<button class="com-e' + ((_estilo[k] || '') === v ? ' on' : '') + '" data-k="' + k + '" data-v="' + v + '">' + t + '</button>').join('') + '</div><button class="com-mas" data-k="' + k + '" aria-expanded="' + !!_mas[k] + '" title="' + (_mas[k] ? 'Volver a una fila' : 'Ver todas (también con la rueda del ratón o arrastrando)') + '">' + (_mas[k] ? '▴' : '⋯') + '</button></div>';
   const sels = '<div class="com-sels">' + [['largo', LARGOS], ['emoji', EMOJIS], ['opciones', CUANTOS]].map(([k, l]) => '<select class="com-sl" data-k="' + k + '" aria-label="' + k + '">' + l.map(([v, t]) => '<option value="' + v + '"' + ((_estilo[k] || '') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>').join('') + '</div>';
   const campos = com
     ? '<label for="com-suyo">Su comentario</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
@@ -529,7 +556,27 @@ function comPintar(forzar) {
     '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>' +
     '<details class="com-opc"' + (_com.resp ? ' open' : '') + '><summary>Guardar el texto exacto (opcional)</summary><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pega aquí la respuesta de tu IA">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div></details>';
   const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
+  box.querySelectorAll('.com-tira').forEach(tiraColocar);
 }
+const _mas = {}, _tiraX = {};
+// Cada fila recuerda hasta dónde la deslizaste y nunca deja la opción elegida fuera de la vista
+function tiraColocar(t) {
+  const k = t.dataset.k, on = t.querySelector('.com-e.on');
+  t.scrollLeft = _tiraX[k] || 0;
+  if (on) { const a = on.offsetLeft - t.offsetLeft, b = a + on.offsetWidth; if (a < t.scrollLeft + 24) t.scrollLeft = Math.max(0, a - 26); else if (b > t.scrollLeft + t.clientWidth - 24) t.scrollLeft = b - t.clientWidth + 26; }
+  tiraBorde(t);
+}
+function tiraBorde(t) { const mas = t.scrollWidth - t.clientWidth - t.scrollLeft > 2; t.classList.toggle('mas', mas); t.classList.toggle('menos', t.scrollLeft > 2); _tiraX[t.dataset.k] = t.scrollLeft; }
+$('pro-body').addEventListener('wheel', ev => {
+  const t = ev.target.closest && ev.target.closest('.com-tira'); if (!t || t.scrollWidth <= t.clientWidth) return;
+  const d = ev.deltaY || ev.deltaX, puede = d > 0 ? t.scrollWidth - t.clientWidth - t.scrollLeft > 1 : t.scrollLeft > 0;
+  if (!puede) return;   // en el extremo la rueda vuelve a mover el panel
+  ev.preventDefault(); t.scrollLeft += d; tiraBorde(t);
+}, { passive: false });
+let _arrastre = null;
+$('pro-body').addEventListener('pointerdown', ev => { const t = ev.target.closest && ev.target.closest('.com-tira'); if (t && ev.button === 0 && t.scrollWidth > t.clientWidth) _arrastre = { t, x: ev.clientX, s: t.scrollLeft, movio: false }; });
+window.addEventListener('pointermove', ev => { if (!_arrastre) return; const d = ev.clientX - _arrastre.x; if (Math.abs(d) > 6) _arrastre.movio = true; if (_arrastre.movio) { _arrastre.t.scrollLeft = _arrastre.s - d; tiraBorde(_arrastre.t); } });
+window.addEventListener('pointerup', () => { if (_arrastre && _arrastre.movio) { const t = _arrastre.t, no = e => { e.stopPropagation(); e.preventDefault(); }; t.addEventListener('click', no, { capture: true, once: true }); setTimeout(() => t.removeEventListener('click', no, { capture: true }), 60); } _arrastre = null; });
 // Lo que devolvió la IA, separado en opciones; la traducción se enseña pero nunca se copia
 function comParse(raw) {
   const cab = /^[ \t>*_#]*(?:opci[oó]n\s*)?([1-5])\s*(?:\*\*)?\s*(?:\)|\.(?!\d)|:|-(?=\s)|–|—|(?=\s*$))\s*(?:\*\*)?\s*(.*)$/i;
@@ -602,15 +649,24 @@ $('pro-body').addEventListener('change', ev => {
 });
 $('pro-body').addEventListener('click', async ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.classList.contains('com-p')) { _com.resp = ''; comElige(Number(b.dataset.p)); comNota(''); comPintar(true); }
+  if (b.classList.contains('com-p')) { _com.resp = ''; _com.manual = true; comElige(Number(b.dataset.p)); comNota(''); comPintar(true); comIr(Number(b.dataset.p)); }
+  else if (b.classList.contains('com-mas')) { _mas[b.dataset.k] = !_mas[b.dataset.k]; comPintar(true); }
   else if (b.classList.contains('com-usar')) comUsar(Number(b.dataset.i), b);
-  else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); }
+  else if (b.classList.contains('com-e')) { _estilo = { ..._estilo, [b.dataset.k]: b.dataset.v }; chrome.storage.local.set({ comEstilo: _estilo }); b.parentElement.querySelectorAll('.com-e').forEach(x => x.classList.toggle('on', x === b)); comNota(''); if (_mas[b.dataset.k]) { _mas[b.dataset.k] = false; comPintar(true); } }
   else if (b.classList.contains('com-s')) { comLimpio({ modo: b.dataset.m }); comElige(comRecomendada()); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-abrir') verActividad(_com.modo === 'com' ? 'comentarios' : 'publicaciones');
-  else if (b.id === 'com-leer') { comLimpio({ leido: null }); _comN = 0; comPintar(true); comRefrescar(); }
+  else if (b.id === 'com-leer') { comLimpio({ leido: null }); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer', { windowId: _ventana }); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
   else if (b.id === 'com-copiar') comCopiar();
 });
+// Al pulsar una tarjeta, LinkedIn se desplaza hasta esa publicación o comentario
+async function comIr(i) {
+  const x = (comLista() || [])[i]; if (!x) return;
+  const com = _com.modo === 'com';
+  const r = await conLimite(msg('publicacion_enfocar', { windowId: _ventana, modo: com ? 'com' : 'post', texto: (com ? x.comentario : x.texto) || '', edad: x.edad || '', reacciones: x.reacciones }), 5000);
+  if (r && r.ok) return;
+  comNota(r && r.motivo === 'otra_pagina' ? 'Para ir hasta ella abre «Ver todas ' + (com ? 'sus comentarios' : 'sus publicaciones') + '».' : 'No la encuentro en la página ahora mismo: pulsa «Releer».', 'warn');
+}
 let _pm = { t: '', n: '' };   // último aviso de la ficha: sobrevive a que la ficha se repinte
 const htmlMsg = () => _pm.t ? '<div class="msg ' + (_pm.n || '') + '">' + avico(_pm.n || 'info') + '<div>' + esc(_pm.t) + '</div></div>' : '';
 const proMsg = (t, nivel) => { _pm = { t: t || '', n: nivel || '' }; const m = $('pf-msg'); if (m) m.innerHTML = htmlMsg(); };

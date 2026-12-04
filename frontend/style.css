@@ -22727,3 +22727,13 @@ small { font-size: 12px; line-height: 16px; }
 .cp-cmt__listo.is-ok { border-left-color: #15803D; } .cp-cmt__listo.is-ok > b { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: #15803D; } .cp-cmt__listo em { font-style: normal; font-weight: 500; color: var(--text-primary); }
 .cp-cmt__acc { display: flex; justify-content: flex-end; margin-top: 5px; }
 .cp-cmt__manual { padding-top: 7px; border-top: 1px solid var(--border); }
+
+/* Corrida de tareas: filtro activo, «mismo contacto seguido» y franja de la otra acción del contacto */
+.cp-tb-flt--tk { max-width: 260px; min-width: 0; flex-shrink: 1; overflow: hidden; }
+.cp-tb-flt--tk span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.cp-tb-same { flex-shrink: 0; }
+.cp-same { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--primary-border); background: var(--primary-soft); border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--text-primary); }
+.cp-same > span { flex: 1; min-width: 0; }
+.cp-same.is-chain .ni { color: var(--primary-hover); flex-shrink: 0; }
+.cp-same__x { border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 12px; padding: 2px 4px; }
+.cp-same__x:hover { color: var(--text-primary); }

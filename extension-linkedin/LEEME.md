@@ -12,6 +12,8 @@ Una copia por cada perfil de Chrome / cuenta de LinkedIn.
 - **Prospecto:** en cualquier perfil de LinkedIn muestra la ficha de la persona; permite guardarla en Nova, añadirla a una secuencia (respetando Ajustes → Gestionar duplicados) y buscar o escribir su email.
 - **Estado / Lista Outreach / Errores:** qué hará hoy la cuenta, cuántas acciones quedan (por tipo) y qué falló, con un informe copiable.
 - Ejecuta lo que Nova programa: invitaciones (con o sin nota), visitas de perfil y mensajes a conexiones.
+- **Desde Nova:** «Ver sus publicaciones» o «Abrir su perfil» usan una ventana normal (con pestañas) que se reutiliza, con el panel de FLOW abierto al lado.
+- **Comentar:** al pulsar una publicación o un comentario en el panel, LinkedIn se desplaza hasta él y lo marca.
 - Lee, con calma, las conexiones recientes, la bandeja y las notificaciones para detectar aceptaciones, respuestas e interacciones.
 - Comprueba que el LinkedIn abierto es la cuenta ligada (si no, Nova pausa la cuenta).
 - Se detiene y avisa si LinkedIn muestra un captcha, verificación o restricción, o cierra la sesión.

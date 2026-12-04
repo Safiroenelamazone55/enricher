@@ -58,6 +58,18 @@
     // LinkedIn reescribe el DOM: si lo quita, se vuelve a poner. Si esta copia quedó huérfana, se retira sola.
     const montar = () => { if (!vivo()) { clearInterval(reloj); host.remove(); return; } if (!document.documentElement.contains(host)) document.documentElement.appendChild(host); };
     const reloj = setInterval(montar, 2000); montar();
+    // Si Chrome no dejó abrir el panel solo (al abrir desde Nova), se señala el botón
+    try { chrome.storage.local.get({ invitarPanel: null }, r => {
+      if (!r.invitarPanel || Date.now() - r.invitarPanel.t > 30000) return;
+      chrome.storage.local.remove('invitarPanel');
+      const aviso = el('div', { textContent: 'Pulsa aquí para abrir FLOW →' });
+      aviso.style.cssText = 'position:fixed;right:62px;background:#12294A;color:#fff;font:600 13px/18px system-ui;padding:9px 13px;border-radius:9px;box-shadow:0 4px 16px rgba(0,0,0,.28);cursor:pointer;white-space:nowrap';
+      aviso.style.top = (clamp(top) + 5) + 'px';
+      sh.appendChild(aviso);
+      const quitar = () => aviso.remove();
+      aviso.addEventListener('click', () => { quitar(); try { chrome.runtime.sendMessage({ cmd: 'abrirPanel' }, () => void chrome.runtime.lastError); } catch (_) {} });
+      tab.addEventListener('click', quitar); setTimeout(quitar, 12000);
+    }); } catch (_) {}
     console.log('[FLOW] lanzador listo');
   } catch (e) { console.warn('[FLOW] lanzador falló:', e && e.message); }
 })();

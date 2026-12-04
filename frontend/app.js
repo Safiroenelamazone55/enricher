@@ -28609,12 +28609,7 @@ ${rhead}${foot}
   function seqOpenCompanyLinkedIn(companySeqId) {
     const row = (_seqPendingCos || []).find(x => x.company_sequence_id === companySeqId);
     const url = row && _liSalesNavUrl(row.linkedin_sales_nav, row.linkedin); if (!url) return;
-    try {
-      const w = screen.availWidth || window.innerWidth || 1280, h = screen.availHeight || window.innerHeight || 800;
-      const pw = Math.max(560, Math.floor(w / 2));
-      const win = window.open(url, 'nova_linkedin_co', `width=${pw},height=${h},left=${w - pw},top=0`);
-      if (win) win.focus(); else window.open(url, '_blank');
-    } catch (e) { window.open(url, '_blank'); }
+    _liAbrir(_httpUrl(url));
   }
   function _seqCoDoRender() {
     if (!_seqCoDo) return;
@@ -28984,14 +28979,9 @@ ${rhead}${foot}
       const body = nextEff < 0 ? { estado: 'terminado' } : { paso: nextEff + 1 };
       await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      _lastDone = { seqId, cid }; _cpTaskHist.push(cid); _cpDone++;
+      _lastDone = { seqId, cid }; _cpDone++;
       _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
-      const undo = ' &nbsp; <a href="#" onclick="LeadManagerModule.seqUndoLast();return false;" style="color:#fff;text-decoration:underline">↩ Deshacer</a>';
-      showBanner('⤼ Paso omitido — sin actividad reciente' + undo, 'success');
-      const next = _cpNextTask(seqId, cid);
-      if (next) { _cpOpenNext(next, seqId); return; }
-      const nextCo = _cpNextCoTask(seqId);
-      if (nextCo) seqCoTaskOpen(seqId, nextCo.row.company_sequence_id); else seqDoExit();
+      _cpAdvance(seqId, cid, st, 'Paso omitido — sin actividad reciente');
     } catch (err) { showBanner('Error: ' + err.message, 'error'); if (btn) btn.disabled = false; }
   }
   // "Conexión de LinkedIn aceptada" DESDE la tarea — mismo mecanismo que la
@@ -29577,7 +29567,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const list = _apF(); if (!list.length) return;
     _apQ = list.map(a => ({ id: a.id, sequence_id: a.sequence_id, contact_id: a.contact_id }));
     _apQi = Math.max(0, _apQ.findIndex(x => x.id === mid));
-    _cpFromGlobal = true; _cpHistSeq.clear(); _cpTaskHist = []; _cpSkipped = []; _cpDone = 0;
+    _cpFromGlobal = true; _cpFromTk = false; _cpSame = null; _cpHistSeq.clear(); _cpTaskHist = []; _cpSkipped = []; _cpDone = 0;
     await _apQOpen();
   }
   function apRunNav(d) {
@@ -30671,9 +30661,9 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     } catch (e) { console.warn('[contactos] tarea pendiente:', e.message); }
     openContactPage(cid);
   }
-  async function seqTaskOpen(seqId, cid, fromGlobal) {
+  async function seqTaskOpen(seqId, cid, fromGlobal, fromTk) {
     if (!cid) return;
-    _cpFromGlobal = !!fromGlobal; _cpHistSeq.clear(); _cpReturnTo = null;
+    _cpFromGlobal = !!fromGlobal; _cpFromTk = !!fromTk; _cpSame = null; _cpHistSeq.clear(); _cpReturnTo = null;
     _cpTaskHist = []; _cpSkipped = []; _cpDone = 0;   // corrida nueva
     const has = Array.isArray(_seqContacts) && _activeSeq === seqId && _seqContacts.some(e => e.contact_id === cid);
     if (!has) { _activeSeq = seqId; _seqContacts = null; await _seqLoadContacts(seqId); }
@@ -30702,7 +30692,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     else _renderBody();
   }
   function seqDoExit() {
-    const seqId = _cpTaskCtx ? _cpTaskCtx.seqId : _activeSeq; const global = _cpFromGlobal; _cpFromGlobal = false; _apQ = null;
+    const seqId = _cpTaskCtx ? _cpTaskCtx.seqId : _activeSeq; const global = _cpFromGlobal; _cpFromGlobal = false; _cpFromTk = false; _cpSame = null; _apQ = null;
     _cpTaskCtx = null; _cpTaskHist = []; _cpSkipped = []; _cpDone = 0; _activeSeq = seqId;
     if (_cpReturnTo) { const r = _cpReturnTo; _cpReturnTo = null; go(r); return; }   // se abrió desde la lista de Contactos: vuelve a ella
     if (global) { _section = 'tasks'; _renderBody(); return; }   // se vuelve a la lista de Tareas comerciales, con los filtros como los dejaste
@@ -30754,10 +30744,18 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const perfil = esPerfil(li) ? li : esPerfil(sn) ? sn : (li && !esNav(li) ? li : '');
     return { perfil, nav: esNav(sn) ? sn : esNav(li) ? li : '', act: _liActividad(perfil) };
   }
+  // LinkedIn se abre SIEMPRE en una ventana normal (con pestañas): en las «emergentes» Chrome no muestra ninguna extensión, ni FLOW ni otras.
+  // Con FLOW 0.15+ se reutiliza una sola ventana de trabajo y su panel se abre al lado; sin él, es una pestaña nueva.
+  function _liAbrir(url) {
+    const pestana = () => { window.open(url, '_blank'); };
+    if (!document.documentElement.dataset.flowAbre) { pestana(); return; }
+    const pantalla = { w: screen.availWidth, h: screen.availHeight, x: screen.availLeft || 0, y: screen.availTop || 0 };
+    _liExt('abrir_linkedin', { url, pantalla }, 3500).then(r => { if (!r || !r.ok) pestana(); }).catch(pestana);
+  }
   function seqOpenLinkedIn(cid, kind) {
     const c = _contacts.find(x => x.id === cid), u = _liUrls(c);
     const url = kind === 'sn' ? u.nav : kind === 'act' ? u.act : (u.perfil || u.nav); if (!url) return;
-    try { if (!_novaWin('linkedin', url, 'nova_linkedin', '')) window.open(url, '_blank'); } catch (e) { window.open(url, '_blank'); }
+    _liAbrir(url);
     _cpMarkDone('open');
   }
   // Vínculo con plantilla — automático:
@@ -31192,8 +31190,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const touch = _TOUCH[st.canal] || _TOUCH.email;
     const seq = _sequences.find(s => s.id === seqId);
     const today = new Date(new Date().toDateString());
-    const queue = _seqTasks(seqId).filter(t => t.due <= today && (!_seqTaskCanal || (t.st.canal || 'email') === _seqTaskCanal));
-    const pos = queue.findIndex(t => t.e.contact_id === cid);
+    const queue = _cpFromTk ? _tkRunQueue() : _seqTasks(seqId).filter(t => t.due <= today && (!_seqTaskCanal || (t.st.canal || 'email') === _seqTaskCanal));
 
     // Borrador IA aprobado del paso (lazy, 1 fetch por contacto+paso)
     const dkey = `${cid}:${st.id}`;
@@ -31247,10 +31244,11 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="cp-taskbar cp-taskbar--slim">
       <div class="cp-taskbar__top">
         <span class="cp-taskbar__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><b class="cp-taskbar__ch">${touch[0]}</b>${st.accion && st.titulo ? `<b class="cp-taskbar__ch cp-taskbar__ch--act">${_accionLabel(st.canal, st.accion)}</b>` : ''}<span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length} hoy` : `Día ${st.dia || 1}`}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
-        ${_runnerFltHtml(seqId)}
+        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><b class="cp-taskbar__ch">${touch[0]}</b>${st.accion && st.titulo ? `<b class="cp-taskbar__ch cp-taskbar__ch--act">${_accionLabel(st.canal, st.accion)}</b>` : ''}<span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
+        ${_cpRunCtlHtml(seqId)}
         <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()">‹ Tareas</button>
       </div>
+      ${_cpSameHtml(cid, st)}
       ${(() => { const ptz = _contactTz(c) || (seq && seq.timezone) || ''; if (!ptz) return ''; const own = !!_contactTz(c); return `<div class="cp-taskbar__clock${_clockOff(ptz) ? ' is-off' : ''}" id="cp-clock-row" data-tz="${esc(ptz)}">${_prospectClockInner(ptz)}${own ? `<span style="color:#B4AFA8;display:inline-flex;align-items:center;gap:3px" title="Zona horaria derivada del estado del prospecto (no de la secuencia)">${NI('pin', 11)} ${esc(c.region || '')}</span>` : ''}</div>
       <div class="cp-taskbar__win">${_recWindowsInner(ptz)}</div>`; })()}
       ${st.canal === 'email' && c.email ? `<div class="cp-taskbar__mailto">
@@ -31447,16 +31445,102 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (_cpFromGlobal) return _cpNextGlobal(seqId, excludeCid);
     return _cpOrderedQueue(seqId).find(t => t.e.contact_id !== excludeCid) || null;
   }
-  // «Siguiente» desde Tareas comerciales: la próxima tarea de la lista que ves (cliente/campaña/secuencia + canal + paso), en el mismo orden;
-  // los saltados van al final. Devuelve la misma forma que la cola de una secuencia, más seqId para saltar entre secuencias.
+  // ── Corrida iniciada en la pantalla Tareas: «siguiente» sale SOLO de los resultados de tus filtros y búsqueda, en el orden de la tabla ──
+  let _tkRunFuture = false;   // abriste una tarea de fecha futura: la corrida incluye también las próximas que muestre el filtro
+  const _tkEod = () => _dayOf(new Date()).getTime() + 864e5 - 1;
+  function _tkRunRows() { return _tkApply(_tkRows(_tkWantsDone()), _dayOf(new Date())).filter(r => r.kind === 'seq'); }
+  function _tkRunQueue() { const eod = _tkEod(); return _tkRunRows().filter(r => _tkRunFuture || r.due.getTime() <= eod); }
+  function _tkRunLabel() {
+    const out = [];
+    const walk = n => {
+      if (n.items) { n.items.forEach(walk); return; }
+      if (n.k === 'prop' || n.k === 'estado') return;
+      const d = _TK_FDEF.find(x => x.k === n.k); if (!d) return;
+      if (d.t === 'sel') { if (!(n.vals || []).length) return; const o = new Map(d.opts().map(x => [x[0], x[2] || x[1]])); out.push((n.op === 'no_es' ? 'sin ' : '') + n.vals.map(v => o.get(v) || v).join(', ')); }
+      else if (d.t === 'txt' && n.q) out.push(d.l + ': ' + n.q);
+      else out.push(d.l);
+    };
+    _tkInit(); walk(_tk.tree); if (_tk.q) out.push('«' + _tk.q + '»');
+    return out.join(' · ');
+  }
+  // «Siguiente» desde Tareas comerciales: la próxima tarea de la lista que ves, en el mismo orden; los saltados van al final.
+  // Devuelve la misma forma que la cola de una secuencia, más seqId para saltar entre secuencias.
   function _cpNextGlobal(seqId, excludeCid) {
-    const today = _dayOf(new Date());
-    let q = _allSeqTasks().filter(_taskFilterPass).filter(t => _taskStat === 'over' ? t.due < today : _taskStat === 'today' ? t.due.getTime() === today.getTime() : t.due <= today);
-    q = q.filter(t => !(t.sq.id === seqId && t.c.id === excludeCid));
+    let q;
+    if (_cpFromTk) q = _tkRunQueue().map(r => ({ cid: r.cid, sid: r.seqId }));
+    else {
+      const today = _dayOf(new Date());
+      q = _allSeqTasks().filter(_taskFilterPass).filter(t => _taskStat === 'over' ? t.due < today : _taskStat === 'today' ? t.due.getTime() === today.getTime() : t.due <= today).map(t => ({ cid: t.c.id, sid: t.sq.id }));
+    }
+    q = q.filter(t => !(t.sid === seqId && t.cid === excludeCid));
     const sk = new Set(_cpSkipped);
-    const rest = q.filter(t => !sk.has(t.c.id)), tail = _cpSkipped.map(id => q.find(t => t.c.id === id)).filter(Boolean);
+    const rest = q.filter(t => !sk.has(t.cid)), tail = _cpSkipped.map(id => q.find(t => t.cid === id)).filter(Boolean);
     const t = [...rest, ...tail][0];
-    return t ? { e: { contact_id: t.c.id }, seqId: t.sq.id, st: t.st } : null;
+    return t ? { e: { contact_id: t.cid }, seqId: t.sid } : null;
+  }
+  // ── Mismo contacto seguido: si tras «Hecha» ese contacto ya tiene otra acción para HOY, sale enseguida (su perfil ya lo tienes abierto) ──
+  function _sameOn() { try { return localStorage.getItem('lm_run_same') !== '0'; } catch (_) { return true; } }
+  function seqRunSameToggle() { const on = !_sameOn(); try { localStorage.setItem('lm_run_same', on ? '1' : '0'); } catch (_) {} _renderBody(); showBanner(on ? 'Tras «Hecha» sigues con el mismo contacto si ya tiene otra acción para hoy.' : 'Tras «Hecha» pasas a la siguiente de la lista.', 'info'); }
+  function _cpCurStep(seqId, cid) {
+    const e = (_seqContacts || []).find(x => x.contact_id === cid); if (!e) return null;
+    const steps = _seqSteps(seqId), i = _effIdx(steps, cid, (e.paso || 1) - 1);
+    return i >= 0 ? steps[i] : null;
+  }
+  function _stepLbl(st) { return st ? (st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || ['Tarea'])[0]) : 'Tarea'; }
+  // Requiere _seqContacts ya recargado para seqId.
+  function _cpSameNext(seqId, cid, prev) {
+    const today = _dayOf(new Date());
+    const t = _seqTasks(seqId).find(x => x.e.contact_id === cid && x.due <= today && (!prev || x.st.id !== prev.id));
+    if (!t) return null;
+    const pasa = _cpFromTk ? _tkRunRows().some(r => r.cid === cid && r.seqId === seqId)
+      : _cpFromGlobal ? _allSeqTasks().filter(_taskFilterPass).some(x => x.c.id === cid && x.sq.id === seqId)
+      : (!_seqTaskCanal || (t.st.canal || 'email') === _seqTaskCanal);
+    const c = (_contacts || []).find(x => x.id === cid) || {};
+    return { seqId, cid, pasa, stId: t.st.id, label: _stepLbl(t.st), prev: _stepLbl(prev), nombre: [c.nombre, c.apellido].filter(Boolean).join(' ') || 'Este contacto' };
+  }
+  async function seqRunSameGo() {
+    const x = _cpSame; if (!x || !_cpTaskCtx) return; _cpSame = null;
+    if (_contactView !== x.cid) _cpTaskHist.push(_contactView);
+    await _cpOpenNext({ e: { contact_id: x.cid }, seqId: x.seqId }, _cpTaskCtx.seqId);
+  }
+  function seqRunSameDismiss() { _cpSame = null; _renderBody(); }
+  // Después de terminar un paso (hecho u omitido): decide qué se abre.
+  function _cpAdvance(seqId, cid, prev, msg) {
+    const undoLink = ' &nbsp; <a href="#" onclick="LeadManagerModule.seqUndoLast();return false;" style="color:#fff;text-decoration:underline">↩ Deshacer</a>';
+    const same = _cpSameNext(seqId, cid, prev);
+    _cpSame = null;
+    const abrirSame = () => {
+      _cpSame = Object.assign({ chain: true }, same);
+      _cpOpenNext({ e: { contact_id: cid }, seqId }, seqId);
+      showBanner(msg + ' · sigues con el mismo contacto' + undoLink, 'success');
+    };
+    if (same && same.pasa && _sameOn()) { abrirSame(); return; }
+    _cpTaskHist.push(cid);
+    const next = _cpNextTask(seqId, cid);
+    if (next) {
+      if (same) _cpSame = same;   // no se abre sola (fuera de tu filtro o interruptor apagado): queda ofrecida arriba
+      _cpOpenNext(next, seqId); showBanner(msg + ' · siguiente' + undoLink, 'success'); return;
+    }
+    if (same && same.pasa) { _cpTaskHist.pop(); abrirSame(); return; }
+    const nextCo = _cpNextCoTask(seqId);
+    if (nextCo) { seqCoTaskOpen(seqId, nextCo.row.company_sequence_id); showBanner(msg + ' · siguiente empresa' + undoLink, 'success'); return; }
+    const tk = _cpFromTk, eod = _tkEod(), fut = tk ? _tkRunRows().filter(r => r.due.getTime() > eod).length : 0;
+    seqDoExit();
+    const fin = tk ? '🎉 No quedan más tareas de tu filtro para hoy' + (fut ? ` (hay ${fut} próxima${fut === 1 ? '' : 's'})` : '') : '🎉 ¡No quedan tareas para hoy!';
+    if (same) showBanner(`${fin}. ${esc(same.nombre)} tiene otra acción hoy: ${esc(same.label)}` + undoLink, 'success', { ms: 12000, action: { label: 'Hacerla ahora', fn: () => { _tkRunFuture = false; seqTaskOpen(same.seqId, same.cid, tk, tk); } } });
+    else showBanner(fin + undoLink, 'success', { ms: 6000 });
+  }
+  // Franja bajo el título de la tarea: explica por qué sigues con la misma persona, u ofrece su otra acción.
+  function _cpSameHtml(cid, st) {
+    const x = _cpSame; if (!x) return '';
+    if (x.chain) return x.cid === cid && x.stId === st.id ? `<div class="cp-same is-chain">${NI('check', 13)}<span>Hecho: <b>${esc(x.prev)}</b>. Sigues con ${esc(x.nombre)}: aprovecha que ya tienes su perfil abierto.</span></div>` : '';
+    if (x.cid === cid) return '';
+    return `<div class="cp-same"><span><b>${esc(x.nombre)}</b> tiene otra acción para hoy: <b>${esc(x.label)}</b>${x.pasa ? '' : ' (fuera de tu filtro)'}</span><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.seqRunSameGo()">Hacerla ahora</button><button type="button" class="cp-same__x" onclick="LeadManagerModule.seqRunSameDismiss()" aria-label="Cerrar">✕</button></div>`;
+  }
+  function _cpRunCtlHtml(seqId) {
+    const lbl = _cpFromTk ? (_tkRunLabel() || 'Todas tus tareas') : '';
+    return (_cpFromTk ? `<button type="button" class="cp-tb-flt on cp-tb-flt--tk" onclick="LeadManagerModule.seqDoExit()" title="«Siguiente» sale solo de estos resultados: ${esc(lbl)}. Pulsa para volver a Tareas y cambiar los filtros."><span>Filtro: ${esc(lbl)}</span></button>` : _runnerFltHtml(seqId)) +
+      `<button type="button" class="cp-tb-flt cp-tb-same${_sameOn() ? ' on' : ''}" aria-pressed="${_sameOn()}" onclick="LeadManagerModule.seqRunSameToggle()" title="Tras «Hecha», si el mismo contacto ya tiene otra acción para hoy, aparece enseguida">${_sameOn() ? '✓ ' : ''}Mismo contacto seguido</button>`;
   }
   // Abre la siguiente tarea; si es de OTRA secuencia, carga primero sus contactos para que el runner la reconozca.
   async function _cpOpenNext(next, seqId) {
@@ -31480,21 +31564,18 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     const btn = document.getElementById('seqdo-done'); if (btn) btn.disabled = true;
     try {
-      await _seqCompleteStep(seqId, cid); _lastDone = { seqId, cid }; _cpTaskHist.push(cid); _cpDone++;
+      const prev = _cpCurStep(seqId, cid);
+      await _seqCompleteStep(seqId, cid); _lastDone = { seqId, cid }; _cpDone++;
       _seqContacts = null; await _seqLoadContacts(seqId);
       await _reloadContacts();
-      const next = _cpNextTask(seqId, cid);
-      const undoLink = ' &nbsp; <a href="#" onclick="LeadManagerModule.seqUndoLast();return false;" style="color:#fff;text-decoration:underline">↩ Deshacer</a>';
-      if (next) { _cpOpenNext(next, seqId); showBanner('✓ Hecha · siguiente' + undoLink, 'success'); return; }
-      const nextCo = _cpNextCoTask(seqId);
-      if (nextCo) { seqCoTaskOpen(seqId, nextCo.row.company_sequence_id); showBanner('✓ Hecha · siguiente empresa' + undoLink, 'success'); }
-      else { seqDoExit(); showBanner('🎉 ¡No quedan tareas para hoy!' + undoLink, 'success'); }
+      _cpAdvance(seqId, cid, prev, '✓ Hecha');
     } catch (err) { if (btn) btn.disabled = false; showBanner('Error: ' + err.message, 'error'); }
   }
   function seqDoSkip() {
     if (!_cpTaskCtx) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     // Saltar = mandarlo al FINAL de la cola de la corrida (para retomarlo al final, no enseguida).
+    _cpSame = null;
     _cpSkipped = _cpSkipped.filter(x => x !== cid); _cpSkipped.push(cid);
     const next = _cpNextTask(seqId, cid);
     if (next) { _cpTaskHist.push(cid); _cpOpenNext(next, seqId); return; }
@@ -32323,12 +32404,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   function tkColTick(k, on) { const set = _tkCols(); if (on) set.add(k); else set.delete(k); try { localStorage.setItem('lm_tk_cols', JSON.stringify([...set])); } catch (_) {} _renderBody(); }
   function tkOpen(key) {
     const r = _tkRows(true).find(x => x.key === key); if (!r) return; _tkMarkRead(key);
-    if (r.kind === 'seq') { seqTaskOpen(r.seqId, r.cid); return; }
+    if (r.kind === 'seq') { _tk.classic = false; _tkRunFuture = r.due.getTime() > _tkEod(); seqTaskOpen(r.seqId, r.cid, true, true); return; }
     if (r.kind === 'ap') {
       _tk.classic = false;
       const lst = _tkApply(_tkRows(_tkWantsDone()), _dayOf(new Date())).filter(x => x.kind === 'ap'), q = lst.some(x => x.key === key) ? lst : [r];
       _apQ = q.map(x => ({ id: x.apId, sequence_id: x.seqId, contact_id: x.cid })); _apQi = Math.max(0, q.findIndex(x => x.key === key));
-      _cpFromGlobal = true; _cpHistSeq.clear(); _cpTaskHist = []; _cpSkipped = []; _cpDone = 0; _cpReturnTo = null;
+      _cpFromGlobal = true; _cpFromTk = false; _cpSame = null; _cpHistSeq.clear(); _cpTaskHist = []; _cpSkipped = []; _cpDone = 0; _cpReturnTo = null;
       _apQOpen(); return;
     }
     openContactPage(r.cid);
@@ -42253,6 +42334,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   let _cpTaskCtx = null;      // { seqId } — ejecutando una tarea de secuencia sobre esta ficha
   const _cpHistSeq = new Map();   // contacto → secuencia desde la que se hizo (para «Anterior» cuando la corrida global cambia de secuencia)
   let _cpFromGlobal = false;  // la corrida empezó en Tareas comerciales: «siguiente» sigue el MISMO filtro y orden de esa lista, aunque cambie de secuencia
+  let _cpFromTk = false;      // la corrida empezó en la pantalla Tareas (filtros nuevos): «siguiente» sale solo de esos resultados
+  let _cpSame = null;         // otra acción del mismo contacto para hoy: { seqId, cid, chain, label, prev, nombre }
   let _cpTaskHist = [];       // historial de contactos ya recorridos en la corrida (para "‹ Anterior")
   // De qué sección se abrió la ficha (Leads, Deals, Contactos…) — el botón "‹ Volver"
   // regresa AHÍ en vez de ir siempre a Contactos (bug reportado 2026-09-01: abrir un
@@ -43488,7 +43571,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <section class="cpm-r">
         <div class="cpm-tb">
           <div class="cp-tabs cpm-tabs">${tabsDef.map(([k, l, n]) => `<button class="cp-tab${curTab === k ? ' active' : ''}" data-t="${k}" onclick="LeadManagerModule.cpTab('${k}')">${l}${n != null ? ` <span class="cpm-n">${n}</span>` : ''}</button>`).join('')}<button class="cp-tab${moreTabs.some(m => m[0] === curTab) ? ' active' : ''}" data-t="more" onclick="LeadManagerModule.cpMoreTabs(event)">${(moreTabs.find(m => m[0] === curTab) || ['', 'Más'])[1]} ${_llI('<path d="m6 9 6 6 6-6"/>', 12)}</button></div>
-          <div class="cpm-pg"><span>Contacto ${pos + 1} de ${ids.length}</span><button class="cpm-ib" title="Contacto anterior" onclick="LeadManagerModule.cpNav(-1)">${_llI('<path d="M12 19V5M5 12l7-7 7 7"/>', 15)}</button><button class="cpm-ib" title="Contacto siguiente" onclick="LeadManagerModule.cpNav(1)">${_llI('<path d="M12 5v14M19 12l-7 7-7-7"/>', 15)}</button><span class="cpm-sep"></span><button class="cpm-ib cpm-ib--bare" title="Cerrar (Esc)" aria-label="Cerrar" onclick="LeadManagerModule._cpBack()">${_llI('<path d="M18 6 6 18M6 6l12 12"/>', 16)}</button></div>
+          <div class="cpm-pg"><button class="cpm-ib" aria-label="Anterior" title="Contacto anterior" onclick="LeadManagerModule.cpNav(-1)">${_llI('<path d="M19 12H5M12 19l-7-7 7-7"/>', 15)}</button><span>Contacto ${pos + 1} de ${ids.length}</span><button class="cpm-ib" aria-label="Siguiente" title="Contacto siguiente" onclick="LeadManagerModule.cpNav(1)">${_llI('<path d="M5 12h14M12 5l7 7-7 7"/>', 15)}</button><span class="cpm-sep"></span><button class="cpm-ib cpm-ib--bare" title="Cerrar (Esc)" aria-label="Cerrar" onclick="LeadManagerModule._cpBack()">${_llI('<path d="M18 6 6 18M6 6l12 12"/>', 16)}</button></div>
         </div>
         <div class="cpm-body">
           ${_derivBanner(c)}
@@ -45246,7 +45329,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       <section class="cpm-r">
         <div class="cpm-tb">
           <div class="cp-tabs cpm-tabs">${tabsDef.map(([k, l, n]) => `<button class="cp-tab${curTab === k ? ' active' : ''}" onclick="LeadManagerModule.coTab('${k}')">${l}${n != null ? ` <span class="cpm-n">${n}</span>` : ''}</button>`).join('')}<button class="cp-tab${curTab === 'notas' ? ' active' : ''}" onclick="LeadManagerModule.coTab('notas')">Notas</button></div>
-          <div class="cpm-pg"><span>Empresa ${pos + 1} de ${ids.length}</span><button class="cpm-ib" title="Empresa anterior" onclick="LeadManagerModule.coNav(-1)">${_llI('<path d="M12 19V5M5 12l7-7 7 7"/>', 15)}</button><button class="cpm-ib" title="Empresa siguiente" onclick="LeadManagerModule.coNav(1)">${_llI('<path d="M12 5v14M19 12l-7 7-7-7"/>', 15)}</button><span class="cpm-sep"></span><button class="cpm-ib cpm-ib--bare" title="Cerrar (Esc)" aria-label="Cerrar" onclick="LeadManagerModule._coBack()">${_llI('<path d="M18 6 6 18M6 6l12 12"/>', 16)}</button></div>
+          <div class="cpm-pg"><button class="cpm-ib" aria-label="Anterior" title="Empresa anterior" onclick="LeadManagerModule.coNav(-1)">${_llI('<path d="M19 12H5M12 19l-7-7 7-7"/>', 15)}</button><span>Empresa ${pos + 1} de ${ids.length}</span><button class="cpm-ib" aria-label="Siguiente" title="Empresa siguiente" onclick="LeadManagerModule.coNav(1)">${_llI('<path d="M5 12h14M12 5l7 7-7 7"/>', 15)}</button><span class="cpm-sep"></span><button class="cpm-ib cpm-ib--bare" title="Cerrar (Esc)" aria-label="Cerrar" onclick="LeadManagerModule._coBack()">${_llI('<path d="M18 6 6 18M6 6l12 12"/>', 16)}</button></div>
         </div>
         <div class="cpm-body">${body}</div>
       </section>
@@ -46486,7 +46569,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     ldRefer, refCampChange, ldReferSave, ldNurture, ldNurtureSave, ldAplazar, ldAplazarSave, cnMark, cnCommentNew, cnMarkClick, cnFilter, cnAdd, cnSet, cnEdit, cnEditSave, cnDel, cnCurFilter: () => _cnFilter, ibFrameFit, ibShowImgs, ldOpenDispoMenu,
     nurtureRetomarMenu, nurtureReinscribir, nurtureOtraSecuencia, nurtureSoloManual,
     waitingContactMenu, activarSiguienteContacto, waitingCerrarAviso,
-    dlSetCli, dlDragStart, dlDragEnd, dlDragOver, dlDragLeave, dlDrop, dlSetView, dlCardMenu, dlPopClose, dlCalNav, dlOpen, dlClose, dlSave, dlNotaAdd, dlNotaDel, portalKpiToggle, portalKpiReset, kpiDrill, kpiCfgOpen, kpiCfgToggle, kpiCfgReset, taskStat, envFilter, seqDoEnd, fixEmailSave, fixRowMenu, fixSkip, fixDisq, fixHints, fixHintUse, fixShowAll, seqMailDevice, seqTaskOpenG, taskToggleDd, seqMailSync, stepReplyTo, mtOpen, mtClose, mtSeg, mtTimes, mtProg, mtChips, mtAddCc, mtPara, mtSave, mtSend, mtCancel,
+    dlSetCli, dlDragStart, dlDragEnd, dlDragOver, dlDragLeave, dlDrop, dlSetView, dlCardMenu, dlPopClose, dlCalNav, dlOpen, dlClose, dlSave, dlNotaAdd, dlNotaDel, portalKpiToggle, portalKpiReset, kpiDrill, kpiCfgOpen, kpiCfgToggle, kpiCfgReset, taskStat, envFilter, seqRunSameToggle, seqRunSameGo, seqRunSameDismiss, seqDoEnd, fixEmailSave, fixRowMenu, fixSkip, fixDisq, fixHints, fixHintUse, fixShowAll, seqMailDevice, seqTaskOpenG, taskToggleDd, seqMailSync, stepReplyTo, mtOpen, mtClose, mtSeg, mtTimes, mtProg, mtChips, mtAddCc, mtPara, mtSave, mtSend, mtCancel,
     sqSetCli, sqSetEst, sqSetQ, cmSetCli, cmSetEst, cmSetQ, cmTab, cmPop, cmPopQ, cmPopTick, cmPopClear, cmClear, cmSetFav, cmSort, cmColsMenu, cmColTick, cmSel, cmSelAll, cmToggle, cmBulkPR, cmFav, cmTagsEdit, cmTagAdd, cmTagDel, cmBulkTags, cmBTPick, cmBTApply, cmBulkMore, cmBulkArchive, cmExport, cmFolderToggle, cmFolderNew, cmFolderMenu, cmFolderRename, cmFolderDel, cmMoveMenu, cmMoveTo, cmRowMenu, cmOpenNew, cmShare, cmArchiveOne, cmDup, cmGoSeq, cmSaveTpl, cmCreateMenu, cqSet, cqToday, cqRefresh, _cmPopClose, _cmSelIds,
     seqRunSetCanal, seqTaskSetDue,
     mbOpen, mbClose, mbSave, mbTest, mbDelete, mbProv, mbOAuthStart, mbManageOpen, mbManageClose,

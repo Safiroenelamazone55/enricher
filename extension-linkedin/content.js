@@ -244,10 +244,35 @@
     const reac = btn(/reaction button|bot[oó]n de reacci|^react|^reaccionar/i), com = btn(/^(comment|comentar)/i);
     return { ajeno, autor: ajeno ? '' : autor, titular: ajeno ? '' : (lineas.slice(1, 4).find(l => !/^•/.test(l) && !l.includes(autor)) || ''), dias: lEdad ? edadDias(lEdad) : null, edad: lEdad.split('•')[0].trim(), texto, reacciones: cifra(reac && reac.innerText), comentarios: cifra(com && com.innerText) };
   }
+  const limpiaTexto = b => String(b.innerText || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
+  const slugHref = h => { const m = String(h || '').match(/\/in\/([^\/?#]+)/i); if (!m) return ''; try { return decodeURIComponent(m[1]).toLowerCase(); } catch (_) { return m[1].toLowerCase(); } };
+  const sinAdornos = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  // El nombre de la persona en «Actividad»: del título de la pestaña, de una publicación suya o de un enlace a su propio perfil.
+  // Al cambiar entre Publicaciones y Comentarios LinkedIn tarda en poner el título, por eso hay varias fuentes.
+  function nombreActividad(slug) {
+    const t = String(document.title).replace(/^\(\d+\+?\)\s*/, '');
+    const deTitulo = (t.match(/^(?:activity|actividad|comments|comentarios|posts|publicaciones)\s*\|\s*([^|]+?)\s*\|/i) || [])[1] || '';
+    if (deTitulo) return deTitulo;
+    const propia = postsLista().map(datosPost).find(p => !p.ajeno && p.autor);
+    if (propia) return propia.autor;
+    for (const a of document.querySelectorAll('main a[href*="/in/"]')) {
+      if (slugHref(a.getAttribute('href')) !== slug) continue;
+      const n = (String(a.innerText || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '').replace(/\s*•.*$/, '').trim();
+      if (n.length > 2 && n.length < 80 && !/^(view|ver|show|mostrar)\b/i.test(n)) return n;
+    }
+    return '';
+  }
+  // ¿El bloque es un comentario de esta persona? Por la dirección de su perfil o, si LinkedIn usa su código interno, por el nombre del enlace
+  function esSuComentario(bloque, caja, slug, nombre) {
+    const enlaces = [...bloque.querySelectorAll('a[href*="/in/"]')].filter(x => !caja.contains(x)).slice(0, 3);
+    if (!enlaces.length) return false;
+    if (slugHref(enlaces[0].getAttribute('href')) === slug) return true;
+    const n = sinAdornos(nombre); if (n.length < 5) return false;
+    return enlaces.some(a => sinAdornos((a.innerText || '').split('\n')[0]).startsWith(n) || sinAdornos(a.getAttribute('aria-label')).includes(n));
+  }
   // Comentarios que la persona dejó (para responderle debajo). Un comentario es el bloque que tiene botón «Reply»; la otra caja de texto es la publicación.
   function leerComentarios(slug) {
-    const limpia = b => String(b.innerText || '').replace(/…\s*(more|más|ver más)\s*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
-    const slugHref = h => { const m = String(h || '').match(/\/in\/([^\/?#]+)/i); if (!m) return ''; try { return decodeURIComponent(m[1]).toLowerCase(); } catch (_) { return m[1].toLowerCase(); } };
+    const limpia = limpiaTexto, nombre = nombreActividad(slug);
     const out = [];
     for (const c of postsLista()) {
       const lineas = String(c.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
@@ -258,8 +283,7 @@
       for (const caja of c.querySelectorAll(CAJA)) {
         const b = bloqueComentario(caja, c);
         if (!b) { post = post || limpia(caja).slice(0, 6000); continue; }
-        const a = [...b.querySelectorAll('a[href*="/in/"]')].find(x => !caja.contains(x));
-        if (!a || slugHref(a.getAttribute('href')) !== slug) continue;
+        if (!esSuComentario(b, caja, slug, nombre)) continue;
         const edad = String(b.innerText || '').split('\n').map(x => x.trim()).find(x => /^\d+\s*(s|m|h|d|w|mo|yr|y|min|seg|sem|meses|mes|años?)\.?(\s*\(.*\))?$/i.test(x)) || '';
         const texto = limpia(caja).slice(0, 3000);
         if (texto.length >= 2 && !out.some(o => o.comentario === texto && o.post === post)) out.push({ comentario: texto, post, autorPost, edad: edad.replace(/\s*\(.*$/, ''), dias: edad ? edadDias(edad) : null });
@@ -278,6 +302,39 @@
     const vistos = new Set(), posts = items.map(datosPost).filter(p => { if (p.ajeno) return false; const k = [p.texto.slice(0, 140), p.edad, p.reacciones, p.comentarios].join('|'); if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 40);
     const slug = decodeURIComponent(m[1]).toLowerCase();
     return { actividad: true, slug, posts, comentarios: leerComentarios(slug), seleccion: seleccion.length >= 3 ? seleccion : '' };
+  }
+  // Lleva la página hasta la publicación o el comentario que se pulsó en el panel y lo marca un momento
+  let _marcado = null, _marcaT = 0;
+  function desmarcar() { if (!_marcado) return; _marcado.el.style.outline = _marcado.outline; _marcado.el.style.outlineOffset = _marcado.offset; _marcado = null; }
+  function enfocar(d) {
+    const m = location.pathname.match(/^\/in\/([^/?#]+)/);
+    if (!m || !esActividad()) return { ok: false, motivo: 'otra_pagina' };
+    const slug = decodeURIComponent(m[1]).toLowerCase(), clave = t => sinAdornos(t).slice(0, 110), q = clave(d.texto);
+    let el = null;
+    if (d.modo === 'com') {
+      const nombre = nombreActividad(slug);
+      for (const c of postsLista()) {
+        for (const caja of c.querySelectorAll(CAJA)) {
+          const b = bloqueComentario(caja, c);
+          if (b && clave(limpiaTexto(caja)) === q && esSuComentario(b, caja, slug, nombre)) { el = b; break; }
+        }
+        if (el) break;
+      }
+    } else {
+      const items = [...document.querySelectorAll('main [role="listitem"]')].filter(e => String(e.innerText || '').includes('\n'));
+      const datos = items.map(e => ({ e, p: datosPost(e) })).filter(x => !x.p.ajeno);
+      const hit = (q && (datos.find(x => clave(x.p.texto) === q && x.p.edad === d.edad) || datos.find(x => clave(x.p.texto) === q)))
+        || (!q && datos.find(x => !x.p.texto && x.p.edad === d.edad && x.p.reacciones === d.reacciones));
+      el = hit ? hit.e : null;
+    }
+    if (!el) return { ok: false, motivo: 'no_esta' };
+    desmarcar(); clearTimeout(_marcaT);
+    _marcado = { el, outline: el.style.outline, offset: el.style.outlineOffset };
+    el.style.scrollMarginTop = '72px';   // la barra fija de LinkedIn no tapa el principio
+    el.scrollIntoView({ behavior: 'smooth', block: el.getBoundingClientRect().height > window.innerHeight - 160 ? 'start' : 'center' });
+    el.style.outline = '3px solid #316BFE'; el.style.outlineOffset = '2px';
+    _marcaT = setTimeout(desmarcar, 4500);
+    return { ok: true };
   }
   async function buscarPost(a) {
     const maxDias = Number((a.params && a.params.post_dias) || 0);
@@ -562,8 +619,7 @@
     if (esActividad()) {
       const slug = decodeURIComponent(m[1]).toLowerCase().replace(/\/+$/, '');
       const propia = postsLista().map(datosPost).find(p => !p.ajeno && p.autor);
-      const deTitulo = (String(document.title).replace(/^\(\d+\+?\)\s*/, '').match(/^(?:activity|actividad)\s*\|\s*([^|]+?)\s*\|/i) || [])[1] || '';
-      const nombre = deTitulo || (propia && propia.autor) || '';
+      const nombre = nombreActividad(slug);
       if (!nombre) return { hayPerfil: false, slug, cargando: true };
       return { hayPerfil: true, actividad: location.pathname.split('/')[4] || 'all', slug, nombre, titular: (propia && propia.titular) || '', empresa: '', ubicacion: '', grado: '', foto: '' };
     }
@@ -597,6 +653,7 @@
       return true;
     }
     if (m && m.cmd === 'perfil') { try { send(leerPerfil()); } catch (e) { send({ hayPerfil: false, error: String((e && e.message) || e) }); } return false; }
+    if (m && m.cmd === 'enfocar') { try { send(enfocar(m.datos || {})); } catch (e) { send({ ok: false, motivo: String((e && e.message) || e) }); } return false; }
     if (m && m.cmd === 'publicaciones') { try { send(leerPublicaciones()); } catch (e) { send({ actividad: false, error: String((e && e.message) || e) }); } return false; }
     if (!m || m.cmd !== 'ejecutar') return false;
     (async () => {
