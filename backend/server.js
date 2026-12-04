@@ -5867,12 +5867,22 @@ const _lmDispositionHandler = async (req, res) => {
           const { rows: sqRow } = await pool.query(`SELECT preferred_channel, nombre FROM sequences WHERE id=$1 AND user_id=$2`, [sq, uid]);
           const pref = (sqRow[0]?.preferred_channel) || '';
           const seqName = sqRow[0]?.nombre || `#${sq}`;
-          const steps = (await pool.query(`SELECT id, cond, canal, titulo, dia FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC`, [sq, uid])).rows;
+          const steps = (await pool.query(`SELECT id, cond, conds, canal, titulo, dia FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC`, [sq, uid])).rows;
           let fr = -1;
           const _anidada = (await pool.query(`SELECT 1 FROM sequence_steps WHERE sequence_id=$1 AND jsonb_array_length(conds) > 0 LIMIT 1`, [sq])).rowCount > 0;   // ramas anidadas (template): la decisión se toma al llegar a la rama, sin saltos
+          let ramaSinMail = [];   // condiciones externas que se dan por tomadas al saltar (solo contactos sin email)
           if (!_anidada) {
             if (pref) fr = steps.findIndex(s => (s.cond || '') === 'replied' && s.canal === pref);
             if (fr < 0) fr = steps.findIndex(s => (s.cond || '') === 'replied');
+          } else {
+            // Sin ningún email no se puede recorrer el camino del correo (se quedaría parado en el primer paso de email). Al aceptar pasa al
+            // mensaje de LinkedIn del camino «sí abrió», el que no da por hecho que se le escribió, y la rama queda anotada para que no cambie.
+            const { rows: [k] } = await pool.query(`SELECT email, email_personal FROM lm_contacts WHERE id=$1 AND user_id=$2`, [cid, uid]);
+            if (k && !String(k.email || '').trim() && !/^[^s@]+@[^s@]+.[^s@]+$/.test(String(k.email_personal || '').trim())) {
+              const abrio = c => c && c.cond === 'opened' && c.step_id;
+              fr = steps.findIndex(s => s.canal === 'linkedin' && s.cond === 'replied' && (s.conds || []).some(abrio));
+              if (fr >= 0) ramaSinMail = steps[fr].conds.filter(abrio);
+            }
           }
           const { rows: prevRow } = await pool.query(`SELECT paso, estado FROM lm_contact_sequences WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3`, [uid, cid, sq]);
           const pasoPrev = prevRow[0]?.paso || null;
@@ -5884,13 +5894,14 @@ const _lmDispositionHandler = async (req, res) => {
             const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=CURRENT_DATE, estado='activo', paused_reason='' WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq]);
             rerouted += r.rowCount;
             if (r.rowCount) {
+              for (const c of ramaSinMail) await pool.query(`INSERT INTO lm_branch_decisions (contact_id, step_id, signal, value) VALUES ($1,$2,'opened',TRUE) ON CONFLICT DO NOTHING`, [cid, c.step_id]);
               const stTarget = steps[fr];
               const canalStr = stTarget.canal.charAt(0).toUpperCase() + stTarget.canal.slice(1);
               await pool.query(
                 `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado)
                  VALUES ($1,$2,$3,'reruta',$4,NOW(),'hecha')`,
                 [uid, cid, obcId,
-                 `🔀 Re-enrutado en "${seqName}"${pasoPrev ? ` del paso ${pasoPrev}` : ''} al paso ${fr + 1} (${canalStr}${stTarget.titulo ? ' — ' + String(stTarget.titulo).slice(0, 60) : ''}) porque el contacto aceptó la conexión de LinkedIn${pref ? ` · canal preferido: ${pref}` : ''}.`]
+                 `🔀 Re-enrutado en "${seqName}"${pasoPrev ? ` del paso ${pasoPrev}` : ''} al paso ${fr + 1} (${canalStr}${stTarget.titulo ? ' — ' + String(stTarget.titulo).slice(0, 60) : ''}) porque el contacto aceptó la conexión de LinkedIn${ramaSinMail.length ? ' y no tiene email (sigue por LinkedIn)' : ''}${pref ? ` · canal preferido: ${pref}` : ''}.`]
               ).catch(() => {});
             }
           }
