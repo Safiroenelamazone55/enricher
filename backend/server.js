@@ -11907,8 +11907,13 @@ app.delete('/api/lm/templates/:id', requireAuth, async (req, res) => {
 const CMP_ESTADOS = ['draft', 'activa', 'pausada', 'cerrada', 'archivada'];
 app.get('/api/campaigns', requireAuth, async (req, res) => {
   try {
+    const M = require('./services/metricas');
     const { rows } = await pool.query(
-      `SELECT * FROM campaigns WHERE user_id=$1 ORDER BY created_at DESC`, [req.workspaceOwnerId]
+      `SELECT c.*, m.n_contactados, m.n_respuestas FROM campaigns c LEFT JOIN LATERAL (
+         SELECT COUNT(DISTINCT i.contact_id) FILTER (WHERE EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.TOQUE('a')}))::int AS n_contactados,
+                COUNT(DISTINCT i.contact_id) FILTER (WHERE EXISTS (SELECT 1 FROM activities a WHERE ${M.DE_LA_SECUENCIA('a', 'i')} AND ${M.RESPUESTA('a')}))::int AS n_respuestas
+           FROM lm_contact_sequences i JOIN sequences s ON s.id=i.sequence_id WHERE s.campaign_id=c.id) m ON TRUE
+        WHERE c.user_id=$1 ORDER BY c.created_at DESC`, [req.workspaceOwnerId]
     );
     res.json(rows);
   } catch (err) {

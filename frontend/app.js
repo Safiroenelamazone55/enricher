@@ -24088,7 +24088,7 @@ const LeadManagerModule = (() => {
     const m = _cmpMetrics(c);
     const seqIds = _sequences.filter(s => s.campaign_id === c.id).map(s => s.id);
     const cts = _contacts.filter(ct => (ct.campaigns || []).some(k => k.id === c.id) || (ct.sequences || []).some(sq => seqIds.includes(sq.id)));
-    return { seqs: seqIds.length, leads: m.leads + cts.length, contactados: m.contactados + cts.filter(x => (x.estado || 'nuevo') !== 'nuevo').length, replies: m.replies + cts.filter(x => ['respondio', 'interesado', 'reunion'].includes(x.disposition)).length, ganados: m.ganados + cts.filter(x => x.estado === 'ganado').length };
+    return { seqs: seqIds.length, leads: m.leads + cts.length, contactados: m.contactados + (c.n_contactados || 0), replies: m.replies + (c.n_respuestas || 0), ganados: m.ganados + cts.filter(x => x.estado === 'ganado').length };
   }
   function _cmRows() {
     const favs = _cmFavs();
@@ -24262,7 +24262,7 @@ const LeadManagerModule = (() => {
   async function _cmCall(ids, action, extra) {
     const r = await apiFetch(`${API}/campaigns/bulk`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, action, ...(extra || {}) }) });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'No se pudo aplicar');
-    (j.campaigns || []).forEach(nc => { const i = _campaigns.findIndex(x => x.id === nc.id); if (i >= 0) _campaigns[i] = nc; });
+    (j.campaigns || []).forEach(nc => { const i = _campaigns.findIndex(x => x.id === nc.id); if (i >= 0) _campaigns[i] = { ..._campaigns[i], ...nc }; });
     if (['pause', 'resume', 'archive'].includes(action)) await _cmRefreshSeq();
     return j;
   }
