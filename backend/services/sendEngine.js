@@ -486,7 +486,8 @@ async function _saltarA(pool, enr, steps, curIdx, skipIdx, conSalida) {
   if (cur && tgt && (_isWindowed(cur) || _isWindowed(tgt))) {
     const d = Math.max(0, (tgt.dia || 1) - (cur.dia || 1));
     if (d > 0) {
-      const when = (await calendario.deSecuencia(pool, enr.sequence_id)).sumar(_todayUTC(), d).toISOString();
+      const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
+      const when = cal.sumar(calendario.hoyEn(cal.tz), d).toISOString();
       await pool.query(`UPDATE lm_contact_sequences SET paso=$1, next_action_at=$3 WHERE id=$2`, [skipIdx + 1, enr.enr_id, when]);
       return;
     }
@@ -504,8 +505,9 @@ async function _fechaDelPaso(pool, enr, steps, curIdx) {
   const gap = _espera(steps[prev], steps[curIdx], enr, steps[curIdx].espera_dias > 0 ? steps[curIdx].espera_dias : (steps[curIdx].dia || 1) - (steps[prev].dia || 1));
   if (!(gap > 0)) return null;
   const d = new Date(String(enr.paso_date).slice(0, 10) + 'T00:00:00Z');
-  const dia = (await calendario.deSecuencia(pool, enr.sequence_id)).sumar(d, gap);
-  if (dia <= _todayUTC()) return null;
+  const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
+  const dia = cal.sumar(d, gap);
+  if (dia <= calendario.hoyEn(cal.tz)) return null;
   dia.setUTCHours(5);   // madrugada en Europa y América: la hora real la decide la ventana de envío
   return dia;
 }
@@ -592,11 +594,13 @@ async function _advance(pool, enr, steps, curIdx) {
     return;
   }
   const days = _espera(steps[curIdx], next, enr, _delayDays(steps[curIdx], next));
-  // se cuenta desde hoy según el calendario de la secuencia (días de envío y festivos)
-  const target = (await calendario.deSecuencia(pool, enr.sequence_id)).sumar(_todayUTC(), days);
+  // se cuenta desde hoy (fecha en la zona de la secuencia) con los días de envío y los festivos de la empresa del contacto
+  const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
+  const hoy = calendario.hoyEn(cal.tz), target = cal.sumar(hoy, days);
+  target.setUTCHours(5);
   await pool.query(
-    `UPDATE lm_contact_sequences SET paso=$1, next_action_at=$2, paso_date=CURRENT_DATE WHERE id=$3`,
-    [nextIdx + 1, target.toISOString(), enr.enr_id]
+    `UPDATE lm_contact_sequences SET paso=$1, next_action_at=$2, paso_date=$4::date WHERE id=$3`,
+    [nextIdx + 1, target.toISOString(), enr.enr_id, hoy.toISOString().slice(0, 10)]
   );
   // Umbral configurable (rotacion_empresa_paso): activar al siguiente en cuanto
   // el actual llega a ESE paso sin haber respondido, sin esperar a que termine
@@ -696,8 +700,8 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
 
   // Días de cadencia de la secuencia: si hoy no es día permitido, reprograma al próximo día permitido.
   const seqMask = _sanSendDays(enr.send_days);
-  // Festivo nacional del país de la secuencia (fecha local del prospecto): ese día no sale ni se prepara nada.
-  const cal = calendario.calendario({ send_days: enr.send_days, festivos: enr.festivos, conteo_dias: enr.conteo_dias, timezone: enr.seq_timezone });
+  // Festivo donde está la empresa del contacto (fecha local de la secuencia): ese día no sale ni se prepara nada.
+  const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
   const feriado = cal.feriadoHoy();
   if (seqMask[wdIdx] !== '1' || feriado) {
     const base = feriado ? calendario.hoyEn(cal.tz) : _todayUTC(); base.setUTCDate(base.getUTCDate() + 1); // desde mañana → garantiza día futuro
@@ -1053,7 +1057,7 @@ async function advancePastStep(pool, userId, contactId, sequenceId, stepId) {
 // semana, intervalo entre envíos de la secuencia). Es una estimación, no una promesa.
 async function estimateSendTimes(pool, uid) {
   const { rows } = await pool.query(`
-    SELECT m.id, m.sequence_id, m.scheduled_at, s.send_days, s.festivos, s.timezone AS seq_tz, COALESCE(s.send_interval_min,5)::numeric / nv_mb_n(s.outbound_client_id) AS iv,
+    SELECT m.id, m.contact_id, m.sequence_id, m.scheduled_at, s.send_days, s.festivos, s.timezone AS seq_tz, COALESCE(s.send_interval_min,5)::numeric / nv_mb_n(s.outbound_client_id) AS iv,
            cfg.window_start, cfg.window_end, cfg.send_weekends, cfg.timezone AS cfg_tz,
            s.daily_limit AS seq_limit, s.outbound_client_id AS ocid,
            (SELECT MAX(mi.sent_at) FROM lm_messages mi WHERE mi.sequence_id=m.sequence_id) AS last_sent,
@@ -1086,7 +1090,7 @@ async function estimateSendTimes(pool, uid) {
   };
   for (const r of rows) {
     const tz = r.seq_tz || r.cfg_tz || 'America/Lima', ws = r.window_start ?? 9, we = r.window_end ?? 18, mask = _sanSendDays(r.send_days);
-    const cal = calendario.calendario({ send_days: r.send_days, festivos: r.festivos, timezone: r.seq_tz });
+    const cal = calendario.calendario({ send_days: r.send_days, festivos: r.festivos, timezone: r.seq_tz }, await calendario.ubicacionDe(pool, r.contact_id));
     const wsTz = r.cfg_tz || 'America/Lima', lim = r.seq_limit > 0 ? r.seq_limit : 0;
     const dayKey = d => new Intl.DateTimeFormat('en-CA', { timeZone: wsTz }).format(d);
     const ivMs = Math.max(r.iv, 1) * 60000;
@@ -1245,7 +1249,7 @@ async function _flushApproved(pool, apiBase) {
       if (hour < (m.window_start ?? 9) || hour >= (m.window_end ?? 18)) continue;
       if (weekend && !m.send_weekends) continue;
       if (_sanSendDays(m.send_days)[wdIdx] !== '1') continue;
-      if (calendario.calendario({ festivos: m.festivos, timezone: m.seq_timezone }).feriadoHoy()) continue;   // festivo: sale el siguiente día de envío
+      if (calendario.calendario({ festivos: m.festivos, timezone: m.seq_timezone }, await calendario.ubicacionDe(pool, m.contact_id)).feriadoHoy()) continue;   // festivo donde está su empresa: sale el siguiente día
       // Guarda de opt-out: si el contacto quedó "no interesado"/"no contactar" DESPUÉS de
       // aprobar el borrador (o de crearlo), el email aprobado NO sale jamás.
       if (['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado'].includes(m.k_disposition)) {
@@ -1470,11 +1474,11 @@ async function _draftPreapproved(pool) {
   // Red de seguridad (autocuración): un contacto en el paso 1 cuya fecha de arranque (start_date) ya llegó NO puede tener next_action_at en el futuro
   // (solo "Repartir/re-anclar" la mueve, y ese camino cambia también start_date). Si pasa, algo la aplazó por error: se restaura a su fecha real
   // y se avisa en el log, para que un borrador aprobado nunca se quede esperando indefinidamente.
-  // hoy festivo → esas secuencias no se «restauran» (el motor aplaza a propósito)
-  const enFiesta = (await pool.query(`SELECT id, send_days, festivos, timezone FROM sequences WHERE estado='activa' AND send_mode='preaprobado'`).catch(() => ({ rows: [] }))).rows.filter(s => calendario.calendario(s).feriadoHoy()).map(s => s.id);
+  // quien hoy está de fiesta no se «restaura» (se aplazó a propósito)
+  const enFiesta = (await calendario.enFiestaHoy(pool).catch(() => [])).map(r => r.id);
   await pool.query(`UPDATE lm_contact_sequences cs SET next_action_at = cs.start_date::timestamptz
       FROM sequences s
-     WHERE s.id = cs.sequence_id AND s.estado='activa' AND s.send_mode='preaprobado' AND NOT (s.id = ANY($1::int[]))
+     WHERE s.id = cs.sequence_id AND s.estado='activa' AND s.send_mode='preaprobado' AND NOT (cs.id = ANY($1::int[]))
        AND cs.estado='activo' AND cs.paso = 1 AND cs.start_date IS NOT NULL AND cs.start_date <= CURRENT_DATE
        AND cs.next_action_at > NOW() + interval '5 minutes'
        -- solo en día de cadencia permitido (si hoy no se envía, el motor mueve la fecha al próximo día permitido a propósito)
@@ -1524,6 +1528,41 @@ async function _autoActivate(pool) {
 }
 
 let _runningSince = 0;
+// Pausados por «sin email» que YA tienen uno (ficha, columnas, importación, extensión, Claude…): se reanudan solos en secuencias
+// activas y se cierra su aviso. Quien ya respondió o salió no vuelve; un email personal que ya rebotó no cuenta.
+async function _reanudarConEmail(pool) {
+  const { rows } = await pool.query(
+    `UPDATE lm_contact_sequences cs SET estado='activo', paused_reason='', next_action_at=COALESCE(cs.next_action_at, NOW())
+       FROM lm_contacts k, sequences s
+      WHERE k.id = cs.contact_id AND s.id = cs.sequence_id AND s.estado = 'activa' AND cs.estado = 'pausado' AND cs.paused_reason = 'sin_email'
+        AND (COALESCE(k.email,'') <> '' OR (BTRIM(COALESCE(k.email_personal,'')) ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+             AND NOT EXISTS (SELECT 1 FROM lm_messages b WHERE b.user_id = cs.user_id AND b.contact_id = k.id AND b.estado = 'bounced' AND lower(b.to_email) = lower(BTRIM(k.email_personal)))))
+        AND COALESCE(k.disposition,'') NOT IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar')
+      RETURNING cs.user_id, cs.contact_id, s.nombre AS seq_nombre`);
+  for (const r of rows) {
+    await pool.query(`UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente' AND tipo='tarea' AND nota = $3`,
+      [r.user_id, r.contact_id, `[${r.seq_nombre}] Contacto sin email — agregar email para reanudar`]);
+  }
+  if (rows.length) console.log(`[send-engine] ${rows.length} contacto(s) reanudados: ya tienen email`);
+  return rows.length;
+}
+
+// Festivos: cada 15 min se recolocan las tandas sin empezar (quien descansa espera y entran los de otras zonas) y en cada pasada
+// se aplaza lo que hoy le tocaba a alguien cuya empresa está de fiesta.
+let _replanAt = 0;
+async function _festivos(pool) {
+  if (Date.now() - _replanAt > 15 * 60 * 1000) {
+    _replanAt = Date.now();
+    const { rows } = await pool.query("SELECT id FROM sequences WHERE estado='activa' AND festivos <> 'no'");
+    for (const s of rows) {
+      const n = await calendario.replanInicios(pool, s.id);
+      if (n) console.log(`[send-engine] festivos: ${n} fecha(s) de arranque recolocadas en la secuencia ${s.id}`);
+    }
+  }
+  const n = await calendario.aplazarFestivos(pool, await calendario.enFiestaHoy(pool));
+  if (n) console.log(`[send-engine] festivos: ${n} contacto(s) pasan a su siguiente día de trabajo`);
+}
+
 async function tick(pool, apiBase, gmailCallback) {
   // Watchdog anti-cuelgue: si un tick anterior quedó colgado (query al pooler que
   // nunca resuelve), _running quedaba en true PARA SIEMPRE y el motor moría en
@@ -1534,6 +1573,8 @@ async function tick(pool, apiBase, gmailCallback) {
   _lastTickAt = Date.now();
   try {
     await _autoActivate(pool).catch(e => console.warn('[send-engine] auto-activar:', e.message));
+    await _reanudarConEmail(pool).catch(e => console.warn('[send-engine] reanudar-con-email:', e.message));
+    await _festivos(pool).catch(e => console.warn('[send-engine] festivos:', e.message));
     await _draftPreapproved(pool).catch(e => console.warn('[send-engine] draft-preaprobado:', e.message));
     await _flushScheduled(pool, apiBase).catch(e => console.warn('[send-engine] scheduled:', e.message));
     await _flushApproved(pool, apiBase).catch(e => console.warn('[send-engine] approved:', e.message));

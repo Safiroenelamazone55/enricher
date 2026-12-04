@@ -23256,7 +23256,8 @@ const LeadManagerModule = (() => {
   let _clients = [];          // clientes outbound (unidad principal)
   let _campaigns = [];        // campañas (Fase 2)
   let _sequences = [];        // secuencias (Fase 3)
-  let _fest = { paises: [], zonas: {} }, _festIdx = {}, _calMemo = new WeakMap();   // festivos nacionales (GET /lm/festivos)
+  let _fest = { paises: [], zonas: {} }, _festIdx = {}, _calMemo = new WeakMap();   // festivos (GET /lm/festivos)
+  let _festRes = null;   // quién descansa en cada secuencia (GET /lm/festivos/resumen)
   let _seqOnCreated = null;   // callback(seq) opcional — si está seteado, saveSequence lo llama en vez de navegar a la secuencia (usado por el compose del Inbox)
   let _cmpOnCreated = null;   // mismo patrón que _seqOnCreated pero para campañas — usado por "Crear nueva" en bulkAddOpen
   let _steps = [];            // pasos de secuencia (Fase 3)
@@ -23362,7 +23363,7 @@ const LeadManagerModule = (() => {
       apiFetch(`${API}/lm/custom-fields`).then(r => r && r.ok && r.json().then(j => { _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; _renderBody(); })).catch(() => {});
     }
     try {
-      const [lr, cr, cmr, sr, str, ar, cor, ctr, tplr, mbr, fer] = await Promise.all([
+      const [lr, cr, cmr, sr, str, ar, cor, ctr, tplr, mbr, fer, fres] = await Promise.all([
         apiFetch(`${API}/leads`).catch(() => null),
         apiFetch(`${API}/outbound-clients`).catch(() => null),
         apiFetch(`${API}/campaigns`).catch(() => null),
@@ -23374,8 +23375,10 @@ const LeadManagerModule = (() => {
         apiFetch(`${API}/lm/templates`).catch(() => null),
         apiFetch(`${API}/lm/mailboxes`).catch(() => null),
         apiFetch(`${API}/lm/festivos`).catch(() => null),
+        apiFetch(`${API}/lm/festivos/resumen`).catch(() => null),
       ]);
       if (fer && fer.ok) _festSet(await fer.json().catch(() => null));
+      if (fres && fres.ok) _festSetRes(await fres.json().catch(() => null));
       _data       = (lr && lr.ok)   ? await lr.json()  : [];
       _clients    = (cr && cr.ok)   ? await cr.json()  : [];
       _campaigns  = (cmr && cmr.ok) ? await cmr.json() : [];
@@ -25812,8 +25815,7 @@ const LeadManagerModule = (() => {
       out += `<span class="seq-start-chip" title="Fecha de inicio de la secuencia">${NI('calendar', 12)} ${future ? 'Arranca' : 'Inició'} ${d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' })}</span>`;
     }
     if (s.timezone) { const w = _suggestWindow(s.timezone); out += `<span class="seq-tz-chip" title="Zona del prospecto: ${esc(s.timezone)}. Ventana recomendada 9–11 h de su hora local.">${NI('clock', 12)} ${esc(_tzShort(s.timezone))} · envía ≈ ${w.her} tu hora</span>`; }
-    const fp = _cal(s).paises;
-    if (fp.length) out += `<span class="seq-tz-chip" title="Nova no envía en los festivos nacionales">${NI('calendar', 12)} Festivos: ${esc(fp.map(p => _festIdx[p].nombre).join(', '))}</span>`;
+    if ((s.festivos || 'auto') !== 'no' && _fest.paises.length) out += `<span class="seq-tz-chip" title="Nova no envía a quien está de festivo">${NI('calendar', 12)} Festivos: ${esc((s.festivos || 'auto') === 'auto' ? 'según cada empresa' : _festTexto(s))}</span>`;
     return out;
   }
   function tzSearch() {
@@ -25965,7 +25967,7 @@ const LeadManagerModule = (() => {
     if (!launched) return `<div class="lz-ban lz-ban--i"><span>Esta secuencia aún <b>no se ha lanzado</b>: no se envía nada hasta que la lances.</span></div>`;
     if (s.estado !== 'activa') return `<div class="lz-ban lz-ban--w"><span>La secuencia está <b>${esc((_CC_SEQ_EST || {})[s.estado] || s.estado)}</b>: no se están enviando actividades.</span></div>`;
     const fi = _festInfo(s, 0);
-    if (fi && fi.hoy) return `<div class="lz-ban lz-ban--w"><span>Hoy no se envían actividades: <b>festivo en ${esc(fi.f.paisNombre)} (${esc(fi.f.nombre)})</b>. Se reanuda el ${_fmtDiaL(fi.reanuda)}. <a href="javascript:void(0)" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar planificación de envío</a></span></div>`;
+    if (fi && fi.hoy && fi.todos) return `<div class="lz-ban lz-ban--w"><span>Hoy no se envían actividades: <b>festivo en ${_festZonas(fi.zonas)} (${esc(fi.nombre)})</b>. Se reanuda el ${_fmtDiaL(fi.reanuda)}. <a href="javascript:void(0)" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar planificación de envío</a></span></div>`;
     const tz = s.timezone || 'America/Lima', days = _sanSendDays(s.send_days);
     let hh = 12, wd = 1, label = '';
     try { const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(new Date()); const g = k => (p.find(x => x.type === k) || {}).value; hh = parseInt(g('hour')); wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(g('weekday')); label = g('hour') + ':' + g('minute'); } catch (_) {}
@@ -28403,11 +28405,11 @@ ${rhead}${foot}
     const cfg = card('Configuración', kv([
       ['Estado', esc(ES[s.estado] || s.estado || '')], ['Cliente', cli ? esc(cli.nombre) : ''], ['Campaña', cmp ? esc(cmp.nombre) : ''],
       ['Modo de envío', esc(MODE[s.send_mode] || MODE.manual)], ['Zona horaria', esc(s.timezone || '')], ['Días de envío', sendDays],
-      ['Festivos (sin envío)', esc(_cal(s).paises.map(p => _festIdx[p].nombre).join(', ') || (s.festivos === 'no' ? 'No se pausa' : 'Sin calendario'))], ['Esperas entre pasos', s.conteo_dias === 'naturales' ? 'Días naturales' : 'Días de envío'],
+      ['Festivos (sin envío)', esc(_festTexto(s))], ['Esperas entre pasos', s.conteo_dias === 'naturales' ? 'Días naturales' : 'Días de envío'],
       ['Inicio', s.starts_on ? esc(String(s.starts_on).slice(0, 10)) : ''], ['Contactos que arrancan por día', s.drip_per_day ? s.drip_per_day : ''],
       ['Límite diario de envíos', s.daily_limit ? s.daily_limit : ''], ['Pasos', steps.length ? steps.length + (lastDia ? ' · último paso el día ' + lastDia : '') : 'Sin pasos'],
     ]) + `<div style="margin-top:12px"><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar configuración</button></div>`);
-    const fiestas = _cal(s).paises.length ? card('Próximos festivos', `<div class="fest-proxl">${_festProximos(_cal(s).paises, 6)}</div>`, 'esos días Nova no envía') : '';
+    const fiestas = _cal(s).paises.length ? card('Próximos festivos', `<div class="fest-proxl">${_festProximos(_cal(s).paises, 6)}</div>`, (s.festivos || 'auto') === 'auto' ? 'nacionales; cada empresa suma los de su zona' : 'esos días Nova no envía') : '';
     if (!list) return cfg + fiestas + `<div class="cp-empty2" style="padding:22px">Cargando contactos…</div>`;
     const empresasN = new Set(list.map(c => c.company_id != null ? 'i' + c.company_id : 'n' + (c.company_nombre || '').toLowerCase())).size;
     const count = (arr, fn) => { const m = {}; arr.forEach(x => { const k = fn(x); if (k) m[k] = (m[k] || 0) + 1; }); return m; };
@@ -29444,8 +29446,8 @@ ${rhead}${foot}
   // primer día permitido por la cadencia de la secuencia (L–V…), saltando fin de semana
   // y, si hoy ya pasó la ventana horaria, al día siguiente. Así "aprobar el sábado" no
   // dice "hoy" sino "lun 21 jul" — que es cuando el motor realmente lo suelta.
-  function _nextSendDay(scheduledAt, seqId) {
-    const cal = _seqCal(seqId);
+  function _nextSendDay(scheduledAt, seqId, cid) {
+    const cal = _seqCal(seqId, cid);
     const cfg = _sendCfg || {};
     const wEnd = cfg.window_end != null ? +cfg.window_end : 18;
     const weekends = !!cfg.send_weekends;
@@ -29462,8 +29464,8 @@ ${rhead}${foot}
     }
     return _dayOf(d);
   }
-  function _apFmtDate(scheduledAt, seqId) {
-    const d = _nextSendDay(scheduledAt, seqId), t = _dayOf(new Date());
+  function _apFmtDate(scheduledAt, seqId, cid) {
+    const d = _nextSendDay(scheduledAt, seqId, cid), t = _dayOf(new Date());
     const diff = Math.round((d - t) / 86400000);
     if (diff <= 0) return 'hoy';
     if (diff === 1) return 'mañana';
@@ -29475,7 +29477,7 @@ ${rhead}${foot}
       <span class="ap-row__ico">✋</span>
       <div class="ap-row__main">
         <div class="ap-row__t"><b>${esc(nm)}</b>${a.empresa ? ` · ${esc(a.empresa)}` : ''} — ${esc(a.asunto || '(sin asunto)')}</div>
-        <div class="ap-row__s">${esc(a.seq_nombre)} · envío <b>${_apFmtDate(a.scheduled_at, a.sequence_id)}</b> · ${esc(a.to_email)}</div>
+        <div class="ap-row__s">${esc(a.seq_nombre)} · envío <b>${_apFmtDate(a.scheduled_at, a.sequence_id, a.contact_id)}</b> · ${esc(a.to_email)}</div>
         ${(a.gaps && a.gaps.length) ? `<div class="ap-row__gap" title="${esc(a.gaps.map(g => g.motivo + ': ' + g.texto).join(' | '))}">⚠ Falta un dato en el mensaje (${esc(a.gaps[0].motivo)}: ${esc(a.gaps[0].texto)}). Complétalo en «Revisar / editar» para poder aprobarlo.</div>` : ''}
       </div>
       <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.apReviewG(${a.sequence_id},${a.id})">Revisar / editar</button>
@@ -29777,19 +29779,25 @@ ${rhead}${foot}
       <div class="seq-tasks">${apl.map(_apRowHtml).join('')}</div>`;
   }
   // Aprobar todos los emails de la lista (los que se ven con el filtro actual). Piden confirmación: al aprobarlos, salen en su fecha desde el buzón del cliente.
-  let _apAllBusy = false;
-  async function taskApproveAll() {
+  let _apAllBusy = false, _apAllPend = null;
+  function taskApproveAll(ids) {
     if (_apAllBusy) return;
-    const todos = _apF(); if (!todos.length) return;
-    const sinDatos = todos.filter(a => a.gaps && a.gaps.length), lista = todos.filter(a => !(a.gaps && a.gaps.length));
+    const todos = Array.isArray(ids) ? (_apList || []).filter(a => ids.includes(a.id)) : _apF(); if (!todos.length) return;
+    const sinBuzon = todos.filter(a => a.sin_buzon), conBuzon = todos.filter(a => !a.sin_buzon);
+    if (!conBuzon.length) { showBanner('No se puede aprobar: este cliente no tiene un buzón conectado. Conéctalo en Clientes outbound y vuelve a intentarlo.', 'error'); return; }
+    const sinDatos = conBuzon.filter(a => a.gaps && a.gaps.length), lista = conBuzon.filter(a => !(a.gaps && a.gaps.length));
     if (!lista.length) { showBanner(`Los ${todos.length} emails tienen datos sin completar (ciudad, empresa…): ábrelos con «Revisar / editar» y complétalos antes de aprobar.`, 'error'); return; }
     { const sinTz = [...new Set(lista.map(x => x.sequence_id))].map(id => (_sequences || []).find(q => q.id === id)).filter(q => q && !String(q.timezone || '').trim());
       if (sinTz.length) { showBanner(`Primero define la zona horaria de la secuencia «${sinTz[0].nombre}»${sinTz.length > 1 ? ` (y ${sinTz.length - 1} más)` : ''} (Editar secuencia → Zona horaria): sin ella no se sabe a qué hora programar el envío.`, 'error'); return; } }
-    if (!confirm(`¿Aprobar ${lista.length} email${lista.length !== 1 ? 's' : ''} de esta lista?${sinDatos.length ? `
-
-${sinDatos.length} no se aprobará${sinDatos.length !== 1 ? 'n' : ''}: les falta un dato (ciudad, empresa…). Queda${sinDatos.length !== 1 ? 'n' : ''} en la lista para que los completes.` : ''}
-
-Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su secuencia.`)) return;
+    const avisoBuzon = sinBuzon.length ? `<div class="apall-w">${sinBuzon.length} no se aprobará${sinBuzon.length !== 1 ? 'n' : ''}: su cliente no tiene un buzón conectado (${esc([...new Set(sinBuzon.map(a => a.seq_nombre || 'secuencia'))].join(', '))}).</div>` : '';
+    _apAllPend = { lista, sinDatos };
+    const porSeq = [...new Set(lista.map(a => a.sequence_id))].map(id => { const g = lista.filter(a => a.sequence_id === id); return `<div class="apall-r"><span>${esc(g[0].seq_nombre || 'Secuencia')}</span><b>${g.length}</b></div>`; }).join('');
+    _llModal(`Aprobar ${lista.length} email${lista.length !== 1 ? 's' : ''}`, `<p class="ll-m__p">Saldrán en su fecha desde el buzón de cada cliente, espaciados según el intervalo de su secuencia.</p><div class="apall-l">${porSeq}</div>${sinDatos.length ? `<div class="apall-w">${sinDatos.length} no se aprobará${sinDatos.length !== 1 ? 'n' : ''}: les falta un dato (ciudad, empresa…). Queda${sinDatos.length !== 1 ? 'n' : ''} en la lista para que lo completes.</div>` : ''}${avisoBuzon}`,
+      `<button class="ll-btn" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="ll-pri" onclick="LeadManagerModule.taskApproveAllGo()">Aprobar ${lista.length}</button>`, 460);
+  }
+  async function taskApproveAllGo() {
+    if (_apAllBusy || !_apAllPend) return;
+    const { lista, sinDatos } = _apAllPend; _apAllPend = null; llModalClose();
     _apAllBusy = true;
     const btn = document.getElementById('lm-ap-all');
     let hechos = 0, fallos = [], i = 0;
@@ -29823,7 +29831,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
       _apList = (_apList || []).filter(x => x.id !== mid);
       if (it) { const s = _sequences.find(x => x.id === it.sequence_id); if (s && s.awaiting > 0) s.awaiting--; }
       _renderBody();
-      showBanner(`✓ Aprobado — saldrá ${it ? _apFmtDate(it.scheduled_at, it.sequence_id) : 'en su fecha'} desde el buzón del cliente`, 'success');
+      showBanner(`✓ Aprobado — saldrá ${it ? _apFmtDate(it.scheduled_at, it.sequence_id, it.contact_id) : 'en su fecha'} desde el buzón del cliente`, 'success');
     } catch (e) { showBanner('Error: ' + e.message, 'error'); }
   }
   // Revisar un email antes de aprobarlo: abre la FICHA del contacto (como cualquier otra tarea) con el mensaje editable y la vista previa;
@@ -30099,7 +30107,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         <span class="ap-row__ico">✋</span>
         <div class="ap-row__main">
           <div class="ap-row__t"><b>${esc(nm)}</b>${a.empresa ? ` · ${esc(a.empresa)}` : ''} — ${esc(a.asunto || '(sin asunto)')}</div>
-          <div class="ap-row__s">Paso día ${a.paso_dia || '?'} · sale <b>${esc(_apFmtDate(a.scheduled_at, seqId))}</b> · ${esc(a.to_email)}</div>
+          <div class="ap-row__s">Paso día ${a.paso_dia || '?'} · sale <b>${esc(_apFmtDate(a.scheduled_at, seqId, a.contact_id))}</b> · ${esc(a.to_email)}</div>
         </div>
         <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.seqGoApprove(${seqId},${a.id})">Revisar / editar</button>
         <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.seqAppAction(${a.id},'approve')">✓ Aprobar</button>
@@ -30444,7 +30452,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="seq-app${approved ? ' seq-app--ok' : ''}">
       <div class="seq-app__hd">
         <div class="seq-app__who">${meta}</div>
-        ${approved ? `<span class="ibx-b" style="background:var(--primary-soft);color:var(--primary)">Aprobado · sale ${esc(_apFmtDate(a.scheduled_at, _activeSeq))}</span>` : `<span class="ibx-b ibx-b--ooo">Paso día ${a.paso_dia || '?'} · envío ${esc(_apFmtDate(a.scheduled_at, _activeSeq))}</span>`}
+        ${approved ? `<span class="ibx-b" style="background:var(--primary-soft);color:var(--primary)">Aprobado · sale ${esc(_apFmtDate(a.scheduled_at, _activeSeq, a.contact_id))}</span>` : `<span class="ibx-b ibx-b--ooo">Paso día ${a.paso_dia || '?'} · envío ${esc(_apFmtDate(a.scheduled_at, _activeSeq, a.contact_id))}</span>`}
       </div>
       ${(a.gaps && a.gaps.length) ? `<div style="margin:8px 0;padding:8px 12px;background:#FEE2E2;border:1px solid #F5B5B5;font-size:12px;color:#991B1B"><b>⚠ Le falta un dato a este mensaje y no se puede aprobar así.</b> ${a.gaps.map(g => esc(g.motivo) + ' en el ' + esc(g.campo) + ': <code>' + esc(g.texto) + '</code>').join(' · ')}. Complétalo en el texto (o corrige el dato del contacto) y vuelve a aprobar.</div>` : ''}
       ${(a.vars_vacias && a.vars_vacias.length) ? `<div style="margin:8px 0;padding:8px 12px;background:#FEF3C7;border:1px solid #F5D9A0;font-size:12px;color:#92400E"><b>⚠ Hay huecos en este mensaje.</b> Estas variables no tienen valor para este contacto y salen en blanco: ${a.vars_vacias.map(v => '<code>{{' + esc(v) + '}}</code>').join(', ')}. Corrige el dato del contacto o edita el texto antes de aprobar.</div>` : ''}
@@ -30745,13 +30753,12 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     if (seq && seq.estado !== 'activa') return [];
     const steps = _seqSteps(id);
     const list = Array.isArray(_seqContacts) ? _seqContacts : [];
-    const cal = _seqCal(id);
     return list.filter(e => e.estado === 'activo').map(e => {
       const eff = _effIdx(steps, e.contact_id, (e.paso || 1) - 1);
       if (eff < 0) return null;
       const st = steps[eff];
       if (!_pasoEsTareaManual(st, id)) return null;   // email automático → no es tarea manual
-      const due = _dueForEff(steps, e.contact_id, eff, e.enrolled_at, e.paso_date, cal);
+      const due = _dueForEff(steps, e.contact_id, eff, e.enrolled_at, e.paso_date, _seqCal(id, e.contact_id));
       return { e, st, due };
     }).filter(Boolean).sort((a, b) => a.due - b.due || (a.st.hora || '99:99').localeCompare(b.st.hora || '99:99')
       // Desempate cuando dos tareas caen el MISMO día y ninguna tiene hora fija
@@ -30779,7 +30786,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return list.map(row => {
       const raw = row.due_date || row.created_at;
       const d = raw ? new Date(raw + (row.due_date ? 'T00:00:00' : '')) : new Date();
-      return { kind: 'company', row, st, due: _cal(seq).sinHoyFestivo(new Date(d.toDateString())) };
+      return { kind: 'company', row, st, due: _cal(seq, row.fest_loc).sinHoyFestivo(new Date(d.toDateString())) };
     }).sort((a, b) => a.due - b.due);
   }
   function _seqCoTaskRow(t, seqId, today) {
@@ -32110,13 +32117,13 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         if (eff < 0) return;
         const st = steps[eff];
         if (!_pasoEsTareaManual(st, sq.id)) return;   // email automático → lo envía el motor
-        const due = _dueForEff(steps, c.id, eff, sq.enrolled_at, sq.paso_date, _seqCal(sq.id));
+        const due = _dueForEff(steps, c.id, eff, sq.enrolled_at, sq.paso_date, _seqCal(sq.id, c.id));
         out.push({ c: c, sq: sq, st: st, due: due });
       });
     });
     return out.sort((a, b) => a.due - b.due || (a.st.hora || '99:99').localeCompare(b.st.hora || '99:99'));
   }
-  // ── Calendario de envío por secuencia: días marcados (Lun→Dom, '1'=permitido) + festivos nacionales + forma de contar las esperas.
+  // ── Calendario de envío por secuencia: días marcados (Lun→Dom, '1'=permitido) + festivos de donde está la empresa + forma de contar las esperas.
   // MISMA regla que backend/services/calendario.js: si se cambia una, se cambia la otra.
   function _sanSendDays(v) { const s = String(v || ''); return (/^[01]{7}$/.test(s) && s.includes('1')) ? s : '1111100'; }
   function _rollFwdLocal(date, mask) { const x = new Date(date); for (let i = 0; i < 7; i++) { if (mask[(x.getDay() + 6) % 7] === '1') return x; x.setDate(x.getDate() + 1); } return x; }
@@ -32125,11 +32132,21 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     _fest = d; _festIdx = {}; _calMemo = new WeakMap();
     d.paises.forEach(p => { _festIdx[p.k] = { nombre: p.nombre, dias: Object.fromEntries(p.fechas) }; });
   }
-  function _festPaises(festivos, tz) {
+  function _festSetRes(d) { _festRes = d && Array.isArray(d.dias) ? d : null; }
+  // Calendarios que respeta un contacto. loc = dónde está su empresa ('ES-MD', 'PE'…; 'XX' sin calendario; '' no se sabe).
+  function _festPaises(festivos, tz, loc) {
     const v = festivos || 'auto';
     if (v === 'no') return [];
-    if (v === 'auto') { const p = _fest.zonas[tz]; return p && _festIdx[p] ? [p] : []; }
-    return v.split(',').filter(c => _festIdx[c]);
+    if (v === 'auto') { const p = loc || _fest.zonas[tz]; return p && _festIdx[p] ? [p] : []; }
+    const l = v.split(','), base = String(loc || '').split('-')[0];
+    return (loc && loc.includes('-') && l.includes(base) ? l.map(p => (p === base ? loc : p)) : l).filter(c => _festIdx[c]);
+  }
+  // Ubicación de la empresa de cada contacto (la calcula el servidor: contacts[].fest_loc).
+  let _festLocMapa = new Map(), _festLocSrc = null, _festLocN = -1;
+  function _festLoc(cid) {
+    const l = _contacts || [];
+    if (_festLocSrc !== l || _festLocN !== l.length) { _festLocSrc = l; _festLocN = l.length; _festLocMapa = new Map(l.map(c => [c.id, c.fest_loc || ''])); }
+    return _festLocMapa.get(cid) || '';
   }
   const _isoLocal = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const _masDias = (d, n) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() + n); return x; };
@@ -32143,9 +32160,13 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     _hoyMemo[tz || ''] = { at: Date.now(), d: d.getTime() };
     return d;
   }
-  function _cal(s) {
-    if (s && _calMemo.has(s)) { const m = _calMemo.get(s); if (m.key === [s.send_days, s.festivos, s.conteo_dias, s.timezone].join('|')) return m.cal; }
-    const q = s || {}, mask = _sanSendDays(q.send_days), tz = q.timezone || '', paises = _festPaises(q.festivos, tz), conteo = q.conteo_dias === 'naturales' ? 'naturales' : 'envio';
+  function _cal(s, loc) {
+    loc = loc || '';
+    const key = s ? [s.send_days, s.festivos, s.conteo_dias, s.timezone].join('|') : '';
+    let m = s ? _calMemo.get(s) : null;
+    if (m && m.key !== key) m = null;
+    if (m && m.l.has(loc)) return m.l.get(loc);
+    const q = s || {}, mask = _sanSendDays(q.send_days), tz = q.timezone || '', paises = _festPaises(q.festivos, tz, loc), conteo = q.conteo_dias === 'naturales' ? 'naturales' : 'envio';
     const feriado = d => { if (!paises.length) return null; const f = _isoLocal(d); for (const p of paises) { const n = _festIdx[p].dias[f]; if (n) return { pais: p, paisNombre: _festIdx[p].nombre, nombre: n }; } return null; };
     const permitido = d => mask[(d.getDay() + 6) % 7] === '1' && !feriado(d);
     const rodar = d => { let x = _masDias(d, 0); for (let i = 0; i < 60; i++) { if (permitido(x)) return x; x = _masDias(x, 1); } return _masDias(d, 0); };
@@ -32160,46 +32181,99 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     // Si algo ya toca pero HOY es festivo allí, pasa al siguiente día de envío (como una campaña pausada por festivo).
     const sinHoyFestivo = due => { if (!paises.length) return due; const h = _hoyEn(tz); if (!feriado(h)) return due; const lim = Math.max(h.getTime(), _masDias(new Date(), 0).getTime()); return due.getTime() > lim ? due : rodar(_masDias(h, 1)); };
     const cal = { mask, tz, paises, conteo, feriado, permitido, rodar, sumar, desdeInicio, sinHoyFestivo };
-    if (s) _calMemo.set(s, { key: [s.send_days, s.festivos, s.conteo_dias, s.timezone].join('|'), cal });
+    if (s) { if (!m) _calMemo.set(s, m = { key, l: new Map() }); m.l.set(loc, cal); }
     return cal;
   }
-  function _seqCal(seqId) { return _cal((_sequences || []).find(x => x.id === seqId)); }
+  function _seqCal(seqId, cid) { return _cal((_sequences || []).find(x => x.id === seqId), cid ? _festLoc(cid) : ''); }
   const _fmtDiaL = d => d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
   const _festIco = (n) => _llI('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m10 14 4 4M14 14l-4 4"/>', n);
-  // Festivo HOY (fecha del prospecto) o el próximo en un día que se habría enviado.
+  // Festivo HOY (fecha del prospecto) o el próximo en un día de envío. «todos» = descansa la secuencia entera;
+  // si no, solo los contactos cuya empresa está en esas zonas.
   function _festInfo(s, dias) {
-    const c = _cal(s); if (!c.paises.length) return null;
-    const h = _hoyEn(c.tz), hoy = c.feriado(h);
-    if (hoy) return { hoy: true, fecha: h, f: hoy, reanuda: c.rodar(_masDias(h, 1)) };
-    for (let i = 1; i <= dias; i++) { const d = _masDias(h, i), f = c.feriado(d); if (f && c.mask[(d.getDay() + 6) % 7] === '1') return { hoy: false, fecha: d, f, en: i, reanuda: c.rodar(_masDias(d, 1)) }; }
+    if (!s || (s.festivos || 'auto') === 'no') return null;
+    if (s.estado === 'activa' && _festRes && _festRes.totales[s.id]) {
+      const h = _hoyEn(s.timezone || '');
+      for (const x of _festRes.dias) {
+        if (x.sequence_id !== s.id) continue;
+        const d = new Date(x.fecha + 'T00:00:00'), en = Math.round((d - h) / 864e5);
+        if (en < 0 || en > dias) continue;
+        return { hoy: en === 0, en, fecha: d, zonas: x.zonas, nombre: x.nombres[0], n: x.contactos, total: x.total, todos: x.contactos >= x.total, reanuda: new Date(x.reanuda + 'T00:00:00') };
+      }
+      return null;
+    }
+    return _festDe(_cal(s), dias);
+  }
+  function _festDe(c, dias) {
+    if (!c.paises.length) return null;
+    const h = _hoyEn(c.tz);
+    for (let i = 0; i <= dias; i++) {
+      const d = _masDias(h, i), f = c.feriado(d);
+      if (f && (i === 0 || c.mask[(d.getDay() + 6) % 7] === '1')) return { hoy: i === 0, en: i, fecha: d, zonas: [f.paisNombre], nombre: f.nombre, n: 0, total: 0, todos: true, reanuda: c.rodar(_masDias(d, 1)) };
+    }
     return null;
   }
-  // Aviso dentro de la secuencia (todas sus pestañas) y en el ejecutor de tareas.
-  function _seqFestBanner(s) {
+  const _festZonas = (z, k = 3) => `<span title="${esc(z.join(', '))}">${esc(z.slice(0, k).join(', '))}${z.length > k ? ` y ${z.length - k} zonas más` : ''}</span>`;
+  const _festCuando = i => (i.en === 1 ? 'Mañana' : 'El ' + _fmtDiaL(i.fecha));
+  const _festBan = (hoy, titulo, texto, extra) => (hoy
+    ? `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>${titulo}</b><span>${texto}</span></div>${extra || ''}</div>`
+    : `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${titulo}</strong> ${texto}</span></div>${extra || ''}</div>`);
+  // Aviso dentro de la secuencia (todas sus pestañas) y en el ejecutor de tareas (con el contacto que se está trabajando).
+  function _seqFestBanner(s, cid) {
     if (!s || ['completada', 'archivada'].includes(s.estado)) return '';
+    if (cid) {
+      const i = _festDe(_cal(s, _festLoc(cid)), 7); if (!i) return '';
+      return i.hoy
+        ? _festBan(true, `Este contacto descansa hoy: festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)})`, `No le escribas ni le llames hoy. Vuelve a trabajar el <strong>${_fmtDiaL(i.reanuda)}</strong>.`)
+        : _festBan(false, `${_festCuando(i)} es festivo para este contacto (${_festZonas(i.zonas)} · ${esc(i.nombre)}).`, `Ese día no se le envía; pasa al ${_fmtDiaL(i.reanuda)}.`);
+    }
     const i = _festInfo(s, 7); if (!i) return '';
     const aj = `<button type="button" class="fest-ban__a" onclick="LeadManagerModule.openSequenceDrawer(${s.id})">Ajustar festivos</button>`;
     if (i.hoy) {
-      const otra = _isoLocal(i.fecha) !== _isoLocal(new Date()) ? ` <em>En ${esc(i.f.paisNombre)} ya es ${_fmtDiaL(i.fecha)}.</em>` : '';
-      return `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>Hoy es festivo nacional en ${esc(i.f.paisNombre)}: ${esc(i.f.nombre)}</b><span>Hoy no deberías trabajar esta secuencia: Nova no envía nada. Se reanuda el <strong>${_fmtDiaL(i.reanuda)}</strong>.${otra}</span></div>${aj}</div>`;
+      const otra = _isoLocal(i.fecha) !== _isoLocal(new Date()) ? ` <em>Allí ya es ${_fmtDiaL(i.fecha)}.</em>` : '';
+      return i.todos
+        ? _festBan(true, `Hoy es festivo en ${_festZonas(i.zonas)}: ${esc(i.nombre)}`, `Hoy no deberías trabajar esta secuencia: Nova no envía nada. Se reanuda el <strong>${_fmtDiaL(i.reanuda)}</strong>.${otra}`, aj)
+        : _festBan(true, `Hoy descansan ${i.n} de ${i.total} contactos: festivo en ${_festZonas(i.zonas)}`, `${esc(i.nombre)}. A ellos no se les envía ni salen sus tareas: se mueven al siguiente día. Con los demás se trabaja normal.${otra}`, aj);
     }
-    return `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${i.en === 1 ? 'Mañana' : 'Próximo festivo'} en ${esc(i.f.paisNombre)}: ${_fmtDiaL(i.fecha)} · ${esc(i.f.nombre)}.</strong> Ese día no se envía; lo que tocaba pasa al ${_fmtDiaL(i.reanuda)}.</span></div>${aj}</div>`;
+    return i.todos
+      ? _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}).`, `Ese día no se envía; lo que tocaba pasa al ${_fmtDiaL(i.reanuda)}.`, aj)
+      : _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}): descansan ${i.n} de ${i.total} contactos.`, 'Nova completa la tanda con los de otras zonas y a ellos los mueve al siguiente día.', aj);
   }
-  // Aviso general (Tareas y Dashboard): secuencias activas con festivo hoy o en los próximos 7 días.
+  // Aviso general (Tareas y Dashboard): festivos de hoy o de los próximos 7 días en las secuencias activas, uno por fecha.
   function _festAviso() {
     const g = new Map();
-    (_sequences || []).filter(s => s.estado === 'activa').forEach(s => { const i = _festInfo(s, 7); if (!i) return; const k = (i.hoy ? '0' : '1') + _isoLocal(i.fecha) + i.f.pais; if (!g.has(k)) g.set(k, { i, seqs: [] }); g.get(k).seqs.push(s); });
-    return [...g.keys()].sort().map(k => {
+    (_sequences || []).filter(s => s.estado === 'activa' && (!_gcli || s.outbound_client_id === _gcli)).forEach(s => {
+      const lista = _festRes && _festRes.totales[s.id] ? _festRes.dias.filter(x => x.sequence_id === s.id) : null;
+      const h = _hoyEn(s.timezone || '');
+      const items = lista ? lista.map(x => { const d = new Date(x.fecha + 'T00:00:00'), en = Math.round((d - h) / 864e5); return en < 0 || en > 7 ? null : { hoy: en === 0, en, fecha: d, zonas: x.zonas, nombre: x.nombres[0], n: x.contactos, total: x.total, todos: x.contactos >= x.total, reanuda: new Date(x.reanuda + 'T00:00:00') }; }).filter(Boolean) : [_festDe(_cal(s), 7)].filter(Boolean);
+      items.forEach(i => {
+        const k = (i.hoy ? '0' : '1') + _isoLocal(i.fecha);
+        let a = g.get(k); if (!a) g.set(k, a = { i: Object.assign({}, i, { zonas: [], n: 0, todos: true }), seqs: [] });
+        a.i.zonas = [...new Set([...a.i.zonas, ...i.zonas])]; a.i.n += i.n; a.i.todos = a.i.todos && i.todos; if (i.reanuda < a.i.reanuda) a.i.reanuda = i.reanuda; a.seqs.push(s);
+      });
+    });
+    return [...g.keys()].sort().slice(0, 2).map(k => {
       const { i, seqs } = g.get(k);
-      const ls = seqs.slice(0, 3).map(s => `<a href="javascript:void(0)" onclick="LeadManagerModule.openSequence(${s.id})">${esc(s.nombre)}</a>`).join(', ') + (seqs.length > 3 ? ` y ${seqs.length - 3} más` : '');
-      if (i.hoy) return `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>Hoy es festivo nacional en ${esc(i.f.paisNombre)}: ${esc(i.f.nombre)}</b><span>Hoy no deberías trabajar ${ls}. Nova no envía y sus tareas pasan al <strong>${_fmtDiaL(i.reanuda)}</strong>.</span></div></div>`;
-      return `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${i.en === 1 ? 'Mañana' : 'El ' + _fmtDiaL(i.fecha)} es festivo en ${esc(i.f.paisNombre)} (${esc(i.f.nombre)}):</strong> ${ls} se reanuda el ${_fmtDiaL(i.reanuda)}.</span></div></div>`;
+      const ls = seqs.slice(0, 2).map(s => `<a href="javascript:void(0)" title="${esc(s.nombre)}" onclick="LeadManagerModule.openSequence(${s.id})">${esc(s.codigo || (/^C[0-9]{4}-[A-Z0-9]+(-S[0-9]+)?/.exec(s.nombre) || [s.nombre])[0])}</a>`).join(', ') + (seqs.length > 2 ? ` y ${seqs.length - 2} secuencias más` : '');
+      if (i.hoy) return i.todos
+        ? _festBan(true, `Hoy es festivo en ${_festZonas(i.zonas, 2)}: ${esc(i.nombre)}`, `Hoy no deberías trabajar ${ls}. Nova no envía y sus tareas pasan al <strong>${_fmtDiaL(i.reanuda)}</strong>.`)
+        : _festBan(true, `Hoy descansan ${i.n} contactos: festivo en ${_festZonas(i.zonas, 2)}`, `${esc(i.nombre)} · ${ls}. Nova no les envía ni te pone sus tareas; con los demás se trabaja normal.`);
+      return i.todos
+        ? _festBan(false, `${_festCuando(i)}, festivo en ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}):`, `${ls} sigue el ${_fmtDiaL(i.reanuda)}.`)
+        : _festBan(false, `${_festCuando(i)}, festivo en ${_festZonas(i.zonas, 2)}: descansan ${i.n} contactos.`, `Las tandas de ${ls} se completan con otras zonas.`);
     }).join('');
   }
   function _festChip(s) {
     if (!s || s.estado !== 'activa') return '';
     const i = _festInfo(s, 0);
-    return i && i.hoy ? `<span class="fest-chip" title="${esc(i.f.nombre)} — se reanuda el ${_fmtDiaL(i.reanuda)}">Festivo hoy · ${esc(i.f.paisNombre)}</span>` : '';
+    if (!i || !i.hoy) return '';
+    return `<span class="fest-chip" title="${esc(i.nombre + ' · ' + i.zonas.join(', '))}">Festivo hoy · ${i.todos ? esc(i.zonas[0]) + (i.zonas.length > 1 ? ' y más' : '') : i.n + ' contactos'}</span>`;
+  }
+  // Texto corto de cómo trata una secuencia los festivos.
+  function _festTexto(s) {
+    const v = (s && s.festivos) || 'auto';
+    if (v === 'no') return 'No se pausa';
+    if (v === 'auto') return 'Según la ubicación de cada empresa';
+    return _cal(s).paises.map(p => _festIdx[p].nombre).join(', ') || 'Sin calendario';
   }
   // ── Ajustes: «Pausar durante los festivos» y «Esperas entre pasos» (secuencia y campaña) ──
   function _festProximos(paises, n) {
@@ -32211,13 +32285,15 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   function _festPickInner(id, v, tz) {
     const auto = _fest.zonas[tz] && _festIdx[_fest.zonas[tz]] ? _fest.zonas[tz] : '', modo = v === 'auto' ? 'auto' : v === 'no' ? 'no' : 'sel';
     const sel = modo === 'sel' ? v.split(',') : (modo === 'auto' && auto ? [auto] : []), anio = String(new Date().getFullYear());
-    const seg = [['auto', 'Automático' + (auto ? ' · ' + _festIdx[auto].nombre : '')], ['sel', 'Elegir países'], ['no', 'No pausar']];
+    const seg = [['auto', 'Automático · según cada empresa'], ['sel', 'Elegir países'], ['no', 'No pausar']];
     let h = `<input type="hidden" id="${id}" value="${esc(v)}" data-tz="${esc(tz)}"><div class="fest-seg">${seg.map(([m, l]) => `<button type="button" class="${modo === m ? 'is-on' : ''}" onclick="LeadManagerModule.festMode('${id}','${m}')">${esc(l)}</button>`).join('')}</div>`;
-    if (modo === 'sel') h += `<div class="fest-cards">${_fest.paises.map(p => { const n = p.fechas.filter(f => f[0].startsWith(anio)).length, on = sel.includes(p.k); return `<label class="fest-card${on ? ' is-on' : ''}"><input type="checkbox"${on ? ' checked' : ''} onchange="LeadManagerModule.festPais('${id}','${p.k}',this.checked)"><span><b>Festivos de ${esc(p.nombre)}</b><small>${n} días / año</small></span></label>`; }).join('')}</div>`;
-    if (sel.length) h += `<p class="fest-note">La secuencia se pausa esos días y se reanuda sola. Solo festivos nacionales (no regionales ni locales). Próximos:</p><div class="fest-proxl">${_festProximos(sel, 4)}</div>`;
-    else if (modo === 'no') h += '<p class="fest-note">Se envía también en festivos.</p>';
-    else if (id === 'cc-fest' && !tz) h += '<p class="fest-note">Cada secuencia se pausa en los festivos del país de su zona horaria (p. ej. Europe/Madrid → España).</p>';
-    else h += `<p class="fest-note">${tz ? 'Nova no tiene el calendario de esa zona horaria: usa «Elegir países».' : 'Sin zona horaria no se sabe el país: elige la zona horaria o usa «Elegir países».'}</p>`;
+    if (modo === 'sel') h += `<div class="fest-cards">${_fest.paises.filter(p => !p.k.includes('-')).map(p => { const n = p.fechas.filter(f => f[0].startsWith(anio)).length, on = sel.includes(p.k); return `<label class="fest-card${on ? ' is-on' : ''}"><input type="checkbox"${on ? ' checked' : ''} onchange="LeadManagerModule.festPais('${id}','${p.k}',this.checked)"><span><b>Festivos de ${esc(p.nombre)}</b><small>${n} días / año</small></span></label>`; }).join('')}</div>`;
+    if (modo === 'auto') {
+      h += '<p class="fest-note">Cada contacto descansa en los festivos de donde está su empresa (país y, en España, comunidad autónoma). Nova completa la tanda del día con contactos de otras zonas y a quien descansa lo mueve al siguiente día. No incluye fiestas locales.</p>';
+      h += auto ? `<p class="fest-note">Si la empresa no tiene ubicación, cuentan los de ${esc(_festIdx[auto].nombre)}. Próximos nacionales:</p><div class="fest-proxl">${_festProximos([auto], 4)}</div>`
+        : `<p class="fest-note">${tz ? 'Si la empresa no tiene ubicación, no se pausa: Nova no tiene calendario para esa zona horaria.' : 'Si la empresa no tiene ubicación, cuenta el país de la zona horaria de la secuencia.'}</p>`;
+    } else if (modo === 'no') h += '<p class="fest-note">Se envía también en festivos.</p>';
+    else if (sel.length) h += `<p class="fest-note">Se pausa esos días y se reanuda sola. En España se suman los de la comunidad de cada empresa. No incluye fiestas locales. Próximos:</p><div class="fest-proxl">${_festProximos(sel, 4)}</div>`;
     return h;
   }
   const _festPickHtml = (id, v, tz) => `<div class="fest-pick" id="${id}-wrap">${_festPickInner(id, v || 'auto', tz || '')}</div>`;
@@ -32506,6 +32582,13 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const dirty = _tkDirty();
     return `<div class="tkbar">${left}<button class="tkf__plus" title="Añadir filtro" onclick="LeadManagerModule.tkAddMenu(event)">${I('<path d="M12 5v14M5 12h14"/>', 15)}</button>${_tk.tree.items.length ? `<button class="tkbar__del" onclick="LeadManagerModule.tkClearAll()">Eliminar</button>` : ''}${dirty ? `<span class="sp"></span><button class="tkbar__lnk" onclick="LeadManagerModule.tkDiscard()">Descartar cambios</button><button class="ll-btn" onclick="LeadManagerModule.tkSaveView()">Guardar como vista nueva</button>` : ''}</div>`;
   }
+  // «Aprobar todos» de la vista de tareas: los emails por aprobar que muestran la vista y los filtros actuales.
+  function tkApproveAll() { taskApproveAll(_tkApply(_tkRows(_tkWantsDone()), _dayOf(new Date())).filter(r => r.kind === 'ap').map(r => r.apId)); }
+  function tkMoreMenu(ev) {
+    _llPop(ev, _llMI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Columnas visibles', 'LeadManagerModule.tkColsMenuMore()')
+      + _llMI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', 'Vista clásica (correcciones y prioridad)', 'LeadManagerModule.tkClassic(true)'), 290, 'right');
+  }
+  function tkColsMenuMore() { const b = document.getElementById('tk-more'); if (b) tkColsMenu({ currentTarget: b, stopPropagation() {} }); }
   function _vTasks() {
     if (_tk.classic) return `<div class="tk-back"><button class="ll-btn" onclick="LeadManagerModule.tkClassic(false)">‹ Volver a la vista de tareas</button></div>${_vTasksClassic()}`;
     if (_apList === null) _apReload();
@@ -32514,7 +32597,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const cnt = v => rows.filter(r => _tkEvTree(_tkVTree(v), r, today)).length;
     const custom = _tkViews();
     const strip = `<div class="vw">${_TK_VIEWS.map(([k, l, d]) => `<button class="vw-t${_tk.view === k ? ' on' : ''}" onclick="LeadManagerModule.tkView('${k}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${l}</span><i>${cnt(k)}</i></button>`).join('')}${custom.map(v => `<button class="vw-t${_tk.view === 'c:' + v.id ? ' on' : ''}" onclick="LeadManagerModule.tkView('c:${v.id}')"><span>${esc(v.nombre)}</span><span class="vw-x" onclick="event.stopPropagation();LeadManagerModule.tkViewDel('${v.id}')">✕</span></button>`).join('')}<button class="vw-t vw-plus" title="Nueva vista" onclick="LeadManagerModule.tkNewView()">${I('<path d="M12 5v14M5 12h14"/>', 15)}</button></div>`;
-    const first = all[0], nF = _tkCount(_tk.tree);
+    const first = all[0], nF = _tkCount(_tk.tree), nAp = all.filter(r => r.kind === 'ap').length;
+    const apIds = new Set(all.filter(r => r.kind === 'ap').map(r => r.apId)), apBloq = nAp > 0 && (_apList || []).filter(a => apIds.has(a.id)).every(a => a.sin_buzon);
     const sc = { alto: ['Alto', '#DC2626'], medio: ['Medio', '#F59E0B'], bajo: ['Bajo', '#2F6BFF'], muybajo: ['Muy bajo', '#98A1AC'] }, pr = { alto: ['Alto', '#DC2626'], medio: ['Medio', '#F59E0B'], baja: ['Baja', '#2F6BFF'] };
     const cell = (k, r) => {
       const c = r.c || {}, nm = [c.nombre, c.apellido].filter(Boolean).join(' ');
@@ -32540,9 +32624,9 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     return `<div class="tk">${strip}
       <div class="ll__bar"><label class="ll-search">${I('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 15)}<input id="tk-q" placeholder="Buscar una tarea…" value="${esc(_tk.q)}" autocomplete="off" oninput="LeadManagerModule.tkSearch(this.value)"></label>
         <button class="ll-btn${nF ? ' is-on' : ''}" onclick="LeadManagerModule.tkFiltToggle()">${I('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${nF ? ` <i class="ll-n">${nF}</i>` : ''}</button>${_tk.filtOpen ? _tkFilterBar() : '<span class="sp"></span>'}
-        <button class="ll-ico" title="Columnas" onclick="LeadManagerModule.tkColsMenu(event)">${I('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 16)}</button>
-        <button class="ll-btn" onclick="LeadManagerModule.tkClassic(true)" title="Vista con aprobaciones, correcciones y prioridad">Vista clásica</button>
-        <button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>
+        <button class="ll-ico" id="tk-more" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.tkMoreMenu(event)">${I('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>', 16)}</button>
+        <button class="${nAp ? 'll-ico' : 'll-btn'}" title="Crear tarea" aria-label="Crear tarea" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)}${nAp ? '' : ' Crear tarea'}</button>
+        ${nAp ? `<button class="ll-btn tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>` : ''}
         <button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button></div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${rows.length ? 'No tienes ninguna tarea con este estado.' : '<b>No tienes tareas pendientes</b><br>Las tareas de tus secuencias y las que crees aparecerán aquí.'}</td></tr>`}</tbody></table></div>
       <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span></div></div>`;
@@ -44026,7 +44110,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
         </div>
         <div class="cpm-body">
           ${_derivBanner(c)}
-          ${_cpTaskCtx && !_cpTaskCtx.approve ? _seqFestBanner((_sequences || []).find(x => x.id === _cpTaskCtx.seqId)) : ''}
+          ${_cpTaskCtx && !_cpTaskCtx.approve ? _seqFestBanner((_sequences || []).find(x => x.id === _cpTaskCtx.seqId), c.id) : ''}
           ${_cpTaskBar(id)}
           <div id="cp-tabwrap">${_cpTabContent(c)}</div>
         </div>
@@ -46992,7 +47076,7 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     ccEmailModo, ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
-    seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, seqCompleteEmailApprove, seqNoEmailNav,
+    seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
     seqNoEmailMenu, seqNoEmailSkip, seqNoEmailInvalid, seqNoEmailRemove, seqNoEmailAccepted,
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,

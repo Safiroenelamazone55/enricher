@@ -4287,6 +4287,8 @@ app.get('/api/lm/companies', requireAuth, async (req, res) => {
       SELECT c.*, (SELECT COUNT(*) FROM lm_contacts k WHERE k.company_id = c.id)::int AS contact_count
       FROM lm_companies c WHERE c.user_id=$1 ORDER BY c.nombre ASC, c.id DESC
     `, [req.workspaceOwnerId]);
+    const { locDe } = require('./services/ubicacion');
+    rows.forEach(r => { r.fest_loc = locDe({ uco_pais: r.pais, uco_region: r.region, uco_ciudad: r.ciudad }); });
     res.json(rows);
   } catch (err) { console.error('[lm-co] GET', err.message); res.status(500).json({ error: 'Error al cargar empresas' }); }
 });
@@ -4644,10 +4646,12 @@ app.get('/api/lm/sequences/:id/pending-companies', requireAuth, async (req, res)
   try {
     const { rows } = await pool.query(`
       SELECT cs.id AS company_sequence_id, cs.estado, cs.created_at, cs.due_date::text AS due_date,
-             c.id AS company_id, c.nombre, c.dominio, c.linkedin, c.linkedin_sales_nav, c.industria, c.tamano, c.pais, c.target_tier, c.segmento
+             c.id AS company_id, c.nombre, c.dominio, c.linkedin, c.linkedin_sales_nav, c.industria, c.tamano, c.pais, c.region, c.ciudad, c.target_tier, c.segmento
         FROM lm_company_sequences cs JOIN lm_companies c ON c.id = cs.company_id
        WHERE cs.user_id=$1 AND cs.sequence_id=$2 AND cs.estado='pendiente'
        ORDER BY cs.due_date ASC NULLS LAST, cs.created_at ASC`, [req.workspaceOwnerId, req.params.id]);
+    const { locDe } = require('./services/ubicacion');
+    rows.forEach(r => { r.fest_loc = locDe({ uco_pais: r.pais, uco_region: r.region, uco_ciudad: r.ciudad }); });
     res.json(rows);
   } catch (err) { console.error('[lm-co-seq] pending', err.message); res.status(500).json({ error: 'Error al cargar empresas pendientes' }); }
 });
@@ -4798,7 +4802,7 @@ app.get('/api/lm/contacts', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(`
       SELECT k.*, co.nombre AS company_nombre, co.codigo AS company_codigo, co.dominio AS company_dominio,
-        co.website AS company_website, co.industria AS company_industria, co.tamano AS company_tamano,
+        co.website AS company_website, co.industria AS company_industria, co.tamano AS company_tamano, co.region AS company_region,
         co.ingresos AS company_ingresos, co.ciudad AS company_ciudad, co.pais AS company_pais, co.target_tier AS company_target_tier, co.segmento AS company_segmento,
         co.campo1 AS company_campo1, co.campo2 AS company_campo2, co.campo3 AS company_campo3, co.campo4 AS company_campo4, co.campo5 AS company_campo5, co.campo6 AS company_campo6, co.campo7 AS company_campo7, co.campo8 AS company_campo8, co.campo9 AS company_campo9, co.campo10 AS company_campo10,
         COALESCE((SELECT json_agg(json_build_object('id', s.id, 'nombre', s.nombre, 'paso', cs.paso, 'estado', cs.estado, 'enrolled_at', COALESCE((cs.start_date + TIME '12:00')::timestamptz, cs.created_at), 'paso_date', cs.paso_date::text, 'contact_sequence_id', cs.id, 'paused_reason', cs.paused_reason, 'skip_canales', cs.skip_canales, 'next_action_at', cs.next_action_at) ORDER BY s.nombre)
@@ -4810,6 +4814,9 @@ app.get('/api/lm/contacts', requireAuth, async (req, res) => {
       FROM lm_contacts k LEFT JOIN lm_companies co ON co.id = k.company_id
       WHERE k.user_id=$1 ORDER BY k.created_at DESC, k.id DESC
     `, [req.workspaceOwnerId]);
+    // Calendario de festivos que le toca a cada contacto, según dónde está su empresa.
+    const { locDe } = require('./services/ubicacion');
+    rows.forEach(r => { r.fest_loc = locDe({ pais: r.pais, region: r.region, ciudad: r.ciudad, uco_pais: r.company_pais, uco_region: r.company_region, uco_ciudad: r.company_ciudad }); });
     res.json(rows);
   } catch (err) { console.error('[lm-ct] GET', err.message); res.status(500).json({ error: 'Error al cargar contactos' }); }
 });
@@ -4876,6 +4883,9 @@ app.put('/api/lm/contacts/:id', requireAuth, async (req, res) => {
     if (oldE !== newE) {
       await pool.query(`UPDATE lm_contacts SET email_status='', email_score=NULL, email_verified_at=NULL WHERE id=$1`, [rows[0].id]);
       rows[0].email_status = ''; rows[0].email_score = null; rows[0].email_verified_at = null;
+      if (newE) await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='', next_action_at=COALESCE(next_action_at, NOW())
+          WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason IN ('email_invalido','email_rebotado')
+            AND NOT EXISTS (SELECT 1 FROM lm_contacts kx WHERE kx.id=$2 AND kx.disposition IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar'))`, [req.workspaceOwnerId, rows[0].id]);
       if (newE && b.auto_verify !== false) {
         try { const { queueVerify } = require('./services/lmVerifyService'); queueVerify(pool, req.workspaceOwnerId, [rows[0].id]); } catch (e) { console.warn('[lm-ct] re-verify:', e.message); }
       }
@@ -5551,6 +5561,7 @@ async function _lmAddMembership(req, res, kind) {
       }
     }
     const spreadDays = new Set(dates).size;
+    await _calendario.replanInicios(pool, targetId).catch(e => console.warn('[lm-mem] festivos:', e.message));
     res.json({ added: r.rowCount + queueIds.size, requested: ids.length, spread_days: spreadDays, per_day: drip, auto_drip: autoDrip, misma_empresa: mismaEmpresa, en_espera_rotacion: queueIds.size });
   } catch (err) { console.error('[lm-mem]', err.message); res.status(500).json({ error: 'Error al añadir' }); }
 }
@@ -5583,6 +5594,7 @@ async function _reanchorPendingEnrollments(uid, sid) {
   await pool.query(
     `UPDATE lm_contact_sequences cs SET start_date=t.sd::date, next_action_at=t.sd::timestamptz
       FROM unnest($1::int[],$2::text[]) AS t(id,sd) WHERE cs.id=t.id`, [ids, dates]);
+  await _calendario.replanInicios(pool, sid).catch(e => console.warn('[seq] festivos:', e.message));
   return ids.length;
 }
 
@@ -5611,6 +5623,7 @@ app.post('/api/lm/sequences/:id/redistribute', requireAuth, async (req, res) => 
       }
       dates.forEach(d => allDates.add(d));
       await pool.query(`UPDATE lm_contact_sequences cs SET start_date=t.sd::date, next_action_at=t.sd::timestamptz FROM unnest($1::int[],$2::text[]) AS t(id,sd) WHERE cs.id=t.id`, [ids, dates]);
+      await _calendario.replanInicios(pool, sid).catch(e => console.warn('[seq] festivos:', e.message));
       updatedContacts = ids.length;
     }
 
@@ -5888,7 +5901,7 @@ const _lmDispositionHandler = async (req, res) => {
           const _cur = pasoPrev ? steps[pasoPrev - 1] : null;
           const _backSameDay = !!(fr >= 0 && _cur && _cur.cond === 'no_reply' && steps[fr].dia === _cur.dia && fr + 1 < pasoPrev);
           if (fr >= 0 && (pasoPrev == null || fr + 1 > pasoPrev || _backSameDay)) {
-            const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=CURRENT_DATE, estado='activo', paused_reason='' WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq]);
+            const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=(NOW() AT TIME ZONE COALESCE(NULLIF((SELECT sz.timezone FROM sequences sz WHERE sz.id=lm_contact_sequences.sequence_id),''),'America/Lima'))::date, estado='activo', paused_reason='' WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq]);
             rerouted += r.rowCount;
             if (r.rowCount) {
               for (const c of ramaSinMail) await pool.query(`INSERT INTO lm_branch_decisions (contact_id, step_id, signal, value) VALUES ($1,$2,'opened',TRUE) ON CONFLICT DO NOTHING`, [cid, c.step_id]);
@@ -8425,6 +8438,7 @@ app.get('/api/lm/approvals', requireAuth, async (req, res) => {
     const { rows } = await pool.query(`
       SELECT m.id, m.sequence_id, m.contact_id, m.asunto, m.cuerpo, m.to_email, m.scheduled_at, m.estado,
              s.nombre AS seq_nombre,
+             NOT EXISTS (SELECT 1 FROM lm_mailboxes mb WHERE mb.user_id = m.user_id AND mb.outbound_client_id = s.outbound_client_id AND mb.estado IN ('conectado','solo_envio')) AS sin_buzon,
              k.nombre, k.apellido, COALESCE(NULLIF(k.empresa_nombre,''), co.nombre, '') AS empresa
         FROM lm_messages m
         JOIN sequences s ON s.id = m.sequence_id
@@ -8433,7 +8447,7 @@ app.get('/api/lm/approvals', requireAuth, async (req, res) => {
        WHERE m.user_id=$1 AND m.estado='awaiting' AND s.estado='activa'
          AND NOT ${_RESPONDED_M}
        ORDER BY m.scheduled_at ASC NULLS FIRST, m.created_at ASC
-       LIMIT 100
+       LIMIT 2000
     `, [req.workspaceOwnerId]);
     const { draftGaps } = require('./services/sendEngine');
     rows.forEach(r => { r.gaps = draftGaps(r.asunto, r.cuerpo); delete r.cuerpo; });   // huecos (datos vacíos): esos no se pueden aprobar
@@ -8467,6 +8481,14 @@ app.put('/api/lm/approvals/:id', requireAuth, async (req, res) => {
     if (action === 'approve') {   // sin zona horaria definida en la secuencia no se programa: la hora de envío depende de ella
       const tzq = (await pool.query(`SELECT timezone, nombre FROM sequences WHERE id=$1`, [m.sequence_id])).rows[0];
       if (tzq && !String(tzq.timezone || '').trim()) return res.status(400).json({ error: 'Primero define la zona horaria de la secuencia «' + tzq.nombre + '» (Editar secuencia → Zona horaria). Sin ella no se sabe a qué hora programar el envío.', code: 'sin_zona_horaria' });
+    }
+    if (action === 'approve') {   // sin buzón conectado el email no puede salir: no se deja aprobar
+      const { rows: [propio] } = await pool.query(`SELECT 1 FROM lm_mailboxes mb JOIN sequences s ON s.id=$2 AND s.outbound_client_id = mb.outbound_client_id WHERE mb.id=$1 AND mb.user_id=$3 AND mb.estado IN ('conectado','solo_envio')`, [m.mailbox_id || 0, m.sequence_id, req.workspaceOwnerId]);
+      if (!propio) {
+        const otro = await require('./services/sendEngine')._pickMailbox(pool, req.workspaceOwnerId, m.sequence_id, m.contact_id, 'America/Lima');
+        if (!otro) return res.status(400).json({ error: 'Este cliente no tiene un buzón conectado: conéctalo antes de aprobar.', code: 'sin_buzon' });
+        await pool.query('UPDATE lm_messages SET mailbox_id=$1 WHERE id=$2', [otro.id, m.id]);
+      }
     }
     if (action === 'approve') { const gp = require('./services/sendEngine').draftGaps(asunto, cuerpo); if (gp.length) return res.status(400).json({ error: 'Le faltan datos al mensaje (' + gp[0].motivo + ': «' + gp[0].texto + '»). Complétalo o edítalo antes de aprobar.', gaps: gp }); }
     const { rows: [upd] } = await pool.query(
@@ -12387,6 +12409,11 @@ function _sanNurtureDays(v) { const n = parseInt(v); return (n > 0 && n <= 365) 
 app.get('/api/lm/festivos', requireAuth, (req, res) => {
   const y = new Date().getUTCFullYear();
   res.json({ paises: _festivos.listCalendars(y - 1, y + 2), zonas: _festivos.ZONAS });
+});
+// Quién descansa en cada secuencia activa (hoy y los próximos 7 días), según la ubicación de las empresas.
+app.get('/api/lm/festivos/resumen', requireAuth, async (req, res) => {
+  try { res.json(await _calendario.resumen(pool, req.workspaceOwnerId)); }
+  catch (err) { console.error('[lm-festivos] resumen', err.message); res.status(500).json({ error: 'No se pudo calcular los festivos' }); }
 });
 // Guarda cómo trata la secuencia los festivos y cómo cuenta las esperas (solo lo que venga en el cuerpo).
 async function _guardarCalendario(db, seq, b) {

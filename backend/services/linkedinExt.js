@@ -12,6 +12,7 @@
 // Cuenta gratuita de LinkedIn: 3 invitaciones con nota por mes (guía de lemlist).
 const crypto = require('crypto');
 const { calendario } = require('./calendario');
+const { ubicacionDe } = require('./calendario'), { locDe } = require('./ubicacion');
 
 const DEF = {
   inv_dia: 20, inv_semana: 100, msg_dia: 30, vis_dia: 30, inmail_dia: 5, total_dia: 100, notas_mes_gratis: 3,
@@ -537,7 +538,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const { rows: pend } = await pool.query(`
         SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, s.drip_per_day, s.timezone AS seq_tz, s.outbound_client_id, s.campaign_id, s.send_days, s.nombre AS seq_nombre,
                st.id AS step_id, st.accion, st.plantilla, st.asunto, st.post_dias, st.reaccion, s.li_plan, st.variants, st.variant_mode, st.variant_field, st.canal, st.cond, st.cond_step_id, st.conds, st.cond_dias, s.festivos,
-               k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.idioma, k.idiomas, k.company_id, k.disposition, k.li_aceptado_at
+               k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.region, k.linkedin, k.idioma, k.idiomas, k.company_id, k.disposition, k.li_aceptado_at,
+               (SELECT c.pais FROM lm_companies c WHERE c.id=k.company_id) AS uco_pais, (SELECT c.region FROM lm_companies c WHERE c.id=k.company_id) AS uco_region, (SELECT c.ciudad FROM lm_companies c WHERE c.id=k.company_id) AS uco_ciudad
           FROM lm_contact_sequences cs
           JOIN sequences s ON s.id = cs.sequence_id AND s.estado = 'activa' AND s.linkedin_auto
           JOIN lm_contacts k ON k.id = cs.contact_id
@@ -549,7 +551,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const se = sendEngine();
       const cupoEntrada = new Map();   // «contactos que entran por día» (drip): cuántos del primer paso caben todavía hoy en cada secuencia
       for (const e of pend) {
-        if (calendario({ festivos: e.festivos, timezone: e.seq_tz }).feriadoHoy()) continue;   // festivo: no se encola nada
+        if (calendario({ festivos: e.festivos, timezone: e.seq_tz }, locDe(e)).feriadoHoy()) continue;   // festivo donde está su empresa: no se encola
         if (await sendEngine().aunNoToca(pool, e.sequence_id, e.enr_id)) continue;   // nada sale antes de la espera que marca la secuencia
         if (e.paso <= 1 && e.drip_per_day > 0) {
           const ck = e.sequence_id + ':' + e.step_id;
@@ -837,7 +839,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const tzSeq = {};
       const modoSeq = {};
       const fiesta = {};
-      if (seqIds.length) (await pool.query(`SELECT id, timezone, li_modo, festivos FROM sequences WHERE id = ANY($1::int[])`, [seqIds])).rows.forEach(r => { if (r.timezone) tzSeq[r.id] = r.timezone; modoSeq[r.id] = r.li_modo === 'auto' ? 'auto' : 'asistido'; fiesta[r.id] = calendario(r).feriadoHoy(); });
+      if (seqIds.length) (await pool.query(`SELECT id, timezone, li_modo, festivos FROM sequences WHERE id = ANY($1::int[])`, [seqIds])).rows.forEach(r => { if (r.timezone) tzSeq[r.id] = r.timezone; modoSeq[r.id] = r.li_modo === 'auto' ? 'auto' : 'asistido'; fiesta[r.id] = r; });
       modoRes = modoSeq[cola[0].sequence_id] || 'asistido';
       let mejor = null, espera = 3600, motivo = ''; const oks = []; const frenos = {};
       const rnd = Math.random();
@@ -847,8 +849,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           const { rows: [vivo] } = await pool.query(`SELECT 1 FROM lm_contact_sequences cs JOIN sequences s ON s.id=cs.sequence_id AND s.estado='activa' WHERE cs.contact_id=$1 AND cs.sequence_id=$2 AND cs.estado='activo'`, [q.contact_id, q.sequence_id]);
           if (!vivo) { await pool.query(`UPDATE li_actions SET estado='cancelled', detalle='La secuencia ya no está activa para esta persona' WHERE id=$1`, [q.id]); continue; }
         }
-        // festivo nacional del país de la secuencia: se queda en cola hasta el siguiente día de envío
-        if (fiesta[q.sequence_id]) { if (3600 <= espera) { espera = 3600; motivo = 'festivo en ' + fiesta[q.sequence_id].paisNombre + ' (' + fiesta[q.sequence_id].nombre + ')'; } continue; }
+        // festivo donde está la empresa del contacto: se queda en cola hasta su siguiente día de trabajo
+        const hf = fiesta[q.sequence_id] ? calendario(fiesta[q.sequence_id], await ubicacionDe(pool, q.contact_id)).feriadoHoy() : null;
+        if (hf) { if (3600 <= espera) { espera = 3600; motivo = 'festivo en ' + hf.paisNombre + ' (' + hf.nombre + ')'; } continue; }
         // versión de la extensión demasiado vieja para este tipo de acción: no se entrega (así no se gasta un reintento ni se toca un perfil real)
         if (EXT_MIN[q.tipo] && vMenor(String(b.version || a.ext_version || ''), EXT_MIN[q.tipo])) { if (900 < espera) { espera = 900; motivo = 'actualiza FLOW a la ' + EXT_MIN[q.tipo] + ' para ' + ({ invite: 'invitaciones', message: 'mensajes', inmail: 'InMail', follow: 'seguir', react: 'reaccionar', comment: 'comentar' }[q.tipo] || q.tipo); } continue; }
         // freno por fallos repetidos de este tipo

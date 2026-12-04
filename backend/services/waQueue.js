@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const waSvc = require('./waService');
 const { calendario } = require('./calendario');
+const { locDe } = require('./ubicacion');
 
 const DEF = { cola_activa: true, intervalo_min: 40, jitter_pct: 30, tope_diario: 15, rampa_on: false, rampa_inicio: 5, rampa_paso: 5, rampa_desde: null, hora_ini: 9, hora_fin: 18, tz: 'America/Lima', dias: '1111100', pausada: false, pausa_motivo: '', fallos_seguidos: 0, proximo_envio_at: null };
 const MIN_INTERVALO_MS = 3 * 60 * 1000;     // nunca más rápido que 1 mensaje cada 3 min por línea, aunque se configure menos
@@ -57,7 +58,7 @@ function ventanaMsg(S, r) {
     const comun = [...S.dias].map((ch, i) => (ch === '1' && sd[i] === '1') ? '1' : '0').join('');
     if (comun.includes('1')) dias = comun;
   }
-  const cal = calendario({ festivos: r && r.seq_fest, timezone: r && r.seq_tz });   // festivos nacionales de la secuencia
+  const cal = calendario({ festivos: r && r.seq_fest, timezone: r && r.seq_tz }, locDe(r));   // festivos de donde está la empresa del contacto
   return Object.assign({}, S, { tz, dias, libre: p => !!(cal.paises.length && cal.feriado(new Date(Date.UTC(p.y, p.mo - 1, p.d)))) });
 }
 function enVentana(date, S) {
@@ -182,7 +183,7 @@ function intervaloMs(S, rowId) {
 // cada uno toma el primer hueco libre que le sirve.
 async function replanificar(pool, connId) {
   const S = await getSettings(pool, connId);
-  const { rows } = await pool.query(`SELECT m.id, m.tz_destino, sq.timezone AS seq_tz, sq.send_days AS seq_dias, sq.festivos AS seq_fest FROM wa_messages m LEFT JOIN sequences sq ON sq.id = m.sequence_id WHERE m.connection_id=$1 AND m.estado='programado' AND m.via_cola ORDER BY m.id`, [connId]);
+  const { rows } = await pool.query(`SELECT m.id, m.tz_destino, sq.timezone AS seq_tz, sq.send_days AS seq_dias, sq.festivos AS seq_fest, uk.pais, uk.region, uk.ciudad, uco.pais AS uco_pais, uco.region AS uco_region, uco.ciudad AS uco_ciudad FROM wa_messages m LEFT JOIN sequences sq ON sq.id = m.sequence_id LEFT JOIN lm_contacts uk ON uk.id = m.contact_id LEFT JOIN lm_companies uco ON uco.id = uk.company_id WHERE m.connection_id=$1 AND m.estado='programado' AND m.via_cola ORDER BY m.id`, [connId]);
   if (!rows.length) return;
   const ahora = new Date();
   const base = new Date(Math.max(ahora.getTime(), S.proximo_envio_at ? new Date(S.proximo_envio_at).getTime() : 0));
@@ -340,7 +341,7 @@ async function _manejarFallo(pool, connId, m, intentos, e) {
 async function procesarLinea(pool, connId) {
   const S = await getSettings(pool, connId);
   const { rows } = await pool.query(
-    `SELECT m.id, m.chat_jid, m.texto, m.reply_to_id, m.via_cola, m.contact_id, m.sequence_id, m.step_id, m.origen, m.tz_destino, sq.timezone AS seq_tz, sq.send_days AS seq_dias, sq.festivos AS seq_fest FROM wa_messages m LEFT JOIN sequences sq ON sq.id = m.sequence_id
+    `SELECT m.id, m.chat_jid, m.texto, m.reply_to_id, m.via_cola, m.contact_id, m.sequence_id, m.step_id, m.origen, m.tz_destino, sq.timezone AS seq_tz, sq.send_days AS seq_dias, sq.festivos AS seq_fest, uk.pais, uk.region, uk.ciudad, uco.pais AS uco_pais, uco.region AS uco_region, uco.ciudad AS uco_ciudad FROM wa_messages m LEFT JOIN sequences sq ON sq.id = m.sequence_id LEFT JOIN lm_contacts uk ON uk.id = m.contact_id LEFT JOIN lm_companies uco ON uco.id = uk.company_id
       WHERE m.connection_id=$1 AND m.estado='programado' AND m.scheduled_at <= NOW() AND (m.proximo_intento_at IS NULL OR m.proximo_intento_at <= NOW())
       ORDER BY m.via_cola ASC, m.scheduled_at ASC, m.id ASC LIMIT 20`, [connId]);
   let salioDeCola = false, bloqueadoPorVentana = false;

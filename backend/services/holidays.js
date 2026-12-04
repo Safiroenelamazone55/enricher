@@ -1,7 +1,7 @@
 'use strict';
-// Festivos NACIONALES por país. Es la única fuente de la verdad: el motor de envío los usa directamente y la app los
-// recibe ya calculados (GET /api/lm/festivos), así la pantalla y el envío nunca pueden decir cosas distintas.
-// No incluye festivos regionales ni locales.
+// Festivos NACIONALES por país y AUTONÓMICOS de España. Es la única fuente de la verdad: el motor de envío los usa directamente
+// y la app los recibe ya calculados (GET /api/lm/festivos), así la pantalla y el envío nunca pueden decir cosas distintas.
+// No incluye festivos locales (municipales).
 //
 // Reglas: {mes,dia} fecha fija · {mes,dow,n} «n-ésimo día de la semana» · {mes,dow,last} el último ·
 // {pascua} días respecto al domingo de Pascua · {mes,lunesHasta} último lunes hasta ese día ·
@@ -88,6 +88,27 @@ const CALENDARS = {
   ] },
 };
 
+// ── España: festivos de cada comunidad que NO son comunes a todo el país ──
+// Fuente: BOE-A-2025-21667 (fiestas laborales 2026) y BOE-A-2026-21254 (2027). Cada otoño hay que añadir el año siguiente.
+const ES_CCAA = { AN: 'Andalucía', AR: 'Aragón', AS: 'Asturias', IB: 'Illes Balears', CN: 'Canarias', CB: 'Cantabria', CM: 'Castilla-La Mancha', CL: 'Castilla y León', CT: 'Cataluña', EX: 'Extremadura',
+  GA: 'Galicia', MD: 'Comunidad de Madrid', MC: 'Región de Murcia', NC: 'Navarra', PV: 'País Vasco', RI: 'La Rioja', VC: 'Comunitat Valenciana', CE: 'Ceuta', ML: 'Melilla' };
+const ES_REGIONAL = {
+  2026: ['02-28|Día de Andalucía|AN', '03-02|Día de les Illes Balears (lunes siguiente)|IB', '03-19|San José|GA MC NC PV VC', '03-20|Fiesta del Eid Fitr|ML', '04-02|Jueves Santo|AN AR AS IB CN CB CM CL EX GA MD MC NC PV RI CE ML',
+    '04-06|Lunes de Pascua|IB CM CT NC PV RI VC', '04-23|San Jorge / Día de Aragón|AR', '04-23|Fiesta de Castilla y León|CL', '05-02|Fiesta de la Comunidad de Madrid|MD', '05-27|Fiesta del Sacrificio|CE ML', '05-30|Día de Canarias|CN',
+    '06-04|Corpus Christi|CM', '06-09|Día de la Región de Murcia|MC', '06-09|Día de La Rioja|RI', '06-24|San Juan|CT GA VC', '07-25|Santiago Apóstol|GA PV', '07-28|Día de las Instituciones de Cantabria|CB', '08-05|Nuestra Señora de África|CE',
+    '09-02|Día de Ceuta|CE', '09-08|Día de Asturias|AS', '09-08|Día de Extremadura|EX', '09-11|Fiesta Nacional de Cataluña|CT', '09-15|La Bien Aparecida|CB', '10-09|Día de la Comunitat Valenciana|VC',
+    '11-02|Traslado de Todos los Santos|AN AR AS CN CM CL EX MD NC', '12-07|Traslado del Día de la Constitución|AN AR AS CB CL EX MD MC RI ML', '12-26|San Esteban|IB CT'],
+  2027: ['03-01|Día de Andalucía (trasladado)|AN', '03-01|Día de les Illes Balears|IB', '03-10|Fiesta del Eid Fitr|ML', '03-19|San José|GA MD MC NC VC', '03-25|Jueves Santo|AN AR AS IB CN CB CM CL EX GA MD MC NC PV RI CE ML',
+    '03-29|Lunes de Pascua|IB CT NC PV RI VC', '04-23|San Jorge / Día de Aragón|AR', '04-23|Fiesta de Castilla y León|CL', '05-17|Día de las Letras Gallegas|GA', '05-17|Fiesta del Sacrificio|CE ML', '05-27|Corpus Christi|CM',
+    '05-31|Día de Castilla-La Mancha|CM', '06-09|Día de la Región de Murcia|MC', '06-09|Día de La Rioja|RI', '06-24|San Juan|CT', '07-28|Día de las Instituciones de Cantabria|CB', '08-05|Nuestra Señora de África|CE',
+    '08-16|Traslado de la Asunción|AN AR AS CN CL MD', '09-08|Día de Asturias|AS', '09-08|Día de Extremadura|EX', '09-11|Fiesta Nacional de Cataluña|CT', '09-15|La Bien Aparecida|CB', '10-07|Aniversario del primer Gobierno Vasco|PV',
+    '10-09|Día de la Comunitat Valenciana|VC', '10-11|Sustitución del 15 de agosto|EX'],
+};
+Object.keys(ES_CCAA).forEach(c => { CALENDARS['ES-' + c] = { nombre: ES_CCAA[c], region: c, feriados: CALENDARS.ES.feriados }; });
+function _regionales(codigo, y) {
+  return (ES_REGIONAL[y] || []).map(s => s.split('|')).filter(x => x[2].split(' ').includes(codigo)).map(x => ({ k: 'reg_' + x[0], l: x[1], f: y + '-' + x[0] }));
+}
+
 // País que corresponde a la zona horaria del prospecto (modo automático).
 const ZONAS = {
   'Europe/Madrid': 'ES', 'Atlantic/Canary': 'ES', 'Africa/Ceuta': 'ES', 'America/Lima': 'PE',
@@ -133,7 +154,9 @@ function lista(pais, y) {
   let v = _cache.get(key);
   if (!v) {
     // el observado de un Año Nuevo en sábado cae el 31 de diciembre del año anterior
-    v = _delAno(pais, y).concat(_delAno(pais, y + 1)).filter(x => x.f.slice(0, 4) === String(y)).sort((a, b) => a.f.localeCompare(b.f));
+    v = _delAno(pais, y).concat(_delAno(pais, y + 1)).filter(x => x.f.slice(0, 4) === String(y));
+    if (CALENDARS[pais].region) v = v.concat(_regionales(CALENDARS[pais].region, y).filter(r => !v.some(x => x.f === r.f)));
+    v.sort((a, b) => a.f.localeCompare(b.f));
     _cache.set(key, v);
   }
   return v;
@@ -160,4 +183,4 @@ function listCalendars(desde, hasta) {
   });
 }
 
-module.exports = { CALENDARS, ZONAS, lista, listCalendars, holidayOn, paisDeZona, sanFestivos, sanConteo };
+module.exports = { ES_CCAA, CALENDARS, ZONAS, lista, listCalendars, holidayOn, paisDeZona, sanFestivos, sanConteo };

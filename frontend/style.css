@@ -22865,3 +22865,14 @@ button.nv-chip:hover{filter:brightness(.96)}
 .fest-prox b { display: inline-block; color: #14211B; font-weight: 600; }
 .fest-prox b::first-letter { text-transform: uppercase; }
 .sed-start__sch .seq-start-chip, .sed-start__sch .seq-tz-chip { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+/* Aprobar todos (vista de tareas) */
+.tk .ll-btn.tk-apall { color: #15803D; border-color: rgba(21,128,61,.35); background: #F2FBF5; font-weight: 600; }
+.tk .ll-btn.tk-apall:hover { background: #E5F6EB; }
+.tk .ll-btn.tk-apall:disabled { opacity: .7; cursor: default; }
+.apall-l { border: 1px solid #E6E6E6; border-radius: 10px; max-height: 220px; overflow-y: auto; }
+.apall-r { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13px; color: #1F2937; }
+.apall-r + .apall-r { border-top: 1px solid #EEF0F2; }
+.apall-r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.apall-w { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #FFF7E6; color: #8A5A0B; font-size: 13px; line-height: 18px; }
+.tk .ll-btn.tk-apall.is-off, .tk .ll-btn.tk-apall.is-off:hover { color: #8A5A0B; border-color: rgba(138,90,11,.3); background: #FFF7E6; }
