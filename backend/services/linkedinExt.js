@@ -550,6 +550,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const cupoEntrada = new Map();   // «contactos que entran por día» (drip): cuántos del primer paso caben todavía hoy en cada secuencia
       for (const e of pend) {
         if (calendario({ festivos: e.festivos, timezone: e.seq_tz }).feriadoHoy()) continue;   // festivo: no se encola nada
+        if (await sendEngine().aunNoToca(pool, e.sequence_id, e.enr_id)) continue;   // nada sale antes de la espera que marca la secuencia
         if (e.paso <= 1 && e.drip_per_day > 0) {
           const ck = e.sequence_id + ':' + e.step_id;
           if (!cupoEntrada.has(ck)) {

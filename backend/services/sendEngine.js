@@ -509,6 +509,19 @@ async function _fechaDelPaso(pool, enr, steps, curIdx) {
   dia.setUTCHours(5);   // madrugada en Europa y América: la hora real la decide la ventana de envío
   return dia;
 }
+// Guarda para quien encola fuera del motor de envío (LinkedIn automático): si el paso aún no toca, anota su fecha y devuelve true.
+async function aunNoToca(pool, sequenceId, enrId) {
+  const { rows: [enr] } = await pool.query(
+    `SELECT cs.id AS enr_id, cs.contact_id, cs.sequence_id, cs.paso, cs.paso_date::text AS paso_date, k.email, k.email_personal, k.disposition, k.li_aceptado_at
+       FROM lm_contact_sequences cs JOIN lm_contacts k ON k.id = cs.contact_id WHERE cs.id=$1 AND cs.sequence_id=$2`, [enrId, sequenceId]);
+  if (!enr) return false;
+  const { rows: steps } = await pool.query(
+    `SELECT id, dia, canal, espera_dias, cond, cond_step_id, conds, cond_dias FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [sequenceId]);
+  const due = await _fechaDelPaso(pool, enr, steps, (enr.paso || 1) - 1);
+  if (!due) return false;
+  await pool.query(`UPDATE lm_contact_sequences SET next_action_at=$1 WHERE id=$2`, [due.toISOString(), enr.enr_id]);
+  return true;
+}
 // Tras completar un paso a mano: deja anotada la fecha del siguiente (sin esto el motor lo tomaba como pendiente ya mismo).
 async function programarPaso(pool, userId, sequenceId, contactId) {
   const { rows: [enr] } = await pool.query(
@@ -1561,4 +1574,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
+module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
