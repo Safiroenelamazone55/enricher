@@ -23818,16 +23818,17 @@ const LeadManagerModule = (() => {
     const body = $('lm2-body'); if (!body) return;
     _xUnmount();
     _lmSaveViewState();
+    _emRefresh();
     if (_section === 'client' && _activeClient) _pcMount(_activeClient); else _pcUnmount();
     if (document.getElementById('lm-wa-host')) _waUnmount();   // el WhatsApp vuelve a su sitio antes de repintar
-    if      (_section === 'dashboard') body.innerHTML = _festAviso() + _vDashboard();
+    if      (_section === 'dashboard') body.innerHTML = _emAviso() + _festAviso() + _vDashboard();
     else if (_section === 'clients')   body.innerHTML = _vClients();
     else if (_section === 'client')    body.innerHTML = _vClientDetail(_activeClient);
     else if (_section === 'campaigns') { body.innerHTML = _vCampaigns(); _cmPaint(); }
     else if (_section === 'sequences') { body.innerHTML = _vSequences(); _sqPaint(); }
     else if (_section === 'sequence')  body.innerHTML = _vSequenceDetail(_activeSeq);
     else if (_section === 'activities') body.innerHTML = _vActivities();
-    else if (_section === 'tasks')     body.innerHTML = _festAviso() + _vTasks();
+    else if (_section === 'tasks')     body.innerHTML = _emAviso() + _festAviso() + _vTasks();
     else if (_section === 'inbox')     { body.innerHTML = _vInbox(); _ibSize(); requestAnimationFrame(_ibFit); }
     else if (_section === 'wa')        { body.innerHTML = _vWaList(); _waMount(); }
     else if (_section === 'calls')     body.innerHTML = _vCalls();
@@ -26551,7 +26552,7 @@ const LeadManagerModule = (() => {
     const _fdAll = _llF.length ? _llFD(_llRows(id)) : [];
     const chips = _llF.map((f, i) => { const d = _fdAll.find(x => x.k === f.k) || {}; const sep = (d.t === 'txt' || d.t === 'num') ? ' ' : ': '; return `<span class="ll-chip" onclick="LeadManagerModule.llFilterOpen(event,'${esc(f.k).replace(/'/g, "\\'")}')"><b>${esc(d.l || f.k)}</b>${sep}${esc(_llChipTxt(f, d, id))}<button title="Quitar" onclick="event.stopPropagation();LeadManagerModule.llFilterDel(${i})">✕</button></span>`; }).join('');
     return `<div class="ll${isE ? ' ll--emp' : ''}">
-      ${!isE && sinEmail && _llFBanner ? `<div class="ll-banner">${_llI('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', 16)}<span>${sinEmail} prospecto${sinEmail === 1 ? '' : 's'} de la lista no tiene${sinEmail === 1 ? '' : 'n'} email todavía. Nova puede buscarlo${sinEmail === 1 ? '' : 's'} y verificarlo${sinEmail === 1 ? '' : 's'} por ti.</span><button class="ll-banner__b" onclick="LeadManagerModule.llEnrich('find')">Encontrar emails</button><button class="ll-banner__x" title="Ocultar" onclick="LeadManagerModule.llBanner()">✕</button></div>` : ''}
+      ${!isE && sinEmail && _llFBanner && !_emFalta(id).length ? `<div class="ll-banner">${_llI('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', 16)}<span>${sinEmail} prospecto${sinEmail === 1 ? '' : 's'} de la lista no tiene${sinEmail === 1 ? '' : 'n'} email todavía. Nova puede buscarlo${sinEmail === 1 ? '' : 's'} y verificarlo${sinEmail === 1 ? '' : 's'} por ti.</span><button class="ll-banner__b" onclick="LeadManagerModule.llEnrich('find')">Encontrar emails</button><button class="ll-banner__x" title="Ocultar" onclick="LeadManagerModule.llBanner()">✕</button></div>` : ''}
       <div class="ll__bar">
         <label class="ll-search">${_llI('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 15)}<input id="ll-q" placeholder="Buscar cualquier cosa" value="${esc(_llQ)}" autocomplete="off" oninput="LeadManagerModule.llSearch(this.value)"></label>
         <button class="ll-btn${_llF.length ? ' is-on' : ''}" onclick="LeadManagerModule.llFilterOpen(event)">${_llI('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${_llF.length ? ` <i class="ll-n">${_llF.length}</i>` : ''}</button>
@@ -27508,7 +27509,7 @@ const LeadManagerModule = (() => {
         <button class="seqtop__ib" title="Más acciones" onclick="LeadManagerModule.seqMoreMenu(event,${id})">${ic('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>', 16)}</button>
       </div>
       <div class="seqtop__row2"><div class="seqtop__steps">${stepsHtml}</div>${g.launched ? '' : `<span class="seqtop__hint${g.p1 && g.p2 ? ' ok' : ''}">${g.p1 && g.p2 ? ic(check, 13) : ic('<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', 13)} ${falta}</span>`}</div>
-    </div>${_seqFestBanner(s)}`;
+    </div>${_emAviso(s)}${_seqFestBanner(s)}`;
   }
   function seqFav(id) { const a = _seqFavs(), i = a.indexOf(id); if (i >= 0) a.splice(i, 1); else a.push(id); try { localStorage.setItem('lm_seq_fav', JSON.stringify(a)); } catch (_) {} _renderBody(); }
   async function seqSetEstado(id, estado) {
@@ -29489,7 +29490,7 @@ ${rhead}${foot}
   // Corrige el email de un contacto sin salir de Tareas: lo guarda, reanuda lo que estaba pausado por eso y cierra su aviso.
   // «Patrón»: ¿hay en el sistema correos de esa empresa que dejen deducir cómo arma sus emails? Con % de confianza según lo comprobado.
   async function fixHints(cid) {
-    const box = $('fix-hints-' + cid); if (!box) return;
+    const box = _fxEl('fix-hints-' + cid); if (!box) return;
     if (!box.hidden && box.dataset.loaded) { box.hidden = true; return; }
     document.querySelectorAll('.lm-fix-hints').forEach(b => { if (b !== box) b.hidden = true; });   // solo uno abierto a la vez
     box.hidden = false; box.innerHTML = '<div class="lm-fix-hints__msg">Buscando en el sistema…</div>';
@@ -29497,7 +29498,7 @@ ${rhead}${foot}
       const r = await apiFetch(API + '/lm/contacts/' + cid + '/email-hints'); const h = await r.json();
       if (!r.ok) throw new Error(h.error || 'Error');
       box.dataset.loaded = '1'; box.innerHTML = _fixHintsHtml(cid, h);
-      { const best = Math.max(0, ...(h.suggestions || []).map(x => x.pct || 0), h.existing ? 100 : 0, (h.reference && h.reference.pct) || 0), pb = document.getElementById('fix-pb-' + cid); if (pb) { pb.classList.remove('is-hi', 'is-mid', 'is-lo'); pb.classList.add(best >= 70 ? 'is-hi' : best >= 40 ? 'is-mid' : 'is-lo'); pb.title = best ? 'Certeza estimada: ' + best + '%' : 'Sin datos para deducir el email'; } }
+      { const best = Math.max(0, ...(h.suggestions || []).map(x => x.pct || 0), h.existing ? 100 : 0, (h.reference && h.reference.pct) || 0), pb = _fxEl('fix-pb-' + cid); if (pb) { pb.classList.remove('is-hi', 'is-mid', 'is-lo'); pb.classList.add(best >= 70 ? 'is-hi' : best >= 40 ? 'is-mid' : 'is-lo'); pb.title = best ? 'Certeza estimada: ' + best + '%' : 'Sin datos para deducir el email'; } }
     } catch (e) { box.innerHTML = '<div class="lm-fix-hints__msg">No se pudo consultar: ' + esc(e.message) + '</div>'; }
   }
   function _fixHintsHtml(cid, h) {
@@ -29516,12 +29517,12 @@ ${rhead}${foot}
     if (!h.suggestions.length && !h.reference && !h.existing) out += `<div class="lm-fix-hints__msg">No hay ningún otro correo de ${dom} en el sistema (CRM, Cantera, exclusiones ni envíos), así que no hay patrón que deducir.${h.domainSource && h.domainSource !== 'empresa' ? ' El dominio salió de: ' + esc(h.domainSource) + '.' : ''}</div>`;
     return out;
   }
-  function fixHintUse(cid, email) { const inp = $('fix-em-' + cid); if (inp) { inp.value = email; inp.focus(); } }
+  function fixHintUse(cid, email) { const inp = _fxEl('fix-em-' + cid); if (inp) { inp.value = email; inp.focus(); } }
   // Al guardar o saltar un contacto de «Por corregir» la pantalla se repinta; sin esto volvía al inicio y había que bajar de nuevo hasta donde estabas.
   const _snapScroll = () => { const m = document.querySelector('.app-main'); return { m: m ? m.scrollTop : 0, w: window.scrollY }; };
   const _restoreScroll = sn => { const go = () => { const m = document.querySelector('.app-main'); if (m) m.scrollTop = sn.m; window.scrollTo(0, sn.w); }; go(); requestAnimationFrame(go); setTimeout(go, 120); };
   async function fixEmailSave(cid) {
-    const inp = $('fix-em-' + cid), inpP = $('fix-emp-' + cid);
+    const inp = _fxEl('fix-em-' + cid), inpP = _fxEl('fix-emp-' + cid);
     const email = ((inp && inp.value) || '').trim(), personal = ((inpP && inpP.value) || '').trim();
     const ok = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
     if (!email && !personal) { showBanner('Escribe el email profesional o el personal', 'error'); if (inp) inp.focus(); return; }
@@ -29537,7 +29538,7 @@ ${rhead}${foot}
       // El borrador ya está redactado (sin aprobar): se recargan las listas para que aparezca al instante en "Emails por aprobar".
       try { await _reloadContacts(); } catch (_) {}
       try { if (typeof _apReload === 'function') await _apReload(); } catch (_) {}
-      try { if (_section === 'sequence' && _activeSeq) { await Promise.all([_seqLoadApprovals(_activeSeq), _seqLoadPendingNoEmail(_activeSeq)]); } } catch (_) {}
+      try { if (_section === 'sequence' && _activeSeq) { await Promise.all([_seqLoadApprovals(_activeSeq), _seqLoadPendingNoEmail(_activeSeq), _seqLoadContacts(_activeSeq)]); } } catch (_) {}
       _renderBody(); _restoreScroll(snap);
       showBanner('✓ Email ' + (d.usado_personal ? 'personal ' : '') + 'guardado' + (d.usado_personal ? ' — se usará solo si no hay profesional disponible' : '') + (d.drafted ? ' — su mensaje quedó en "Emails por aprobar" para que lo revises' : (d.resumed ? ' — secuencia reanudada' : '')), 'success',
         d.undo ? { ms: 12000, action: { label: 'Deshacer', fn: () => fixEmailUndo(cid, d.undo) } } : undefined);
@@ -29546,7 +29547,7 @@ ${rhead}${foot}
   function fixRowMenu(ev, cid) {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     document.querySelectorAll('.cp-mark-menu').forEach(m => m.remove());
-    const x = _fixList().find(r => r.c.id === cid) || _fixAllList().find(r => r.c.id === cid); if (!x) return;
+    const x = _fixList().find(r => r.c.id === cid) || _fixAllList().find(r => r.c.id === cid) || (_em ? _emFalta(_em.seq).find(r => r.c.id === cid) : null); if (!x) return;
     const close = "document.querySelectorAll('.cp-mark-menu').forEach(m=>m.remove())";
     const html = `<div class="cp-mark-menu__list">
       <button class="cp-mark-menu__b" onclick="${close};LeadManagerModule.fixSkip(${cid})">${x.bad === 'rebote' ? 'Email inválido' : 'No tiene email'} — saltar paso</button>
@@ -29580,8 +29581,8 @@ ${rhead}${foot}
     const tecla = e => { if (e.key === 'Escape') cerrar(); };
     setTimeout(() => { if (!document.body.contains(menu)) return; document.addEventListener('mousedown', fuera, true); document.addEventListener('keydown', tecla, true); window.addEventListener('scroll', cerrar, true); window.addEventListener('resize', cerrar); }, 0);
   }
-  function fixExport() {
-    const all = _fixScopeAll, list = _fixOpenList();
+  function fixExport(lista, archivo) {
+    const all = _fixScopeAll, list = lista || _fixOpenList();
     if (!list.length) { showBanner('No hay contactos en esta lista para exportar.', 'info'); return; }
     // «ID» (código CON-xxxxx) es el mismo que usa el importador para ACTUALIZAR el contacto exacto. «Email» y «Email personal» van vacías para rellenarlas.
     const cols = [
@@ -29603,10 +29604,10 @@ ${rhead}${foot}
     const csv = '﻿' + cols.map(k => k[0]).join(',') + '\n' + rows.join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `${all ? 'todos-los-pendientes' : 'por-corregir'}_${_localISO()}.csv`;
+    a.download = `${archivo || (all ? 'todos-los-pendientes' : 'por-corregir')}_${_localISO()}.csv`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    showBanner(`✓ Exportados ${list.length} contactos de «${all ? 'Todos los pendientes' : 'Por corregir'}». Rellena Email / Email personal y vuelve a importarlo (se actualiza por ID).`, 'success');
+    showBanner(`✓ Exportados ${list.length} contactos de «${lista ? 'Sin email' : all ? 'Todos los pendientes' : 'Por corregir'}». Rellena Email / Email personal y vuelve a importarlo (se actualiza por ID).`, 'success');
   }
   async function _fixAfter() {
     const snap = _snapScroll();
@@ -29615,7 +29616,7 @@ ${rhead}${foot}
     _renderBody(); _restoreScroll(snap);
   }
   async function fixSkip(cid) {
-    const x = _fixList().find(r => r.c.id === cid) || _fixAllList().find(r => r.c.id === cid); if (!x) return;
+    const x = _fixList().find(r => r.c.id === cid) || _fixAllList().find(r => r.c.id === cid) || (_em ? _emFalta(_em.seq).find(r => r.c.id === cid) : null); if (!x) return;
     const inSeq = _section === 'sequence' && _activeSeq && x.seqs.some(s => s.id === _activeSeq);
     const ids = inSeq ? [_activeSeq] : x.seqs.map(s => s.id);
     if (!confirm('¿Saltar el email de este contacto?\n\nNo se envía nada: sigue en la secuencia y pasa al siguiente paso (LinkedIn, llamada, etc.). Si más adelante hay otro email, volverá a aparecer en esta lista.')) return;
@@ -29688,6 +29689,130 @@ ${rhead}${foot}
     return _fixList().filter(x => (x.seqs || []).some(s => s.id === id));
   }
   function _seqFixRowsHtml(id) { const l = _fixOfSeq(id); return l.length ? _fixSectionHtml(l) : ''; }
+  // ── Aviso «hay prospectos en un paso de email sin email»: quién está frenado hoy y quién llega en los próximos 3 días de envío.
+  const _EM_FUERA = ['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar'];
+  const _EM_ORD = { ahora: 0, pronto: 1, lista: 2, luego: 3 };
+  function _emCuando(s, sq, c, steps, today) {
+    let i = _effIdx(steps, c.id, (sq.paso || 1) - 1); if (i < 0) return null;
+    const esMail = k => (steps[k].canal || 'email') === 'email';
+    // Secuencia sin lanzar o pausada: no hay fechas, solo en qué día de la secuencia está su primer email.
+    if (s.estado !== 'activa') { for (; i >= 0; i = _effIdx(steps, c.id, i + 1)) if (esMail(i)) return { g: 'lista', fecha: 0, dia: steps[i].dia || 1 }; return null; }
+    if (esMail(i)) return { g: 'ahora', fecha: 0, dia: steps[i].dia || 1 };
+    const cal = _cal(s, _festLoc(c.id));
+    let d = _dueForEff(steps, c.id, i, sq.enrolled_at, sq.paso_date, cal);
+    if (d < today) d = today;
+    // Se avanza paso a paso suponiendo que cada tarea se hace en su fecha, hasta el primer email.
+    for (let j = _effIdx(steps, c.id, i + 1); j >= 0; i = j, j = _effIdx(steps, c.id, i + 1)) {
+      const gap = Math.max(0, steps[j].espera_dias > 0 ? steps[j].espera_dias : (steps[j].dia || 1) - (steps[i].dia || 1));
+      d = cal.sumar(d, gap);
+      if (esMail(j)) return { g: d <= cal.sumar(today, 3) ? 'pronto' : 'luego', fecha: d, dia: steps[j].dia || 1 };
+    }
+    return null;
+  }
+  function _emFalta(seqId) {
+    const seqs = new Map((_sequences || []).filter(s => (seqId ? s.id === seqId && !['completada', 'archivada'].includes(s.estado) : s.estado === 'activa' && (!_gcli || s.outbound_client_id === _gcli))).map(s => [s.id, s]));
+    const out = []; if (!seqs.size) return out;
+    const pasos = new Map(), stepsDe = id => { let l = pasos.get(id); if (!l) pasos.set(id, l = _seqSteps(id)); return l; };
+    const today = _dayOf(new Date());
+    (_contacts || []).forEach(c => {
+      if (_EM_FUERA.includes(c.disposition)) return;
+      const bad = !c.email ? 'sin' : (c.email_status === 'invalid' ? 'rebote' : '');
+      if (!bad || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c.email_personal || '').trim())) return;
+      let best = null; const en = [];
+      (c.sequences || []).forEach(sq => {
+        const s = seqs.get(sq.id); if (!s || !['activo', 'pausado'].includes(sq.estado)) return;
+        const r = sq.paused_reason || '';
+        if (/^disposition_/.test(r) || r === 'reply_received') return;
+        if (s.estado === 'activa' && ['rotacion_empresa', 'pausada_manual', 'sin_traduccion', 'paso_sin_mensaje'].includes(r)) return;
+        const x = _emCuando(s, sq, c, stepsDe(sq.id), today); if (!x) return;
+        en.push(sq);
+        if (!best || _EM_ORD[x.g] < _EM_ORD[best.g] || (x.g === best.g && x.fecha < best.fecha)) best = Object.assign({ seqId: sq.id }, x);
+      });
+      if (best) out.push({ c, bad, seqs: en, g: best.g, fecha: best.fecha, dia: best.dia, seqId: best.seqId });
+    });
+    return out.sort((a, b) => _EM_ORD[a.g] - _EM_ORD[b.g] || (a.fecha || 0) - (b.fecha || 0) || a.dia - b.dia);
+  }
+  const _emPl = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+  const _emDiaC = d => d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/[.,]/g, '');
+  const _emCod = s => s.codigo || (/^C[0-9]{4}-[A-Z0-9]+(-S[0-9]+)?/.exec(s.nombre) || [s.nombre])[0];
+  // En Tareas y Dashboard resume las secuencias activas; dentro de una secuencia (s) habla solo de ella.
+  function _emAviso(s) {
+    if (s && ['completada', 'archivada'].includes(s.estado)) return '';
+    const l = _emFalta(s ? s.id : 0); if (!l.length) return '';
+    const de = g => l.filter(x => x.g === g), a = de('ahora'), p = de('pronto'), t = de('lista'), m = de('luego');
+    let titulo, texto, suave = false;
+    if (t.length) {
+      titulo = _emPl(t.length, 'prospecto de esta lista no tiene email', 'prospectos de esta lista no tienen email');
+      texto = 'El primer email es el día ' + Math.min(...t.map(x => x.dia)) + ' de la secuencia: complétalos antes.';
+    } else if (a.length) {
+      titulo = _emPl(a.length, 'prospecto está en un paso de email y no tiene email', 'prospectos están en un paso de email y no tienen email');
+      texto = (a.length === 1 ? 'No le sale nada hasta completarlo.' : 'No les sale nada hasta completarlo.') + (p.length ? ' ' + _emPl(p.length, 'más llega', 'más llegan') + ' en los próximos 3 días de envío.' : '');
+    } else if (p.length) {
+      titulo = _emPl(p.length, 'prospecto sin email llega a un email en los próximos 3 días', 'prospectos sin email llegan a un email en los próximos 3 días');
+      texto = 'El primero, el ' + _fmtDiaL(p[0].fecha) + '.';
+    } else {
+      if (!s) return '';
+      suave = true;
+      titulo = _emPl(m.length, 'prospecto sin email llegará a un email más adelante', 'prospectos sin email llegarán a un email más adelante');
+      texto = 'El primero, el ' + _fmtDiaL(m[0].fecha) + '.';
+    }
+    const reb = (t.length ? t : a.length || p.length ? a.concat(p) : m).filter(x => x.bad === 'rebote').length;
+    if (reb) texto += ' ' + _emPl(reb, 'de ellos tiene un email que rebotó.', 'de ellos tienen un email que rebotó.');
+    if (!s) {
+      const n = new Map(); a.concat(p).forEach(x => n.set(x.seqId, (n.get(x.seqId) || 0) + 1));
+      const top = [...n.entries()].sort((x, y) => y[1] - x[1]);
+      const links = top.slice(0, 3).map(([id, k]) => { const q = (_sequences || []).find(z => z.id === id); return q ? '<a href="javascript:void(0)" title="' + esc(q.nombre) + '" onclick="LeadManagerModule.openSequence(' + id + ')">' + esc(_emCod(q)) + '</a> (' + k + ')' : ''; }).filter(Boolean).join(', ');
+      texto += ' ' + links + (top.length > 3 ? ' y ' + (top.length - 3) + ' más' : '');
+    }
+    const ico = _llI('<path d="M21 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/><path d="m3 7 9 6 9-6"/><path d="M19 15v3M19 21.5v.01"/>', 16);
+    return '<div class="fest-ban em-ban' + (suave ? ' em-ban--suave' : '') + '"' + (suave ? '' : ' role="alert"') + '><span class="fest-ban__ic">' + ico + '</span><div class="fest-ban__t"><span><strong>' + titulo + '.</strong> ' + texto + '</span></div>'
+      + (s && _seqStage === 'lista' ? '<button type="button" class="em-ban__alt" onclick="LeadManagerModule.llEnrich(\'find\')">Buscar con Nova</button>' : '')
+      + '<button type="button" class="em-ban__go" onclick="LeadManagerModule.emOpen(' + (s ? s.id : 0) + ')">Completar emails</button></div>';
+  }
+  // Ventana para completarlos sin salir de donde estás: usa las mismas filas de «Por corregir» (guardar reanuda la secuencia).
+  let _em = null;
+  const _fxEl = id => document.querySelector('#ll-modal #' + id) || document.getElementById(id);
+  function emOpen(seqId) { _em = { seq: seqId || 0, max: {}, luego: false, sig: '' }; document.getElementById('ll-modal')?.remove(); _emPinta(); }
+  function emMas(g) { if (!_em) return; if (g === 'luego' && !_em.luego) _em.luego = true; else _em.max[g] = (_em.max[g] || 25) + 50; _emPinta(); }
+  function _emRefresh() { if (!_em) return; if (!document.querySelector('#ll-modal.em-modal')) { _em = null; return; } _emPinta(); }
+  function _emPinta() {
+    if (!_em) return;
+    const l = _emFalta(_em.seq), q = _em.seq ? (_sequences || []).find(x => x.id === _em.seq) : null;
+    const sig = l.map(x => x.c.id + x.g).join(',') + '|' + JSON.stringify(_em.max) + _em.luego;
+    let m = document.querySelector('#ll-modal.em-modal');
+    if (m && sig === _em.sig) return;
+    _em.sig = sig;
+    // Lo que ya estaba escrito en otras filas no se pierde al repintar.
+    const escrito = {}; if (m) m.querySelectorAll('.lm-fx-in').forEach(i => { if (i.value !== i.defaultValue) escrito[i.id] = i.value; });
+    const bd = m && m.querySelector('.ll-m__bd'), alto = bd ? bd.scrollTop : 0;
+    const bloque = (g, titulo, nota) => {
+      const it = l.filter(x => x.g === g); if (!it.length) return '';
+      const cab = '<div class="em-sec"><b>' + titulo + '</b><i>' + it.length + '</i><span>' + nota + '</span></div>';
+      if (g === 'luego' && !_em.luego) return cab + '<button type="button" class="em-mas" onclick="LeadManagerModule.emMas(\'luego\')">Ver ' + (it.length === 1 ? 'el que llega más adelante' : 'los ' + it.length + ' que llegan más adelante') + '</button>';
+      const max = _em.max[g] || 25;
+      const filas = it.slice(0, max).map(x => Object.assign({}, x, { tag: x.g === 'ahora' ? 'Sin email' : x.g === 'lista' ? 'Email día ' + x.dia : _emDiaC(x.fecha) }));
+      return cab + _fixSectionHtml(filas, true) + (it.length > max ? '<button type="button" class="em-mas" onclick="LeadManagerModule.emMas(\'' + g + '\')">Ver más (' + (it.length - max) + ' restantes)</button>' : '');
+    };
+    const body = l.length
+      ? bloque('ahora', 'Ya están en un paso de email', 'Frenados hasta que completes su email.')
+        + bloque('pronto', 'Llegan en los próximos 3 días de envío', 'La etiqueta es la fecha estimada de su email.')
+        + bloque('lista', 'Sin email en esta lista', 'Complétalos antes de que les toque el primer email.')
+        + bloque('luego', 'Llegan más adelante', 'Todavía hay margen.')
+      : '<div class="em-ok">Listo: no queda nadie sin email aquí.</div>';
+    const foot = '<span class="em-ft">Para muchos a la vez: exporta, rellena la columna Email e importa de nuevo (se actualizan por ID).</span>'
+      + (l.length ? '<button class="ll-btn" onclick="LeadManagerModule.emExport()">Exportar lista</button>' : '') + '<button class="ll-pri" onclick="LeadManagerModule.llModalClose()">Cerrar</button>';
+    const titulo = 'Completar emails' + (q ? ' · ' + esc(_emCod(q)) : _gcli ? ' · ' + esc(gcName()) : '');
+    if (!m) {
+      m = _llModal(titulo, body, foot, 1180); m.classList.add('em-modal');
+      // Abrir la ficha o el WhatsApp desde una fila cierra la ventana para que no tape lo que se abre.
+      m.addEventListener('click', e => { if (e.target.closest && e.target.closest('.lm-fx-go, [onclick*="openWaFor"]')) setTimeout(llModalClose, 0); }, true);
+    } else {
+      m.querySelector('.ll-m__bd').innerHTML = body; m.querySelector('.ll-m__ft').innerHTML = foot;
+    }
+    Object.entries(escrito).forEach(([id, v]) => { const i = m.querySelector('#' + id); if (i) i.value = v; });
+    m.querySelector('.ll-m__bd').scrollTop = alto;
+  }
+  function emExport() { if (_em) fixExport(_emFalta(_em.seq), 'sin-email'); }
   // Iconos «IA» y «Buscar» (los mismos de «Por corregir»): abren Google en una ventana al lado para encontrar el email. Misma función fxPop y mismas consultas.
   function _fxSearchIcons(c) {
     const nm = [c.nombre, c.apellido].filter(Boolean).join(' ') || c.email || '';
@@ -29714,11 +29839,11 @@ ${rhead}${foot}
     return mk('Búsqueda inteligente (Google con IA): busca su email; si no es público, deduce el formato con otros empleados de la empresa y propone uno', NI('sparkles', 14), 'https://www.google.com/search?hl=es&q=' + qAI, 'IA')
       + mk('Búsqueda con operadores: nombre exacto + empresa + «@dominio» + email/correo', NI('search', 14), 'https://www.google.com/search?q=' + qOp, 'Buscar');
   }
-  function _fixSectionHtml(listOverride) {
+  function _fixSectionHtml(listOverride, sinCab) {
     const _all = !listOverride && _fixScopeAll, _tot = listOverride ? 0 : _fixAllF().length;
     const list = listOverride || (_all ? _fixAllF() : _fixF()); if (!list.length && !_tot) return '';
     const shown = (listOverride || _taskStat === 'fix' || _fixAll) ? list : list.slice(0, 5);
-    const rows = shown.map(({ c, bad, seqs }) => {
+    const rows = shown.map(({ c, bad, seqs, tag: etq }) => {
       const nm = [c.nombre, c.apellido].filter(Boolean).join(' ') || c.email || '—';
       const co = (_companies || []).find(x => String(x.id) === String(c.company_id));
       const empresa = c.company_nombre || (co && co.nombre) || '';
@@ -29753,7 +29878,7 @@ ${rhead}${foot}
       ].join('');
       const tag = bad === 'rebote'
         ? '<span class="lm-fix-tag lm-fix-tag--rebote" title="' + esc((c.email || '') + (sq ? ' · ' + sq : '')) + '">Email rebotó</span>'
-        : '<span class="lm-fix-tag" title="' + esc(sq) + '">Sin email</span>';
+        : '<span class="lm-fix-tag" title="' + esc(sq) + '">' + esc(etq || 'Sin email') + '</span>';
       const sv = 'LeadManagerModule.fixEmailSave(' + c.id + ')';
       return '<div class="lm-fx" data-cid="' + c.id + '"><button type="button" class="lm-fx-go" title="Abrir la ficha del contacto" onclick="LeadManagerModule.openContactPage(' + c.id + ')">→</button>' +
         '<div class="lm-fx-n"><b title="' + esc(nm) + '">' + esc(nm) + '</b><span title="' + esc(empresa) + '">' + esc(empresa) + '</span></div>' + tag +
@@ -29771,7 +29896,7 @@ ${rhead}${foot}
       ? '<div class="lm-fix-seg"><button type="button" class="lm-fix-seg__h' + (!_all ? ' on' : '') + '" onclick="LeadManagerModule.fixScopeSet(false)" title="Los que tocan ahora: su paso actual es un email"><span class="lm-fix-seg__t">Por corregir</span><b>' + _nowN + '</b></button>'
         + '<button type="button" class="lm-fix-seg__h' + (_all ? ' on' : '') + '" onclick="LeadManagerModule.fixScopeSet(true)" title="Todos los contactos sin email o con email rebotado de este cliente, aunque aún no les toque un paso de email"><span class="lm-fix-seg__t">Todos los pendientes</span><b>' + _tot + '</b></button></div>'
       : '<div class="lm-tsec-h" style="color:#B45309"><span class="lm-tsec-h__dot" style="background:#B45309"></span>Por corregir<span class="lm-tsec-h__n">' + list.length + '</span></div>';
-    return '<div class="lm-fix-hd">' + _head + (listOverride ? '' : '<button type="button" class="lm-fix-kb" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.fixHeadMenu(event)"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>') + '</div><div class="lm-fix-sub">Contactos a los que no se les puede escribir por email. Escribe el correo que falta y guarda: su secuencia se reanuda sola.</div><div class="seq-tasks lm-fix-tbl"><div class="lm-fx lm-fx-hd"><span></span><span>Contacto</span><span>Problema</span><span>LinkedIn · S.Nav · Web · Tel · IA · Buscar</span><span>Email profesional</span><span>Email personal</span><span></span><span></span><span></span></div>' + rows + ((list.length > shown.length) ? '<button class="lm-fix-more" onclick="LeadManagerModule.fixShowAll()">Ver las ' + (list.length - shown.length) + ' restantes</button>' : '') + '</div>';
+    return (sinCab ? '' : '<div class="lm-fix-hd">' + _head + (listOverride ? '' : '<button type="button" class="lm-fix-kb" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.fixHeadMenu(event)"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>') + '</div><div class="lm-fix-sub">Contactos a los que no se les puede escribir por email. Escribe el correo que falta y guarda: su secuencia se reanuda sola.</div>') + '<div class="seq-tasks lm-fix-tbl"><div class="lm-fx lm-fx-hd"><span></span><span>Contacto</span><span>Problema</span><span>LinkedIn · S.Nav · Web · Tel · IA · Buscar</span><span>Email profesional</span><span>Email personal</span><span></span><span></span><span></span></div>' + rows + ((list.length > shown.length) ? '<button class="lm-fix-more" onclick="LeadManagerModule.fixShowAll()">Ver las ' + (list.length - shown.length) + ' restantes</button>' : '') + '</div>';
   }
   function _apSectionHtml() {
     const apl = _apF(); if (!apl.length) return '';
@@ -32196,19 +32321,20 @@ ${rhead}${foot}
       for (const x of _festRes.dias) {
         if (x.sequence_id !== s.id) continue;
         const d = new Date(x.fecha + 'T00:00:00'), en = Math.round((d - h) / 864e5);
-        if (en < 0 || en > dias) continue;
+        if (en < 0 || en > dias || !_festCerca(h, d)) continue;
         return { hoy: en === 0, en, fecha: d, zonas: x.zonas, nombre: x.nombres[0], n: x.contactos, total: x.total, todos: x.contactos >= x.total, reanuda: new Date(x.reanuda + 'T00:00:00') };
       }
       return null;
     }
     return _festDe(_cal(s), dias);
   }
+  const _festCerca = (hoy, fecha) => { let n = 0; for (let d = _masDias(hoy, 1); d <= fecha && n <= 2; d = _masDias(d, 1)) if (d.getDay() % 6) n++; return n <= 2; };
   function _festDe(c, dias) {
     if (!c.paises.length) return null;
     const h = _hoyEn(c.tz);
     for (let i = 0; i <= dias; i++) {
       const d = _masDias(h, i), f = c.feriado(d);
-      if (f && (i === 0 || c.mask[(d.getDay() + 6) % 7] === '1')) return { hoy: i === 0, en: i, fecha: d, zonas: [f.paisNombre], nombre: f.nombre, n: 0, total: 0, todos: true, reanuda: c.rodar(_masDias(d, 1)) };
+      if (f && (i === 0 || (c.mask[(d.getDay() + 6) % 7] === '1' && _festCerca(h, d)))) return { hoy: i === 0, en: i, fecha: d, zonas: [f.paisNombre], nombre: f.nombre, n: 0, total: 0, todos: true, reanuda: c.rodar(_masDias(d, 1)) };
     }
     return null;
   }
@@ -32238,13 +32364,13 @@ ${rhead}${foot}
       ? _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}).`, `Ese día no se envía; lo que tocaba pasa al ${_fmtDiaL(i.reanuda)}.`, aj)
       : _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}): descansan ${i.n} de ${i.total} contactos.`, 'Nova completa la tanda con los de otras zonas y a ellos los mueve al siguiente día.', aj);
   }
-  // Aviso general (Tareas y Dashboard): festivos de hoy o de los próximos 7 días en las secuencias activas, uno por fecha.
+  // Aviso general (Tareas y Dashboard): festivos de hoy o de los próximos 2 días laborables en las secuencias activas, uno por fecha.
   function _festAviso() {
     const g = new Map();
     (_sequences || []).filter(s => s.estado === 'activa' && (!_gcli || s.outbound_client_id === _gcli)).forEach(s => {
       const lista = _festRes && _festRes.totales[s.id] ? _festRes.dias.filter(x => x.sequence_id === s.id) : null;
       const h = _hoyEn(s.timezone || '');
-      const items = lista ? lista.map(x => { const d = new Date(x.fecha + 'T00:00:00'), en = Math.round((d - h) / 864e5); return en < 0 || en > 7 ? null : { hoy: en === 0, en, fecha: d, zonas: x.zonas, nombre: x.nombres[0], n: x.contactos, total: x.total, todos: x.contactos >= x.total, reanuda: new Date(x.reanuda + 'T00:00:00') }; }).filter(Boolean) : [_festDe(_cal(s), 7)].filter(Boolean);
+      const items = lista ? lista.map(x => { const d = new Date(x.fecha + 'T00:00:00'), en = Math.round((d - h) / 864e5); return en < 0 || en > 7 || !_festCerca(h, d) ? null : { hoy: en === 0, en, fecha: d, zonas: x.zonas, nombre: x.nombres[0], n: x.contactos, total: x.total, todos: x.contactos >= x.total, reanuda: new Date(x.reanuda + 'T00:00:00') }; }).filter(Boolean) : [_festDe(_cal(s), 7)].filter(Boolean);
       items.forEach(i => {
         const k = (i.hoy ? '0' : '1') + _isoLocal(i.fecha);
         let a = g.get(k); if (!a) g.set(k, a = { i: Object.assign({}, i, { zonas: [], n: 0, todos: true }), seqs: [] });
@@ -47090,7 +47216,7 @@ ${rhead}${foot}
     ccEmailModo, ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
-    seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
+    seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, emOpen, emMas, emExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
     seqNoEmailMenu, seqNoEmailSkip, seqNoEmailInvalid, seqNoEmailRemove, seqNoEmailAccepted,
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
     openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
