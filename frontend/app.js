@@ -25906,10 +25906,10 @@ const LeadManagerModule = (() => {
         if (sh.has('rebotado')) ch.push(chip('n', '⚠', _rdPct(x.rebotados, x.enviados), x.rebotados));
       } else if (x.invitados) { if (sh.has('aceptado')) ch.push(chip('l', 'in', _rdPct(x.aceptados, x.invitados), x.aceptados)); }
       return `${i ? '<div class="sed-link sed-link--s"></div>' : ''}<div class="sed-node rd-node"><div class="sed-node__hd"><span>${hd}</span>${cb ? `<span class="sed-node__cond">${cb}</span>` : ''}<span class="lz-date">${x.por_venir} por venir</span></div>
-        <div class="sed-node__bd"><span class="sed-node__ic" style="color:${t[1]};background:${t[1]}18">${_sedI(_stepIcoPath(st), 18)}</span><span class="sed-node__t">${esc(_sedTitle(st))}</span><span class="rd-cnt" title="Prospectos que ya pasaron o están en este paso">${_llI('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>', 14)} ${x.contactados}</span></div>
+        <div class="sed-node__bd"><span class="sed-node__ic" style="color:${t[1]};background:${t[1]}18">${_sedI(_stepIcoPath(st), 18)}</span><span class="sed-node__t">${esc(_sedTitle(st))}</span><span class="rd-cnt" title="Prospectos que ejecutaron este paso o están en él${x.saltados ? ` · ${x.saltados} lo saltaron` : ''}">${_llI('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>', 14)} ${x.contactados}</span></div>
         ${ch.length ? `<div class="rd-nc__row">${ch.join('')}</div>` : ''}</div>`;
     }).join('');
-    const fin = (d.embudo.interrumpido || 0), term = (d.pasos.length ? d.pasos[d.pasos.length - 1].hechos : 0);
+    const fin = (d.embudo.interrumpido || 0), term = (d.pasos.length ? d.pasos[d.pasos.length - 1].hechos + (d.pasos[d.pasos.length - 1].saltados || 0) : 0);
     const cli = _clientName(s.outbound_client_id) || '·', ini = String(cli).trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
     return `<div class="rd-right rd-right--flow"><div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">
       <div class="sed-start" onclick="LeadManagerModule.openSequenceDrawer(${id})"><div class="sed-start__c"><small>Remitente</small><span class="sed-start__av">${esc(ini)}</span></div><div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${_seqTzChip(s) || 'Planificación predeterminada'}</span></div></div><div class="sed-link sed-link--s"></div>
@@ -25933,8 +25933,8 @@ const LeadManagerModule = (() => {
   function rdExport() {
     const d = _rd.data; if (!d || d.error) { showBanner('Espera a que cargue el rendimiento.', 'info'); return; }
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', rows = [];
-    rows.push(['Secuencia', d.secuencia.nombre], ['Periodo', _rdLabel()], [], ['Embudo'], ...Object.entries(d.embudo).map(([k, v]) => [k, v]), [], ['Paso', 'Canal', 'Título', 'Contactados', 'Hechos', 'En este paso', 'Por venir', 'Enviados', 'Entregados', 'Abiertos', 'Clicados', 'Respondidos', 'Rebotados', 'No enviados', 'Invitados', 'Aceptados']);
-    d.pasos.forEach(x => rows.push([x.pos, x.canal, _sedTitle(x), x.contactados, x.hechos, x.en_este, x.por_venir, x.enviados, x.entregados, x.abiertos, x.clicados, x.respondidos, x.rebotados, x.no_enviados, x.invitados, x.aceptados]));
+    rows.push(['Secuencia', d.secuencia.nombre], ['Periodo', _rdLabel()], [], ['Embudo'], ...Object.entries(d.embudo).map(([k, v]) => [k, v]), [], ['Paso', 'Canal', 'Título', 'Contactados', 'Hechos', 'Saltados', 'En este paso', 'Por venir', 'Enviados', 'Entregados', 'Abiertos', 'Clicados', 'Respondidos', 'Rebotados', 'No enviados', 'Invitados', 'Aceptados']);
+    d.pasos.forEach(x => rows.push([x.pos, x.canal, _sedTitle(x), x.contactados, x.hechos, x.saltados || 0, x.en_este, x.por_venir, x.enviados, x.entregados, x.abiertos, x.clicados, x.respondidos, x.rebotados, x.no_enviados, x.invitados, x.aceptados]));
     const csv = '\ufeff' + rows.map(r => r.map(q).join(',')).join('\n'), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `rendimiento-${String(d.secuencia.nombre).replace(/[^\w]+/g, '-').slice(0, 40)}.csv`; document.body.appendChild(a); a.click(); a.remove();
   }
@@ -25977,9 +25977,10 @@ const LeadManagerModule = (() => {
   }
   function _lzNode(st, i, steps, rows, states, acc, launched) {
     const t = _TOUCH[st.canal] || _TOUCH.email, gap = _sedGap(steps, i), cb = _stepCondBadge(st), N0 = rows.length;
-    const done = rows.filter(r => r.e.estado === 'terminado' || (r.e.paso || 1) - 1 > i).length;
+    const pasaron = rows.filter(r => r.e.estado === 'terminado' || (r.e.paso || 1) - 1 > i);
+    const done = pasaron.filter(r => _hizoPaso(r.e, st)).length, salt = pasaron.length - done;
     const here = rows.filter(r => r.e.estado !== 'terminado' && (r.e.paso || 1) - 1 === i).length;
-    const wait = Math.max(0, N0 - done - here), pct = N0 ? Math.round(done / N0 * 100) : 0;
+    const wait = Math.max(0, N0 - pasaron.length - here), pct = N0 ? Math.round(done / N0 * 100) : 0;
     const hd = gap ? `Esperar durante <b>${gap} ${gap === 1 ? 'día' : 'días'}</b>` : (i ? 'Mismo día' : 'Enviar inmediatamente');
     const stt = states[i], tag = !launched ? ['Pendiente', 'p'] : stt === 'done' ? ['Completado', 'd'] : stt === 'atrasado' ? ['Atrasado', 'a'] : stt === 'current' ? ['En curso', 'c'] : ['Pendiente', 'p'];
     const date = _stepCalDate(st);
@@ -25988,7 +25989,7 @@ const LeadManagerModule = (() => {
         <div class="sed-node__hd"><span>${hd}</span>${cb ? `<span class="sed-node__cond">${cb}</span>` : ''}<span class="lz-date">${date || ''}</span></div>
         <div class="sed-node__bd"><span class="sed-node__ic" style="color:${t[1]};background:${t[1]}18">${_sedI(_stepIcoPath(st), 18)}</span><span class="sed-node__t">${esc(_sedTitle(st))}</span></div>
         ${_lzLimit(st, acc)}
-        ${N0 ? `<div class="lz-prog"><div class="lz-prog__bar"><i style="width:${pct}%"></i></div><div class="lz-prog__n"><span><b>${done}</b> de ${N0} hechos</span><span>${here} en este paso</span><span>${wait} pendientes</span></div></div>` : ''}
+        ${N0 ? `<div class="lz-prog"><div class="lz-prog__bar"><i style="width:${pct}%"></i></div><div class="lz-prog__n"><span><b>${done}</b> de ${N0} hechos</span>${salt ? `<span class="lz-salt" title="Pasaron de largo sin ejecutarlo: cambiaron de rama (p. ej. aceptaron la conexión), no cumplían la condición o les faltaba el dato.">${salt} saltado${salt === 1 ? '' : 's'}</span>` : ''}<span>${here} en este paso</span><span>${wait} pendientes</span></div></div>` : ''}
       </div>`;
   }
   function _lzHtml(id) {
@@ -31626,6 +31627,8 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
   //  · Contactos de respaldo en cola de rotación y contactos cerrados por una respuesta no cuentan como avance.
   //  · Una empresa sin ningún contacto vivo (todos cerrados) no entra en el total; una empresa que solo tiene respaldos
   //    esperando tampoco (se muestra como "+N resp.").
+  // Un paso cuenta como hecho solo si quedó registro de que se ejecutó (el servidor manda la lista en cada prospecto)
+  function _hizoPaso(e, st) { return !Array.isArray(e.hechos) || e.hechos.includes(st.id); }
   function _stepRealProgress(steps) {
     const all = Array.isArray(_seqContacts) ? _seqContacts : null;
     if (!all || !all.length) return steps.map(() => null);
@@ -31638,15 +31641,17 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     all.forEach(c => {
       if (enCola(c) || cerrado(c)) return;
       const k = key(c), cur = emps.get(k), adv = c.estado === 'terminado' ? 1e9 : (c.paso || 1);
-      if (!cur || adv > cur.adv) emps.set(k, { adv, terminado: c.estado === 'terminado' });
+      const g = !cur || adv > cur.adv ? { adv, terminado: c.estado === 'terminado', cs: cur ? cur.cs : [] } : cur;
+      g.cs.push(c); emps.set(k, g);
     });
     const list = [...emps.values()];
     if (!list.length) return steps.map(() => null);
     const total = list.length;
     return steps.map((st, i) => {
-      const done = list.filter(e => e.terminado || e.adv - 1 > i).length;
+      const pasaron = list.filter(e => e.terminado || e.adv - 1 > i);
+      const done = pasaron.length, hechos = pasaron.filter(e => e.cs.some(c => _hizoPaso(c, st))).length;
       const here = list.filter(e => !e.terminado && e.adv - 1 === i).length;
-      return { done, here, total, waiting, pct: Math.round(done / total * 100) };
+      return { done, hechos, here, total, waiting, pct: Math.round(hechos / total * 100) };
     });
   }
   function _progColor(pct) {
@@ -31661,9 +31666,9 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const t = _TOUCH[st.canal] || _TOUCH.email;
     const cal = _stepCalDate(st);
     const cb = _stepCondBadge(st);
-    const progHtml = prog ? `<div class="lm-step__prog" title="${prog.done} de ${prog.total} empresas ya pasaron este paso (cuenta su contacto más adelantado)${prog.waiting ? ' · ' + prog.waiting + ' contacto(s) de respaldo esperan en cola (su empresa ya está cubierta), no cuentan' : ''}">
+    const progHtml = prog ? `<div class="lm-step__prog" title="${prog.hechos} de ${prog.total} empresas ejecutaron este paso${prog.done > prog.hechos ? ` · ${prog.done - prog.hechos} lo saltaron` : ''}${prog.waiting ? ' · ' + prog.waiting + ' contacto(s) de respaldo esperan en cola (su empresa ya está cubierta), no cuentan' : ''}">
         <div class="lm-step__prog__bar"><span style="width:${prog.pct}%;background:${_progColor(prog.pct)}"></span></div>
-        <span class="lm-step__prog__n">${prog.done}/${prog.total}${prog.waiting ? ` <span style="opacity:.6;font-weight:400">+${prog.waiting} resp.</span>` : ''}</span>
+        <span class="lm-step__prog__n">${prog.hechos}/${prog.total}${prog.waiting ? ` <span style="opacity:.6;font-weight:400">+${prog.waiting} resp.</span>` : ''}</span>
       </div>` : '';
     return `<div class="lm-step lm-step--${state}" onclick="LeadManagerModule.openStepDrawer(${st.sequence_id},${st.id})">
       <div class="lm-step__rail"><span class="lm-step__node">${st.dia}</span></div>

@@ -22737,3 +22737,5 @@ small { font-size: 12px; line-height: 16px; }
 .cp-same.is-chain .ni { color: var(--primary-hover); flex-shrink: 0; }
 .cp-same__x { border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 12px; padding: 2px 4px; }
 .cp-same__x:hover { color: var(--text-primary); }
+
+.lz-salt { color: #8A5A00; background: #FFF4DB; border-radius: 4px; padding: 0 6px; cursor: help; }

@@ -6865,6 +6865,9 @@ app.get('/api/lm/sequences/:id/contacts', requireAuth, async (req, res) => {
       WHERE cs.user_id=$1 AND cs.sequence_id=$2
       ORDER BY cs.created_at DESC
     `, [req.workspaceOwnerId, req.params.id]);
+    // Pasos que cada contacto ejecutó de verdad (estar más adelante no basta: pudo saltarlos).
+    const hm = await require('./services/pasosHechos').pasosHechos(pool, req.params.id);
+    for (const r of rows) r.hechos = [...(hm.get(r.contact_id) || [])];
     // Idioma efectivo: el guardado (confirmado/editado) o, si no hay, el deducido de la ubicación del contacto.
     const geo = require('./services/geoService');
     for (const r of rows) {
@@ -12606,14 +12609,16 @@ app.get('/api/lm/sequences/:id/performance', requireAuth, async (req, res) => {
     const sentM = msgs.filter(m => ['sent', 'replied', 'bounced'].includes(m.estado) && inR(m.sent_at));
     const enr = enrQ.rows, total = enr.length;
     const idx = new Map(allSteps.map((x, i) => [x.id, i]));
+    const hm = await require('./services/pasosHechos').pasosHechos(pool, id);
     const stepStats = allSteps.map((st, i) => {
-      const done = enr.filter(e => e.estado === 'terminado' || (e.paso || 1) - 1 > i).length;
+      const pasaron = enr.filter(e => e.estado === 'terminado' || (e.paso || 1) - 1 > i);
+      const done = pasaron.filter(e => hm.has(e.contact_id) && hm.get(e.contact_id).has(st.id)).length, saltados = pasaron.length - done;
       const here = enr.filter(e => e.estado !== 'terminado' && (e.paso || 1) - 1 === i).length;
       const mm = sentM.filter(m => m.step_id === st.id);
       const enviados = mm.length, rebotados = mm.filter(m => m.estado === 'bounced').length;
       const isInv = st.canal === 'linkedin' && ['invite', 'invite_nota'].includes(st.accion);
       return {
-        id: st.id, pos: i + 1, canal: st.canal, accion: st.accion, titulo: st.titulo || '', contactados: done + here, hechos: done, en_este: here, por_venir: Math.max(0, total - done - here),
+        id: st.id, pos: i + 1, canal: st.canal, accion: st.accion, titulo: st.titulo || '', contactados: done + here, hechos: done, saltados, en_este: here, por_venir: Math.max(0, total - pasaron.length - here),
         enviados, entregados: enviados - rebotados, abiertos: mm.filter(m => m.opened).length, clicados: mm.filter(m => m.clicked).length,
         respondidos: mm.filter(m => m.estado === 'replied' || m.replied_at).length, rebotados,
         no_enviados: msgs.filter(m => m.step_id === st.id && m.estado === 'failed').length,
