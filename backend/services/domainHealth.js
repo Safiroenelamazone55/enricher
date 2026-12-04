@@ -23,7 +23,8 @@ async function cname(name) {
 const PROV = {
   google:    { nombre: 'Google Workspace', include: '_spf.google.com', panelDkim: 'https://admin.google.com/ac/apps/gmail/authenticateemail', panelNombre: 'Consola de administración de Google' },
   microsoft: { nombre: 'Microsoft 365',    include: 'spf.protection.outlook.com', panelDkim: 'https://security.microsoft.com/dkimv2', panelNombre: 'Portal de seguridad de Microsoft (Defender)' },
-  zoho:      { nombre: 'Zoho Mail',        include: 'zoho.com', panelDkim: 'https://mailadmin.zoho.com/', panelNombre: 'Panel de administración de Zoho' },
+  // Zoho publica varios include válidos según la región y la antigüedad de la cuenta (zohomail.com, zoho.com, zoho.eu…): cualquiera sirve
+  zoho:      { nombre: 'Zoho Mail',        include: 'zohomail.com', vale: /include:(?:[a-z0-9-]+\.)?zoho(?:mail)?\.(?:com\.au|com\.cn|com|eu|in|jp)(?=\s|$)/i, panelDkim: 'https://mailadmin.zoho.com/', panelNombre: 'Panel de administración de Zoho' },
 };
 const DKIM_SELECTORS = {
   google: ['google'], microsoft: ['selector1', 'selector2'], zoho: ['zoho', 'zmail'],
@@ -93,7 +94,7 @@ async function checkDomain(domain, provider) {
       checks.push(check('spf', 'SPF', 'fail', 'El SPF permite a cualquiera enviar (+all / ?all).', {
         pasos: ['Edita ese registro TXT en el DNS.', 'Cambia el final por ~all.'],
         registro: { tipo: 'TXT', nombre: '@ (el dominio mismo)', valor: spf.replace(/[+?]all\s*$/i, '~all'), actual: spf }, panel: dnsPanel }));
-    } else if (incl && !spf.toLowerCase().includes(incl)) {
+    } else if (incl && !(P.vale ? P.vale.test(spf) : spf.toLowerCase().includes(incl))) {
       checks.push(check('spf', 'SPF', 'warn', `El SPF existe, pero no incluye a ${P.nombre}, el proveedor de este buzón.`, {
         pasos: ['Entra al panel de DNS del dominio.', 'Edita el registro TXT que empieza con v=spf1 (NO crees otro).', 'Reemplaza su valor por el "Registro nuevo" de abajo, que conserva lo que ya tenías y añade a tu proveedor.', 'Guarda y pulsa "Volver a revisar" en unos minutos.'],
         registro: { tipo: 'TXT', nombre: '@ (el dominio mismo)', valor: mergeSpf(spf, incl), actual: spf }, panel: dnsPanel }));
