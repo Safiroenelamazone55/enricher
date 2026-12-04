@@ -32153,7 +32153,10 @@ Saldrán desde el buzón de cada cliente, espaciados según el intervalo de su s
     const pd = pasoDate ? new Date(String(pasoDate).slice(0, 10) + 'T00:00:00') : null;
     let due;
     if (prev >= 0 && pd && !isNaN(pd)) {
-      const gap = Math.max(0, (st.dia || 1) - (steps[prev].dia || 1));
+      let gap = Math.max(0, (st.dia || 1) - (steps[prev].dia || 1));
+      // Sin ningún email no hay correo que esperar: el mensaje de LinkedIn de quien aceptó toca al día siguiente.
+      const k = (_contacts || []).find(x => x.id === cid);
+      if (gap > 1 && st.canal === 'linkedin' && steps[prev].canal === 'email' && k && !k.email && !k.email_personal) gap = 1;
       due = pd; due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + gap);
     } else {
       due = new Date(enrolledAt || Date.now()); due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + ((st.dia || 1) - 1));

@@ -6961,6 +6961,10 @@ app.patch('/api/lm/sequences/:id/contacts/:cid', requireAuth, async (req, res) =
   try {
     const { rows } = await pool.query(`UPDATE lm_contact_sequences SET ${sets.join(',')} WHERE user_id=$${vals.length - 2} AND sequence_id=$${vals.length - 1} AND contact_id=$${vals.length} RETURNING *`, vals);
     if (!rows.length) return res.status(404).json({ error: 'Enrolamiento no encontrado' });
+    if (b.paso != null && _oldPaso && rows[0].paso > _oldPaso && rows[0].estado === 'activo') {
+      try { const { programarPaso } = require('./services/sendEngine'); const nx = await programarPaso(pool, req.workspaceOwnerId, req.params.id, req.params.cid); if (nx) rows[0].next_action_at = nx; }
+      catch (e) { console.warn('[lm-seq-ct] programar paso', e.message); }
+    }
     if (_oldPaso) {
       await pool.query(`
         UPDATE li_actions a SET estado='cancelled', detalle='Paso completado manualmente en Nova'

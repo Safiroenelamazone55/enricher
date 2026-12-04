@@ -489,6 +489,35 @@ async function _saltarA(pool, enr, steps, curIdx, skipIdx, conSalida) {
   await pool.query(conSalida ? `UPDATE lm_contact_sequences SET paso=$1, next_action_at=NOW() WHERE id=$2` : `UPDATE lm_contact_sequences SET paso=$1 WHERE id=$2`, [skipIdx + 1, enr.enr_id]);
 }
 
+// Desde qué día puede salir el paso actual: al día en que se completó el anterior (paso_date) se le suma la separación entre ambos, y si cae
+// en un día no permitido pasa al siguiente. null = ya puede salir. Misma regla que la fecha de la tarea que muestra la app (_dueForEff).
+async function _fechaDelPaso(pool, enr, steps, curIdx) {
+  if (curIdx <= 0 || !steps[curIdx] || !enr.paso_date) return null;
+  let prev = -1;
+  for (let i = curIdx - 1; i >= 0; i--) if (await _condMatch(pool, steps[i], enr, 'live')) { prev = i; break; }
+  if (prev < 0) return null;
+  const gap = steps[curIdx].espera_dias > 0 ? steps[curIdx].espera_dias : (steps[curIdx].dia || 1) - (steps[prev].dia || 1);
+  if (!(gap > 0)) return null;
+  const d = new Date(String(enr.paso_date).slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + gap);
+  const dia = _rollFwd(d, _sanSendDays(enr.send_days));
+  if (dia <= _todayUTC()) return null;
+  dia.setUTCHours(5);   // madrugada en Europa y América: la hora real la decide la ventana de envío
+  return dia;
+}
+// Tras completar un paso a mano: deja anotada la fecha del siguiente (sin esto el motor lo tomaba como pendiente ya mismo).
+async function programarPaso(pool, userId, sequenceId, contactId) {
+  const { rows: [enr] } = await pool.query(
+    `SELECT cs.id AS enr_id, cs.contact_id, cs.paso, cs.paso_date::text AS paso_date, s.send_days, k.email, k.disposition, k.li_aceptado_at
+       FROM lm_contact_sequences cs JOIN sequences s ON s.id = cs.sequence_id JOIN lm_contacts k ON k.id = cs.contact_id
+      WHERE cs.user_id=$1 AND cs.sequence_id=$2 AND cs.contact_id=$3 AND cs.estado='activo'`, [userId, sequenceId, contactId]);
+  if (!enr) return null;
+  const { rows: steps } = await pool.query(
+    `SELECT id, dia, canal, espera_dias, cond, cond_step_id, conds, cond_dias FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [sequenceId]);
+  const due = await _fechaDelPaso(pool, enr, steps, (enr.paso || 1) - 1);
+  const { rows: [r] } = await pool.query(`UPDATE lm_contact_sequences SET next_action_at=COALESCE($2::timestamptz, NOW()) WHERE id=$1 RETURNING next_action_at`, [enr.enr_id, due ? due.toISOString() : null]);
+  return r.next_action_at;
+}
+
 async function _pauseEnrollment(pool, enr, reason, taskNote) {
   await pool.query(
     `UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$1 WHERE id=$2`,
@@ -589,7 +618,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   // Enrolamiento más atrasado que ya toca (NULL = recién enrolado, también toca).
   // Solo secuencias ACTIVAS: pausar la secuencia detiene todos sus envíos.
   const { rows: [enr] } = await pool.query(`
-    SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, cs.next_action_at,
+    SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, cs.next_action_at, cs.paso_date::text AS paso_date,
            k.nombre, k.apellido, k.email, k.email_personal, k.cargo, k.empresa_nombre, k.ciudad, k.pais,
            k.seniority, k.departamento, k.buyer_role, k.region, k.contact_priority, k.company_id, k.idioma, k.idiomas,
            k.email_status, k.disposition, k.li_aceptado_at, k.email_opt_out, co.nombre AS company_nombre, s.nombre AS seq_nombre, s.send_days, s.idioma_faltante,
@@ -683,6 +712,10 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
     await pool.query(`UPDATE lm_contact_sequences SET estado='terminado', next_action_at=NULL WHERE id=$1`, [enr.enr_id]);
     return false;
   }
+  // Antes de nada: ¿ya es su día? Venga de donde venga (paso hecho a mano, contacto reactivado, email añadido), nada sale antes de la
+  // separación que marca la secuencia, ni se decide una rama antes de tiempo.
+  const desde = await _fechaDelPaso(pool, enr, steps, curIdx);
+  if (desde) { await pool.query(`UPDATE lm_contact_sequences SET next_action_at=$1 WHERE id=$2`, [desde.toISOString(), enr.enr_id]); return false; }
   // Ramificación por respuesta (mismo criterio que el task-runner en el frontend,
   // ver _stepCondMatch/_effIdx): si el paso donde quedó el contacto ya NO aplica
   // (p. ej. "solo si no respondió" y justo respondió), el motor lo saltaba
@@ -1531,4 +1564,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt };
+module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
