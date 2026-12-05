@@ -9,8 +9,14 @@
   const SEL = 'textarea.step-var-ta, input.step-var-asunto, #tpl-cuerpo, #tpl-asunto, #step-asu-only';
   const TOK = /\{\{[^{}\n]*\}\}/g;
   const TAG = /\{%[^\n]*?%\}/g;
-  const COND = /^(\{%\s*(?:if|elsif|elseif)\s+)([\w ]+?)(\s*(?:(?:==|!=)[^\n]*)?%\})$/;
-  const conocida = (n, el) => !window.__lmVarKnown || window.__lmVarKnown(n.trim(), el);
+  const COND = /^(\{%-?\s*(?:if|elsif|elseif|unless)\s+)([^=!<>%"'{}|]+?)(\s*(?:(?:==|!=|>=|<=|>|<|contains\b|and\b|or\b)[^\n]*?)?\s*-?%\})$/;
+  // Con filtros se mira solo la variable; «now», los textos entre comillas y lo fijado con {% assign %} no son columnas que falten.
+  const conocida = (n, el) => {
+    const base = n.split('|')[0].trim();
+    if (/^(["']).*\1$/.test(base) || /^(now|today)$/.test(base)) return true;
+    if (/^\w+$/.test(base) && new RegExp('\\{%-?\\s*assign\\s+' + base + '\\s*=').test(el.value)) return true;
+    return !window.__lmVarKnown || window.__lmVarKnown(base, el);
+  };
   const COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'textTransform', 'textIndent', 'wordSpacing', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing', 'textAlign'];
   const reg = new Set();
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

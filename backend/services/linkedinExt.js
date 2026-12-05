@@ -365,7 +365,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   async function refrescarTexto(ac, cuenta) {
     try {
       if (!ac.step_id || !ac.contact_id || !['invite', 'message', 'inmail'].includes(ac.tipo)) return ac;
-      const { rows: [e] } = await pool.query(`SELECT st.accion, st.plantilla, st.variants, st.variant_mode, st.variant_field, k.id AS contact_id, k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.idioma, k.idiomas, k.company_id, NULLIF(TRIM(co.nombre), '') AS company_nombre
+      const { rows: [e] } = await pool.query(`SELECT st.accion, st.plantilla, st.variants, st.variant_mode, st.variant_field, (SELECT sq.timezone FROM sequences sq WHERE sq.id=st.sequence_id) AS seq_timezone, k.id AS contact_id, k.nombre, k.apellido, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.linkedin, k.idioma, k.idiomas, k.company_id, NULLIF(TRIM(co.nombre), '') AS company_nombre
           FROM sequence_steps st JOIN lm_contacts k ON k.id=$2 LEFT JOIN lm_companies co ON co.id=k.company_id WHERE st.id=$1`, [ac.step_id, ac.contact_id]);
       if (!e) return ac;
       const se = sendEngine(), ctx = await se.attachCustom(pool, { ...e, user_id: ac.user_id }, ac.user_id);

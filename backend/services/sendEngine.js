@@ -15,6 +15,7 @@
 
 const crypto = require('crypto');
 const calendario = require('./calendario');
+const liquid = require('./liquid');   // mismo archivo que usa la app para la vista previa
 
 let _timer = null;
 let _running = false;
@@ -181,8 +182,13 @@ async function _destino(pool, enr) {
 
 // ── Render de plantillas: {{first_name}}, {{company}}, {{title}}, … ──
 function renderTemplate(str, ctx) {
+  return liquid.render(str, _envLiquid(ctx));
+}
+function _envLiquid(ctx, extra) {
   const valor = _valorDe(ctx);
-  return condicionales(String(str || ''), valor).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k0) => valor(k0));
+  // {{ "now" }} es la hora prevista de envío (un borrador por aprobar se redacta antes), en la zona de la secuencia.
+  const prevista = ctx.next_action_at ? new Date(ctx.next_action_at) : null;
+  return Object.assign({ valor: k => valor(k) || null, semilla: ctx.contact_id || ctx.id || ctx.email, tz: ctx.seq_timezone || ctx.seq_tz, now: prevista && prevista > new Date() ? prevista : new Date() }, extra);
 }
 // Valor de una variable para un contacto. Orden: datos básicos → datos del selector → columnas propias → otros nombres de lo mismo.
 function _valorDe(ctx) {
@@ -215,27 +221,11 @@ function _valorDe(ctx) {
     return '';
   };
 }
-// Condicionales estilo Liquid: {% if recordError == 'SPF' %}…{% elsif recordError == 'DMARC' %}…{% else %}…{% endif %}
-// Se admite == y != contra un texto entre comillas, o solo el nombre de la variable (cierto si tiene valor). Variable vacía = condición falsa.
-function condicionales(str, valor) {
-  const cumple = c => {
-    const m = String(c).trim().match(/^([\w ]+?)\s*(==|!=)\s*(['"])([\s\S]*?)\3$/);
-    if (m) { const v = valor(m[1]).trim().toLowerCase(), w = m[4].trim().toLowerCase(); return m[2] === '==' ? v === w : v !== w; }
-    return /^[\w ]+$/.test(String(c).trim()) ? !!valor(c) : false;
-  };
-  return str.replace(/\{%\s*if\b([\s\S]*?)%\}([\s\S]*?)\{%\s*endif\s*%\}/g, (all, cond0, rest) => {
-    const ramas = []; let cond = cond0, ini = 0, mm; const re = /\{%\s*(elsif|elseif|else)\b([\s\S]*?)%\}/g;
-    while ((mm = re.exec(rest))) { ramas.push([cond, rest.slice(ini, mm.index)]); cond = mm[1] === 'else' ? null : mm[2]; ini = re.lastIndex; }
-    ramas.push([cond, rest.slice(ini)]);
-    for (const [c, txt] of ramas) if (c === null || cumple(c)) return txt;
-    return '';
-  });
-}
 // Variables de un texto que NO tienen valor para este contacto (o que no existen): salen en blanco, y eso casi siempre es un error.
+// Solo cuenta lo que de verdad va a salir (la rama del {% if %} que se cumple); con filtro «default» no hay hueco.
 function emptyVars(str, ctx) {
-  const out = [], valor = _valorDe(ctx);
-  // Solo cuenta lo que de verdad va a salir: primero se resuelven los {% if %} y luego se miran las variables que quedaron.
-  condicionales(String(str || ''), valor).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k0) => { if (!valor(k0)) out.push(k0.trim()); return m; });
+  const out = [];
+  liquid.render(str, _envLiquid(ctx, { falta: (raw, nombre) => { out.push(nombre); return ''; } }));
   return [...new Set(out)];
 }
 
@@ -243,6 +233,7 @@ function emptyVars(str, ctx) {
 // Sirve para mensajes escritos por la IA o editados a mano, donde no hay plantilla contra la que comparar. Devuelve [{campo, motivo, texto}]; vacío = sin huecos.
 const _GAP_RULES = [
   ['variable sin resolver', /\{\{[^}]*\}\}/],
+  ['condición Liquid sin cerrar o mal escrita', /\{%|%\}/],
   ['dato vacío (dos espacios seguidos)', /[^\S\r\n]{2,}\S/],
   ['dato vacío antes de un signo', /\b(in|en|de|del|for|at|para|por|to|of|and|y|und|et)[^\S\r\n]+[.,;:?!)]/i],
   ['saludo sin nombre', /(^|\n)\s*(Hi|Hola|Hello|Ciao|Hallo|Hej|Olá|Bonjour|Dear|Estimad[oa])[^\S\r\n]*,/i],
@@ -844,6 +835,10 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
     const faltan = emptyVars(((variant && variant.cuerpo) || step.plantilla || '') + ' ' + ((variant && variant.asunto) || step.asunto || ''), enr);
     if (faltan.length) {
       await _pauseEnrollment(pool, enr, 'variables_vacias', `Mensaje sin enviar: faltan datos (${faltan.join(', ')}) para ${enr.nombre || enr.email || 'este contacto'} en «${enr.seq_nombre}». Complétalos en la ficha o salta el paso.`);
+      return false;
+    }
+    if (/\{%|%\}|\{\{/.test(asunto + ' ' + cuerpoTxt)) {
+      await _pauseEnrollment(pool, enr, 'variables_vacias', `Mensaje sin enviar: hay una condición o variable Liquid mal escrita en «${enr.seq_nombre}» (paso ${enr.paso}). Corrígela en el mensaje.`);
       return false;
     }
   }
@@ -1615,4 +1610,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { condicionales, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
+module.exports = { _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };

@@ -26447,14 +26447,11 @@ const LeadManagerModule = (() => {
     list.forEach(c => { const v = _seqRenderTpl('{{' + name + '}}', c); if (v && !v.startsWith('{{')) n++; });
     return { n, total: list.length };
   }
-  // Variables que usan unos textos: tanto {{nombre}} como las de las condiciones {% if nombre == 'X' %}.
+  // Variables que usan unos textos: las de {{ }} y las de las condiciones {% if %} (no cuenta las fijadas con {% assign %} ni «now»).
   function _msgVars(textos) {
     const out = new Map();
     const get = (n, donde) => { const k = _slugVar(n); if (!k) return null; let o = out.get(k); if (!o) out.set(k, o = { n: String(n).trim(), cond: false, vals: new Set(), donde: new Set() }); if (donde) o.donde.add(donde); return o; };
-    textos.forEach(([t, donde]) => {
-      String(t || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, n) => { get(n, donde); return m; });
-      String(t || '').replace(/\{%\s*(?:if|elsif|elseif)\s+([\w ]+?)\s*(?:(==|!=)\s*(['"])([\s\S]*?)\3\s*)?%\}/g, (m, n, op, q, val) => { const o = get(n, donde); if (o) { o.cond = true; if (op === '==') o.vals.add(val); } return m; });
-    });
+    textos.forEach(([t, donde]) => NovaLiquid.referencias(t).forEach(r => { const o = get(r.nombre, donde); if (o && r.enCondicion) { o.cond = true; if (r.valor != null) o.vals.add(r.valor); } }));
     return out;
   }
   function _stepTextos(st) {
@@ -27028,15 +27025,16 @@ const LeadManagerModule = (() => {
     _stepSyncDraft();
     const seq = _stepDraft.seqId, texto = _draftTexto(), orden = u => { const i = _varInfo(u.n, seq); return !i ? 0 : i.tipo !== 'base' ? 1 : 2; };
     const vars = [..._msgVars([[texto, '']]).values()].sort((a, b) => orden(a) - orden(b));   // primero lo que falta, luego tus columnas
-    const ifs = (texto.match(/\{%\s*if\b/g) || []).length, ends = (texto.match(/\{%\s*endif\s*%\}/g) || []).length;
-    if (!vars.length && ifs === ends) { box.innerHTML = ''; return; }
+    const campos = (_stepDraft.mode === 'off' ? _stepDraft.variants.slice(0, 1) : _stepDraft.variants).flatMap(v => [v.asunto || '', v.cuerpo || '']);
+    const avisos = [...new Set(campos.flatMap(t => NovaLiquid.problemas(t)))];
+    if (!vars.length && !avisos.length) { box.innerHTML = ''; return; }
     box.innerHTML = `<div class="vu"><div class="vu-h">Variables de este mensaje <i>${vars.length}</i></div><div class="vu-l">${vars.map(u => {
       const info = _varInfo(u.n, seq), f = info ? _varLlenos(u.n, seq) : null;
       const origen = !info ? '<b class="vu-no">Sin columna todavía</b>' : info.tipo === 'base' ? `Dato de Nova · ${esc(info.nombre)}` : info.tipo === 'ia' ? `✨ Columna de IA «${esc(info.nombre)}»` : `Conectada a tu columna «${esc(info.nombre)}»`;
       const cond = u.cond ? `<small>Va en una condición: según su valor${u.vals.size ? ` (${esc([...u.vals].join(' · '))})` : ''} sale un texto u otro.${f && !f.n ? ' Hoy está vacía en todos, así que ese bloque no sale.' : ''}</small>` : '';
       const der = !info ? `<button type="button" class="btn btn--primary btn--sm" data-n="${esc(u.n)}" onclick="LeadManagerModule.vuCrear(this.dataset.n)">Crear columna</button>` : f ? `<em class="${f.n === f.total ? 'is-ok' : 'is-warn'}">${f.n} de ${f.total} con dato</em>` : '';
       return `<div class="vu-r"><code class="nv-chip${info ? '' : ' is-miss'}">{{${esc(u.n)}}}</code><div class="vu-t"><span>${origen}</span>${cond}</div>${der}</div>`;
-    }).join('')}${ifs !== ends ? `<div class="vu-r"><div class="vu-t"><span class="vu-no">Hay ${ifs} «{% if %}» y ${ends} «{% endif %}»: cada condición que abres debe cerrarse.</span></div></div>` : ''}</div></div>`;
+    }).join('')}${avisos.map(a => `<div class="vu-r"><div class="vu-t"><span class="vu-no">${esc(a)}</span></div></div>`).join('')}</div></div>`;
     if (window.__vcRepintar) window.__vcRepintar();
   }
   function vuCrear(n) { llVarNew({ nombre: n, seq: _stepDraft && _stepDraft.seqId }); }
@@ -31556,11 +31554,15 @@ ${rhead}${foot}
       if (k in MAP) return String(MAP[k] == null ? '' : MAP[k]);
       return (k in CM || ks in CM || k in UV || ks in UV) ? '' : null;      // null = esa variable no existe
     };
-    return _condBlocks(String(tpl || ''), n => busca(n) || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, tok) => {
-      const v = busca(tok);
-      if (v === null) return m;
-      return v === '' ? (mark ? '\u0001' + tok.trim() + '\u0002' : '') : v;
+    return NovaLiquid.render(String(tpl || ''), {
+      valor: busca, semilla: s.contact_id || s.id || s.email, tz: _lqTz(),
+      falta: (raw, n, existe) => !existe ? raw : (mark ? '\u0001' + n + '\u0002' : ''),   // una variable que no existe se deja escrita
     });
+  }
+  // Zona horaria con la que se calculan las fechas de {{ "now" }} en la vista previa: la de la secuencia.
+  function _lqTz() {
+    const id = document.getElementById('lm-step-modal') && _stepDraft ? _stepDraft.seqId : _activeSeq, q = (_sequences || []).find(x => x.id === id);
+    return (q && q.timezone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
   const _VAR_BASE = new Set('first_name last_name full_name email title company city country nombre apellido cargo empresa ciudad pais personal_email phone mobile seniority department departamento buyer_role contact_priority linkedin region stage source company_name company_domain company_website company_industry company_size company_revenue company_city company_country company_target_tier company_segmento'.split(' '));
   // Variables propias de un prospecto: columnas importadas (empresa y contacto), columnas de IA y campos personalizados (la última manda).
@@ -43351,29 +43353,17 @@ ${rhead}${foot}
     } catch (e) { const h = $('step-hint'); if (h) { h.textContent = e.message; h.className = 'fin-cfg-hint fin-cfg-hint--err'; } if (btn) btn.disabled = false; }
   }
   // ── Vista previa del email del paso: De/CC/Para reales + variables resueltas ──
-  // Condicionales estilo Liquid ({% if var == 'X' %}…{% elsif … %}…{% else %}…{% endif %}): misma regla que el motor de envío.
-  function _condBlocks(str, valor) {
-    const cumple = c => {
-      const m = String(c).trim().match(/^([\w ]+?)\s*(==|!=)\s*(['"])([\s\S]*?)\3$/);
-      if (m) { const v = valor(m[1]).trim().toLowerCase(), w = m[4].trim().toLowerCase(); return m[2] === '==' ? v === w : v !== w; }
-      return /^[\w ]+$/.test(String(c).trim()) ? !!valor(c) : false;
-    };
-    return str.replace(/\{%\s*if\b([\s\S]*?)%\}([\s\S]*?)\{%\s*endif\s*%\}/g, (all, cond0, rest) => {
-      const ramas = []; let cond = cond0, ini = 0, mm; const re = /\{%\s*(elsif|elseif|else)\b([\s\S]*?)%\}/g;
-      while ((mm = re.exec(rest))) { ramas.push([cond, rest.slice(ini, mm.index)]); cond = mm[1] === 'else' ? null : mm[2]; ini = re.lastIndex; }
-      ramas.push([cond, rest.slice(ini)]);
-      for (const [c, txt] of ramas) if (c === null || cumple(c)) return txt;
-      return '';
-    });
-  }
-  function _rvPrev(str, ctx) {
+  function _rvPrev(str, ctx) {   // recibe el texto sin escapar y devuelve HTML
     if (ctx._k) {   // prospecto real: las mismas reglas que al enviar; lo que falte se ve marcado
-      return _seqRenderTpl(String(str || ''), ctx._k, true)
+      return esc(_seqRenderTpl(String(str || ''), ctx._k, true))
         .replace(/\u0001([^\u0002]*)\u0002/g, (m, n) => `<span class="step-prev-miss">⚠ falta ${n}</span>`)
-        .replace(/(\{\{[^{}]+\}\})/g, '<span class="step-prev-miss">$1</span>');
+        .replace(/(\{\{[^{}]+\}\}|\{%[^\n]*?%\})/g, '<span class="step-prev-miss">$1</span>');
     }
     const map = { first_name: ctx.nombre, last_name: ctx.apellido, full_name: [ctx.nombre, ctx.apellido].filter(Boolean).join(' '), email: ctx.email, title: ctx.cargo, company: ctx.empresa, company_name: ctx.empresa, city: ctx.ciudad, country: ctx.pais, nombre: ctx.nombre, apellido: ctx.apellido, cargo: ctx.cargo, empresa: ctx.empresa, ciudad: ctx.ciudad, pais: ctx.pais };
-    return _condBlocks(String(str || ''), n => { const v = map[String(n).trim().toLowerCase()]; return v == null ? '' : String(v); }).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => { const v = map[k.toLowerCase()]; return (v == null || v === '') ? `<span class="step-prev-miss">${m}</span>` : `<b class="step-prev-var">${esc(String(v))}</b>`; });
+    return NovaLiquid.render(String(str || ''), {
+      valor: n => { const k = String(n).trim().toLowerCase(); return k in map ? String(map[k] || '') : null; },
+      texto: esc, pone: v => `<b class="step-prev-var">${esc(v)}</b>`, falta: raw => `<span class="step-prev-miss">${esc(raw)}</span>`, semilla: 'ejemplo', tz: _lqTz(),
+    });
   }
   // Emails de la secuencia que vienen ANTES del paso que se edita (candidatos a "hilo" al que responder), en orden.
   function _stepEmailsBefore() {
@@ -43435,9 +43425,9 @@ ${rhead}${foot}
         <div><span>De</span>${de ? esc(de) : '<i class="step-prev-warn">sin buzón conectado — conéctalo en la ficha del cliente</i>'}</div>
         <div><span>Para</span>${esc(ctx.email)}</div>
         <div><span>CC</span>${cc ? esc(cc) : (ccBox && !ccBox.checked) ? '<i>— desactivado en este paso</i>' : '<i>— nadie (defínelo en la ficha del cliente como "CC")</i>'}</div>
-        <div><span>Asunto</span>${(($('step-reply')?.checked) && _stepPrevSubject() !== null) ? '↩ Re: ' + (esc(_stepPrevSubject()) || '(asunto del email anterior)') : v.asunto ? _rvPrev(esc(v.asunto), ctx) : '<i class="step-prev-warn">⚠ sin asunto — escríbelo abajo</i>'}</div>
+        <div><span>Asunto</span>${(($('step-reply')?.checked) && _stepPrevSubject() !== null) ? '↩ Re: ' + (esc(_stepPrevSubject()) || '(asunto del email anterior)') : v.asunto ? _rvPrev(v.asunto, ctx) : '<i class="step-prev-warn">⚠ sin asunto — escríbelo abajo</i>'}</div>
       </div>
-      <div class="step-prev-body">${v.cuerpo ? _rvPrev(esc(v.cuerpo), ctx).replace(/\n/g, '<br>') : '<i class="step-prev-warn">⚠ sin cuerpo — escríbelo abajo</i>'}</div>
+      <div class="step-prev-body">${v.cuerpo ? _rvPrev(v.cuerpo, ctx).replace(/\n/g, '<br>') : '<i class="step-prev-warn">⚠ sin cuerpo — escríbelo abajo</i>'}</div>
     </div>`;
   }
   async function confirmDeleteStep(id) {
@@ -43604,7 +43594,46 @@ ${rhead}${foot}
   window.__lmVarList = () => _vpItems(_varSeqActual()).map(i => [i.tok, i.label]);
   window.__lmVarKnown = (name, el) => { try { if (!(_contacts || []).length) return true; const paso = el && el.closest && el.closest('#lm-step-modal'); return !!_varInfo(name, paso && _stepDraft ? _stepDraft.seqId : null); } catch (e) { return true; } };
   function _varSelectHtml(fn) {
-    return `<div class="step-vars"><button type="button" class="vp-btn" onclick="LeadManagerModule.varPick(event,'${fn}')"><b>{ }</b> Añadir variable</button></div>`;
+    return `<div class="step-vars"><button type="button" class="vp-btn" onclick="LeadManagerModule.edMas(event,'${fn}')"><b>＋</b> Añadir</button></div>`;
+  }
+  // «＋ Añadir» bajo el mensaje (mismo recorrido que lemlist): una variable suelta o «Sintaxis de Liquid».
+  let _ed = null;
+  const _edAncla = () => ({ currentTarget: _ed.el, stopPropagation() {} });
+  function edMas(ev, fn) {
+    _ed = { fn, el: ev.currentTarget };
+    const it = (ic, t, d, js) => `<button type="button" class="lqm-op" onclick="LeadManagerModule.${js}"><b>${ic}</b><span>${t}<small>${d}</small></span><i>›</i></button>`;
+    _edColocar(_llPop(ev, `<div class="lqm">${it('{ }', 'Añadir variable', 'Un dato del prospecto: nombre, empresa, tus columnas', 'edVar()')}${it('{%}', 'Sintaxis de Liquid', 'Condiciones, valores por defecto, fechas, variaciones', 'edLiquid()')}</div>`, 340));
+  }
+  function _edColocar(m) { const r = _ed.el.getBoundingClientRect(); if (r.bottom + 6 + m.offsetHeight > window.innerHeight - 8) m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + 'px'; }
+  function edVar() { if (_ed) varPick(_edAncla(), _ed.fn); }
+  function edLiquid() {
+    if (!_ed) return;
+    const m = _llPop(_edAncla(), `<div class="lqm lqm--tpl"><input class="form-input" id="lqm-q" placeholder="Buscar…" autocomplete="off" oninput="LeadManagerModule.edLiquidQ(this.value)"><div class="lqm-l">${LiquidUI.plantillas().map(p => `<button type="button" data-id="${p.id}" onclick="LeadManagerModule.edLiquidAbrir(this.dataset.id)">${esc(p.nombre)}</button>`).join('')}</div><button type="button" class="vp-new" data-id="" onclick="LeadManagerModule.edLiquidAbrir(this.dataset.id)">+ Crear uno nuevo</button></div>`, 320);
+    _edColocar(m); setTimeout(() => document.getElementById('lqm-q')?.focus(), 20);
+  }
+  function edLiquidQ(v) { const q = _vpNorm(v).trim(); document.querySelectorAll('.lqm-l button').forEach(b => { b.style.display = !q || _vpNorm(b.textContent).includes(q) ? '' : 'none'; }); }
+  function edLiquidAbrir(id) {
+    if (!_ed) return;
+    const fn = _ed.fn, campo = fn === 'tplInsertVarAsunto' ? 'tpl-asunto' : fn === 'tplInsertVar' ? 'tpl-cuerpo' : (_stepFocusTa || 'step-var-0'), seq = _varSeqActual();
+    document.getElementById('sed-pop')?.remove(); _vcCat = null;
+    const G = { tus: 'Tus columnas', contacto: 'Contacto', empresa: 'Empresa' }, items = _vpItems(seq);
+    const vars = Object.keys(G).map(g => ({ g: G[g], items: items.filter(i => i.g === g).map(i => ({ v: i.tok, label: i.label, code: i.tok, ic: 'var' })) })).filter(g => g.items.length);
+    let prospects = _varContactos(seq).slice(0, 200).map(c => ({ label: [c.nombre, c.apellido].filter(Boolean).join(' ') || c.email || ('Contacto ' + c.id), data: c }));
+    if (!prospects.length) prospects = [{ label: 'Prospecto de ejemplo', data: { id: 0, nombre: 'María', apellido: 'García', email: 'maria@empresa.com', cargo: 'CEO', empresa_nombre: 'Empresa Group', ciudad: 'Austin', pais: 'EE. UU.' } }];
+    LiquidUI.open({
+      id, vars, prospects,
+      render: (code, c) => _seqRenderTpl(code, c, true),
+      value: (n, c) => { const r = _seqRenderTpl('{{' + n + '}}', c); return r.startsWith('{{') ? null : r; },
+      insert: code => {
+        const ta = document.getElementById(campo) || document.getElementById('step-var-0'); if (!ta) return;
+        const ins = ta.tagName === 'INPUT' ? code.replace(/\s*\n+\s*/g, ' ') : code;
+        const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e = ta.selectionEnd == null ? s : ta.selectionEnd;
+        ta.value = ta.value.slice(0, s) + ins + ta.value.slice(e);
+        ta.focus(); ta.setSelectionRange(s + ins.length, s + ins.length);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        showBanner('✓ Sintaxis Liquid insertada en el mensaje', 'success');
+      },
+    });
   }
 
   function _ico(k) {
@@ -47772,7 +47801,7 @@ ${rhead}${foot}
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, emOpen, emMas, emExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
     seqNoEmailMenu, seqNoEmailSkip, seqNoEmailInvalid, seqNoEmailRemove, seqNoEmailAccepted,
     seqTaskOpen, seqDoClose, seqDoCopy, seqDoDone, seqDoSkip, seqDoPrev, seqDoEditStep, seqDoExit, seqOpenLinkedIn, fxPop, histOpen, histClose,
-    openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
+    openStepDrawer, closeStepDrawer, saveStep, confirmDeleteStep, edMas, edVar, edLiquid, edLiquidQ, edLiquidAbrir, seqInsertVar, stepUseTpl, tzSearch, tzPick, tzBlur,
     rpTzOpen, rpTzInput, rpTzHover, rpTzKey, rpTzBlur, rpTzPick, wamColaSave, wamColaPausa, wamColaItem, mbSigDevice, mbSigTab, mbSigMake, mbSigAddLang, mbSigFill, mbSigDel, stepSetMode, stepVarLang, stepAddLang, stepAddMissingLangs, stepAddAB, seqIdiAsignar, seqIdiomaFaltante, stepSetField, stepAddVariant, stepDelVariant, stepFocusTa, stepAccionChange, stepCondChange, stepQuitarExternas, seqMarkStepOutcome,
     cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, cmtKeep, cmtResp, cmtManual, cmtSaveVoz, cpSaveLiPub, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,

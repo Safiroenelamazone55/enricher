@@ -12878,7 +12878,8 @@ async function syncStepDrafts(uid, opts) {
       const h = require('crypto').createHash('md5').update(JSON.stringify([st.plantilla, st.asunto, st.variants, st.variant_mode, st.variant_field])).digest('hex');
       if (!opts.force && _stepCopyHash.get(st.id) === h) continue;
       const { rows: drafts } = await pool.query(`
-        SELECT m.id, m.contact_id, m.asunto, m.cuerpo, m.variant,
+        SELECT m.id, m.contact_id, m.asunto, m.cuerpo, m.variant, m.scheduled_at AS next_action_at,
+               (SELECT sq.timezone FROM sequences sq WHERE sq.id=m.sequence_id) AS seq_timezone,
                k.nombre, k.apellido, k.email, k.cargo, k.empresa_nombre, k.ciudad, k.pais,
                k.seniority, k.departamento, k.buyer_role, k.region, k.contact_priority, k.idioma, k.idiomas,
                co.nombre AS company_nombre
