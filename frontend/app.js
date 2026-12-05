@@ -26524,7 +26524,7 @@ const LeadManagerModule = (() => {
     if (!_sortOn()) return list;
     const k = _llSort.k, E = _isCo();
     const val = r => {
-      if (E) return k.startsWith('v:') ? (r.vars || {})[k.slice(2)] : r[k];
+      if (E) return k.startsWith('v:') ? (r.vars || {})[k.slice(2)] : k === 'estado' ? (r.resp ? 'Respondió' : r.n ? 'En curso' : 'En cola') : r[k];
       if (k === 'nombre_completo') return [r.nombre, r.apellido].filter(Boolean).join(' ') || r.email;
       if (k === 'estado') return (_LL_EST[r.estado] || [r.estado])[0];
       if (k === 'entreg') return (_LL_ENT[r.entreg] || [''])[0];
@@ -26554,12 +26554,75 @@ const LeadManagerModule = (() => {
       left += w;
     });
   }
-  function _llTh(c) {
-    const kind = _colKind(c.k), src = _llSrc(c.k), titulo = _colTitulo(c), tok = _colToken(c.k);
-    const ico = kind === 'ai' ? _ICO_IA : src.tipo === 'dns' ? _ICO_DNS : '';
-    const orden = _sortOn() && _llSort.k === c.k ? `<em class="ll-th__s">${_llSort.d > 0 ? '↑' : '↓'}</em>` : '';
-    return `<button type="button" class="ll-th-var ll-th${ico ? ' has-ico' : ''}" data-k="${esc(c.k)}" title="${esc(titulo)}${tok ? ` · variable {{${esc(tok)}}}` : ''}" onclick="LeadManagerModule.llColInfo(event,this.dataset.k)">${ico ? _llI(ico, 13) : ''}<span>${esc(titulo)}</span>${_llPins().includes(c.k) ? _llI(_ICO_PIN, 12) : ''}${orden}<svg class="ll-th__c" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>`;
+  // Cabecera estilo lemlist: icono del tipo de dato; al poner el cursor se convierte en el asa para arrastrar y salen las flechas de ordenar.
+  const _COL_ICO = {
+    id: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.6-1.6 5.4-1.6 6 0"/><path d="M15 10h3M15 14h3"/>',
+    persona: '<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>',
+    email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    estado: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    tel: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+    linkedin: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 11v6M8 7.5v.01M12 17v-6M12 13.5a2.5 2.5 0 0 1 5 0V17"/>',
+    empresa: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 21v-4h6v4M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/>',
+    cargo: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+    lugar: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+    pasos: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    bandera: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+    fecha: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+    web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>',
+    gente: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 13.7a6.5 6.5 0 0 1 3.5 6.3"/>',
+    dinero: '<path d="M12 2v20M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+    diana: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    codigo: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>',
+    texto: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+    resp: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>',
+  };
+  const _COL_TIPO = { nombre_completo: 'id', nombre: 'persona', apellido: 'persona', propietario: 'persona', email: 'email', email_personal: 'email', estado: 'estado', entreg: 'check', telefono: 'tel', movil: 'tel', linkedin: 'linkedin', salesnav: 'linkedin', empresa: 'empresa', cargo: 'cargo', seniority: 'cargo', departamento: 'cargo', industria: 'cargo', pais: 'lugar', ciudad: 'lugar', region: 'lugar', paso: 'pasos', lista: 'pasos', resultado: 'bandera', prioridad: 'bandera', incorporado: 'fecha', verificado: 'fecha', fundada: 'fecha', tz: 'web', idioma: 'web', dominio: 'web', website: 'web', fuente: 'bandera', codigo: 'codigo', tecnologias: 'codigo', tamano: 'gente', n: 'gente', resp: 'resp', ingresos: 'dinero', funding: 'dinero', segmento: 'diana', target_tier: 'diana' };
+  function _colIco(k) { const base = k.startsWith('co:') ? k.slice(3) : k; return _COL_ICO[_isCo() && base === 'nombre' ? 'empresa' : _COL_TIPO[base] || 'texto']; }
+  const _TH_ASA = '<svg class="ll-th__g" width="10" height="15" viewBox="0 0 10 16" fill="currentColor"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></svg>';
+  const _thOrd = d => `<svg width="9" height="13" viewBox="0 0 10 14" fill="currentColor">${d > 0 ? '<path d="M5 4l4.5 6h-9z"/>' : d < 0 ? '<path d="M5 10 .5 4h9z"/>' : '<path d="M5 .5 9.5 6h-9z"/><path d="M5 13.5.5 8h9z"/>'}</svg>`;
+  // Atributos de la celda del título: clic en cualquier punto abre el menú; arrastrar cambia el orden de las columnas (la primera queda fija).
+  function _llThAttr(c) {
+    const m = 'LeadManagerModule.';
+    return `class="ll-h" data-col="${esc(c.k)}" onclick="${m}llColInfo(event,this.dataset.col)"${c.k === _llLockK() ? '' : ` draggable="true" ondragstart="${m}llThDragStart(event)" ondragover="${m}llThDragOver(event)" ondragleave="${m}llThDragLeave(event)" ondrop="${m}llThDrop(event)" ondragend="${m}llThDragEnd()"`}`;
   }
+  function _llTh(c) {
+    const kind = _colKind(c.k), src = _llSrc(c.k), titulo = _colTitulo(c).replace(/^✨ /, ''), tok = _colToken(c.k), fija = c.k === _llLockK();
+    const auto = kind === 'ai' || src.tipo === 'dns', ico = kind === 'ai' ? _ICO_IA : src.tipo === 'dns' ? _ICO_DNS : _colIco(c.k);
+    const d = _sortOn() && _llSort.k === c.k ? _llSort.d : 0;
+    const run = _isCo() ? '' : c.aicol ? `<button type="button" class="ll-ai-run" title="${(_aiDe(c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" data-k="${esc(c.k)}" onclick="event.stopPropagation();LeadManagerModule.llAiRun(this.dataset.k)">▶</button>` : src.tipo === 'dns' ? `<button type="button" class="ll-ai-run" title="Revisar el dominio de los que faltan" data-k="${esc(c.k)}" onclick="event.stopPropagation();LeadManagerModule.cmRun(this.dataset.k)">▶</button>` : '';
+    return `<div class="ll-thc"><span class="ll-th-var ll-th${auto ? ' is-auto' : ''}" role="button" tabindex="0" data-k="${esc(c.k)}" title="${esc(titulo)}${tok ? ` · variable {{${esc(tok)}}}` : ''}" onkeydown="if(event.key==='Enter'){event.preventDefault();this.click()}"><i class="ll-th__i">${_llI(ico, 15)}${fija ? '' : _TH_ASA}</i><span>${esc(titulo)}</span>${_llPins().includes(c.k) ? _llI(_ICO_PIN, 12) : ''}</span><button type="button" class="ll-th__o${d ? ' is-on' : ''}" data-k="${esc(c.k)}" title="${d > 0 ? 'Ordenado de la A a la Z' : d < 0 ? 'Ordenado de la Z a la A' : 'Ordenar'}" onclick="event.stopPropagation();LeadManagerModule.llColSort(this.dataset.k)">${_thOrd(d)}</button>${run}</div>`;
+  }
+  // Las flechas del título: A→Z, Z→A y sin orden.
+  function llColSort(k) {
+    const on = _sortOn() && _llSort.k === k;
+    _llSort = !on ? { seq: _activeSeq, E: _isCo(), k, d: 1 } : _llSort.d > 0 ? Object.assign({}, _llSort, { d: -1 }) : { seq: 0, E: false, k: '', d: 1 };
+    _llPage = 0; _llRepaint();
+  }
+  let _llThD = '';
+  // Una columna fijada solo se cambia de sitio entre las fijadas.
+  const _llThVale = k => { const p = _llPins(); return !!_llThD && !!k && k !== _llThD && k !== _llLockK() && p.includes(k) === p.includes(_llThD); };
+  const _llThLimpia = () => document.querySelectorAll('.ll-t th.is-over-l, .ll-t th.is-over-r').forEach(x => x.classList.remove('is-over-l', 'is-over-r'));
+  const _llThAntes = th => { const desde = [...th.parentNode.cells].findIndex(x => x.dataset.col === _llThD); return th.cellIndex < desde; };
+  function llThDragStart(ev) {
+    _llThD = ev.currentTarget.dataset.col; document.getElementById('sed-pop')?.remove();
+    try { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', _llThD); } catch (_) {}
+    ev.currentTarget.classList.add('is-drag');
+  }
+  function llThDragOver(ev) { const th = ev.currentTarget; if (!_llThVale(th.dataset.col)) return; ev.preventDefault(); const c = _llThAntes(th) ? 'is-over-l' : 'is-over-r'; if (!th.classList.contains(c)) { _llThLimpia(); th.classList.add(c); } }
+  function llThDragLeave(ev) { const th = ev.currentTarget; if (!th.contains(ev.relatedTarget)) th.classList.remove('is-over-l', 'is-over-r'); }
+  function llThDrop(ev) {
+    ev.preventDefault();
+    const th = ev.currentTarget, to = th.dataset.col, from = _llThD; if (!_llThVale(to)) return llThDragEnd();
+    const antes = _llThAntes(th), mover = lista => { const o = lista.filter(k => k !== from), i = o.indexOf(to); o.splice(antes ? i : i + 1, 0, from); return o; };
+    if (_llPins().includes(from)) _llPinSet(mover(_llPins()));
+    else {
+      const base = _llOrder(), ya = new Set(base);
+      try { localStorage.setItem(_isCo() ? 'lm_llc_order' : 'lm_ll_order', JSON.stringify(mover(base.concat(_llAllCols().map(c => c.k).filter(k => !ya.has(k)))))); } catch (_) {}
+    }
+    _llThD = ''; _llRepaint();
+  }
+  function llThDragEnd() { _llThD = ''; _llThLimpia(); document.querySelectorAll('.ll-t th.is-drag').forEach(x => x.classList.remove('is-drag')); }
   // ── Menú del título ──
   let _cmx = null;
   function llColInfo(ev, k) {
@@ -27094,7 +27157,7 @@ const LeadManagerModule = (() => {
       ${nSel ? `<div class="ll-selbar"><b>${nSel} seleccionado${nSel === 1 ? '' : 's'}</b>${!isE && fRows.length > nSel ? `<button class="is-link" onclick="LeadManagerModule.llSelAll()">Seleccionar los ${fRows.length}</button>` : ''}<button onclick="LeadManagerModule.llBulk('pause')">Pausar</button><button onclick="LeadManagerModule.llBulk('resume')">Reanudar</button><button onclick="LeadManagerModule.llBulk('verify')">Verificar emails</button><button class="is-red" onclick="LeadManagerModule.llBulk('remove')">Quitar de la secuencia</button><span class="sp"></span><button title="Quitar la selección" onclick="LeadManagerModule.llSelClear()">✕</button></div>` : ''}
       ${isE ? _llCoTable(view, loading, cols) : `      <div class="ll__tbl"><table class="ll-t"><thead><tr>
         <th class="ll-ck"><input type="checkbox" ${allSel ? 'checked' : ''} onchange="LeadManagerModule.llSelPage(this.checked)"></th>
-        ${cols.map(c => `<th data-col="${esc(c.k)}">${_llTh(c)}${c.aicol ?`<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : _llSrc(c.k).tipo === 'dns' ? `<button class="ll-ai-run" title="Revisar el dominio de los que faltan" data-k="${esc(c.k)}" onclick="event.stopPropagation();LeadManagerModule.cmRun(this.dataset.k)">▶</button>` : ''}</th>`).join('')}
+        ${cols.map(c => `<th ${_llThAttr(c)}>${_llTh(c)}</th>`).join('')}
         <th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead>
         <tbody>${loading ? `<tr><td colspan="${cols.length + 2}" class="ll-empty">Cargando prospectos…</td></tr>` : view.length ? view.map(r => `<tr onclick="LeadManagerModule.openContactPage(${r.cid})"><td class="ll-ck" onclick="event.stopPropagation()"><input type="checkbox" ${_llSel.has(r.cid) ? 'checked' : ''} onchange="LeadManagerModule.llSelToggle(${r.cid},this.checked)"></td>${cols.map(c => `<td>${_llCell(c.k, r)}</td>`).join('')}<td></td></tr>`).join('') : `<tr><td colspan="${cols.length + 2}" class="ll-empty">${rows.length ? 'Ningún prospecto coincide con la búsqueda o los filtros.' : `<b>Aún no hay prospectos</b><br>Pulsa «Añadir prospectos» para importar un CSV, pegar emails o elegirlos de tu CRM.`}</td></tr>`}</tbody></table></div>`}
       <div class="ll__foot"><span><b>${all.length ? _llPage * _LL_PAGE + 1 : 0} - ${Math.min((_llPage + 1) * _LL_PAGE, all.length)}</b> de ${all.length}${(isE ? all.length !== emp.length : all.length !== rows.length) ? ` (${isE ? emp.length : rows.length} en total)` : ''}</span><span class="sp"></span><button ${_llPage <= 0 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(-1)">‹</button><button ${_llPage >= pages - 1 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(1)">›</button></div>
@@ -27146,7 +27209,7 @@ const LeadManagerModule = (() => {
   function _llCoTable(view, loading, cols) {
     const n = cols.length + 1;
     const row = c => `<tr ${c.id != null ? `onclick="LeadManagerModule.openCompanyPage(${c.id})"` : ''}>${cols.map(k => `<td>${_llCoCell(k.k, c)}</td>`).join('')}<td></td></tr>`;
-    return `<div class="ll__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th data-col="${esc(c.k)}">${_llTh(c)}</th>`).join('')}<th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead><tbody>${loading ? `<tr><td colspan="${n}" class="ll-empty">Cargando…</td></tr>` : view.length ? view.map(row).join('') : `<tr><td colspan="${n}" class="ll-empty">${_llF.length || _llQ ? 'Ninguna empresa coincide con la búsqueda o los filtros.' : 'Aún no hay empresas en esta secuencia.'}</td></tr>`}</tbody></table></div>`;
+    return `<div class="ll__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th ${_llThAttr(c)}>${_llTh(c)}</th>`).join('')}<th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead><tbody>${loading ? `<tr><td colspan="${n}" class="ll-empty">Cargando…</td></tr>` : view.length ? view.map(row).join('') : `<tr><td colspan="${n}" class="ll-empty">${_llF.length || _llQ ? 'Ninguna empresa coincide con la búsqueda o los filtros.' : 'Aún no hay empresas en esta secuencia.'}</td></tr>`}</tbody></table></div>`;
   }
   function _llRepaint() {
     const x = (document.querySelector('.ll__tbl') || {}).scrollLeft || 0;
@@ -47820,7 +47883,7 @@ ${rhead}${foot}
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, cmDo, cmRun, cmSub, csAncho, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColSort, llThDragStart, llThDragOver, llThDragLeave, llThDrop, llThDragEnd, llColInfo, llColHide, cmDo, cmRun, cmSub, csAncho, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,
