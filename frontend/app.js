@@ -26111,18 +26111,22 @@ const LeadManagerModule = (() => {
     if (_isCo()) {
       const emp = _llCompanies(_activeSeq, rows), vk = new Set();
       emp.forEach(c => Object.keys(c.vars || {}).forEach(k => { if (String(c.vars[k] == null ? '' : c.vars[k]).trim()) vk.add(k); }));
-      return _LLC_COLS.concat([...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })));
+      return _llConTitulo(_LLC_COLS.concat([...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true }))));
     }
     const vk = new Set(_lmActiveCustomFields('contact').map(f => f.label)), ck = new Set();   // las columnas creadas se ven aunque estén vacías
     rows.forEach(r => { Object.keys(r.vars || {}).forEach(k => { if (String(r.vars[k] == null ? '' : r.vars[k]).trim()) vk.add(k); }); const rw = (r.co || {}).raw || {}; Object.keys(rw).forEach(k => { if (String(rw[k] == null ? '' : rw[k]).trim()) ck.add(k); }); });
-    return _LL_COLS.concat(_LL_EXTRA, [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })), [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'cv:' + k, l: 'Empresa · ' + k, varcol: true }))).concat(_llAiCols());
+    Object.keys(_llM.meta || {}).forEach(k => { if (k.startsWith('v:') && (_llM.meta[k].source || {}).tipo) vk.add(k.slice(2)); });
+    return _llConTitulo(_LL_COLS.concat(_LL_EXTRA, [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'v:' + k, l: k, varcol: true })), [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).map(k => ({ k: 'cv:' + k, l: 'Empresa · ' + k, varcol: true }))).concat(_llAiCols()));
   }
+  const _llConTitulo = cols => cols.map(c => { const t = _llMeta(c.k).label; return t ? Object.assign({}, c, { l: t, orig: c.l }) : c; });
   function _llOrder() { try { const v = JSON.parse(localStorage.getItem(_isCo() ? 'lm_llc_order' : 'lm_ll_order') || 'null'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
   function _llAllOrdered(rows) {
     const all = _llAllCols(rows), byK = new Map(all.map(c => [c.k, c])), out = [];
     _llOrder().forEach(k => { if (byK.has(k)) { out.push(byK.get(k)); byK.delete(k); } });
     const lk = _llLockK(), res = out.concat([...byK.values()]), i = res.findIndex(c => c.k === lk); if (i > 0) res.unshift(res.splice(i, 1)[0]);
-    return res;
+    const pins = _llPins(); if (!pins.length) return res;
+    const fijas = pins.map(k => res.find(c => c.k === k && k !== lk)).filter(Boolean), resto = res.filter(c => !fijas.includes(c));
+    return resto.slice(0, 1).concat(fijas, resto.slice(1));
   }
   function _llCols() {
     const E = _isCo(); let v = null; try { v = JSON.parse(localStorage.getItem(E ? 'lm_llc_cols' : 'lm_ll_cols') || 'null'); } catch (_) {}
@@ -26199,7 +26203,12 @@ const LeadManagerModule = (() => {
     const ck = new Set(); rows.forEach(r => { const rw = (r.co || {}).raw || {}; Object.keys(rw).forEach(k => { if (String(rw[k] == null ? '' : rw[k]).trim()) ck.add(k); }); });
     [...ck].sort((a, b) => a.localeCompare(b)).slice(0, 120).forEach(k => defs.push({ k: 'cv:' + k, l: 'Empresa · ' + k, t: 'txt', get: r => ((r.co || {}).raw || {})[k], variable: true }));
     const vk = new Set(); rows.forEach(r => Object.keys(r.vars || {}).forEach(k => { if (String(r.vars[k] == null ? '' : r.vars[k]).trim()) vk.add(k); }));
-    [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).forEach(k => defs.push({ k: 'v:' + k, l: k, t: 'txt', get: r => (r.vars || {})[k], variable: true }));
+    Object.keys(_llM.meta || {}).forEach(k => { if (k.startsWith('v:') && (_llM.meta[k].source || {}).tipo === 'dns') vk.add(k.slice(2)); });
+    [...vk].sort((a, b) => a.localeCompare(b)).slice(0, 120).forEach(k => {
+      const key = 'v:' + k, l = _llMeta(key).label || k;
+      if (_llSrc(key).tipo === 'dns') defs.push({ k: key, l, t: 'sel', get: r => _llDnsTxt(key, r), opts: () => _llUniq(rows, r => _llDnsTxt(key, r)).map(v => [v, v]), variable: true });
+      else defs.push({ k: key, l, t: 'txt', get: r => (r.vars || {})[k], variable: true });
+    });
     _llFDc = { rows, E: false, defs }; return defs;
   }
   // Filtros de la vista Empresas: campos de la empresa + número de contactos (rangos) + estado + variables importadas
@@ -26239,10 +26248,11 @@ const LeadManagerModule = (() => {
   }
   function _llFiltered(id, rows) {
     const q = _llQ.toLowerCase(), defs = _llF.length ? _llFD(rows) : [];
-    return rows.filter(r => {
+    const out = rows.filter(r => {
       if (q && ![r.nombre, r.apellido, r.email, r.empresa, r.cargo, r.telefono, r.pais].join(' ').toLowerCase().includes(q)) return false;
       return _llF.every(f => _llMatch(f, r, defs));
     });
+    return _isCo() ? out : _llOrdenar(out);
   }
   const _MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const _fmtD = ymd => { if (!ymd) return ''; const [y, m, d] = ymd.split('-').map(Number); return `${d} ${_MES[m - 1].slice(0, 3)} ${y}`; };
@@ -26277,10 +26287,23 @@ const LeadManagerModule = (() => {
       case 'verificado': return r.verificado ? new Date(r.verificado).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' }) : '<span class="ll-dim">—</span>';
       default: {
         const v = _llVal(r, k);
+        if (k.startsWith('v:') && !_isCo() && _llSrc(k).tipo === 'dns') return _llDnsCell(k, r, v);
         if (k.startsWith('v:') && !_isCo()) return `<button type="button" class="ll-var${v ? '' : ' is-empty'}" data-k="${esc(k.slice(2))}" onclick="event.stopPropagation();LeadManagerModule.llVarEdit(this,${r.cid})" title="Pulsa para escribir el dato de este prospecto">${v ? esc(v) : '＋ añadir'}</button>`;
         return v ? esc(v) : '<span class="ll-dim">—</span>';
       }
     }
+  }
+  // Celda de una columna que revisa el dominio: lo escrito es lo que sale en el mensaje; si está vacío, se ve el resultado.
+  function _llDnsCell(k, r, v) {
+    const x = ((_llM.checks || {})[k] || {})[r.cid], n = k.slice(2);
+    let txt = v, cls = x && (x.e === 'falta' || x.e === 'probable') ? 'is-falta' : 'is-man';
+    if (!v) {
+      if (!x) { txt = 'Sin revisar'; cls = 'is-nada'; }
+      else if (x.e === 'falta') { txt = '＋ añadir'; cls = 'is-nada'; }
+      else { txt = (x.e === 'ok' ? '✓ ' : '') + _DNS_EST[x.e][0]; cls = _DNS_EST[x.e][1]; }
+    }
+    const tip = (x ? x.d : 'Aún no se ha revisado este dominio.') + ' Pulsa para escribirlo a mano.';
+    return `<button type="button" class="ll-var ll-dns ${cls}" data-k="${esc(n)}" data-v="${esc(v || '')}" onclick="event.stopPropagation();LeadManagerModule.llVarEdit(this,${r.cid})" title="${esc(tip)}">${esc(txt)}</button>`;
   }
   // ── Una columna ES una variable: mismo nombre al crearla, en la tabla y dentro del mensaje ──
   const _varTok = n => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -26359,22 +26382,414 @@ const LeadManagerModule = (() => {
     if (c.k.startsWith('ai:')) { const x = (_llAi.cols || []).find(y => 'ai:' + y.id === c.k); return x ? ((x.catalog_id && x.clave) || x.nombre) : ''; }
     return '';
   }
-  function _llTh(c) {
-    const n = _colVarName(c); if (!n) return esc(c.l);
-    const tok = _varTok(n), x = c.aicol ? (_llAi.cols || []).find(y => 'ai:' + y.id === c.k) : null;
-    const titulo = x ? x.nombre : n, igual = tok.toLowerCase() === titulo.toLowerCase();
-    return `<button type="button" class="ll-th-var" data-k="${esc(c.k)}" title="Esta columna es la variable {{${esc(tok)}}}" onclick="LeadManagerModule.llColInfo(event,this.dataset.k)">${c.aicol ? '<i>✨</i>' : ''}${igual ? '' : `<span>${esc(c.k.startsWith('cv:') ? c.l : titulo)}</span>`}<code class="nv-chip">{{${esc(tok)}}}</code></button>`;
+  // ── Cabecera de columna: se ve el nombre; al pulsarlo salen sus funciones y su configuración ──
+  let _llM = { seq: 0, meta: {}, checks: {}, loading: false };
+  const _mk = k => _isCo() ? 'e:' + k : k;
+  const _llMeta = k => (_llM.meta || {})[_mk(k)] || {};
+  const _llSrc = k => _llMeta(k).source || {};
+  function _llMetaLoad(id, force) {
+    if (_llM.loading) return force ? _llM.p.then(() => _llMetaLoad(id, true)) : undefined;
+    if (!id || (!force && _llM.seq === id)) return;
+    _llM.loading = true;
+    return _llM.p = apiFetch(`${API}/lm/columns?sequence_id=${id}`).then(r => r.ok ? r.json() : null).then(d => {
+      _llM = { seq: id, meta: (d && d.meta) || {}, checks: (d && d.checks) || {}, loading: false };
+      if ((Object.keys(_llM.meta).length || force) && _section === 'sequence' && _activeSeq === id && !document.getElementById('lm-step-modal')) _llRepaint();
+    }).catch(() => { _llM = { seq: id, meta: {}, checks: {}, loading: false }; });
   }
+  const _DNS = { dkim: 'DKIM', dmarc: 'DMARC', spf: 'SPF', mx: 'Correo (MX)' };
+  const _dnsDe = n => /dkim/i.test(n) ? 'dkim' : /dmarc/i.test(n) ? 'dmarc' : /spf/i.test(n) ? 'spf' : /(^|[^a-z])mx($|[^a-z])/i.test(n) ? 'mx' : '';
+  const _COL_VAR = { nombre_completo: 'full_name', nombre: 'first_name', apellido: 'last_name', email: 'email', email_personal: 'personal_email', telefono: 'phone', movil: 'mobile', cargo: 'title', seniority: 'seniority', departamento: 'department', linkedin: 'linkedin', empresa: 'company', ciudad: 'city', region: 'region', pais: 'country', fuente: 'source', 'co:dominio': 'company_domain', 'co:website': 'company_website', 'co:industria': 'company_industry', 'co:tamano': 'company_size', 'co:ingresos': 'company_revenue', 'co:ciudad': 'company_city', 'co:pais': 'company_country', 'co:linkedin': 'company_linkedin', 'co:segmento': 'company_segmento', 'co:target_tier': 'company_target_tier' };
+  const _colKind = k => _isCo() ? 'sys' : k.startsWith('v:') ? 'var' : k.startsWith('cv:') ? 'cvar' : k.startsWith('ai:') ? 'ai' : 'sys';
+  const _aiDe = k => (_llAi.cols || []).find(x => 'ai:' + x.id === k) || null;
+  function _colTitulo(c) {
+    const m = _llMeta(c.k).label; if (m) return m;
+    if (c.k.startsWith('ai:')) { const x = _aiDe(c.k); return x ? x.nombre : c.l; }
+    return c.l;
+  }
+  function _colToken(k) {
+    if (_COL_VAR[k] && !_isCo()) return _COL_VAR[k];
+    const n = _colVarName({ k }); return n ? _varTok(n) : '';
+  }
+  const _ICO_DNS = '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>';
+  const _ICO_IA = '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>';
+  const _ICO_PIN = '<path d="M12 17v5"/><path d="M9 3h6l-1 7 3 4H7l3-4z"/>';
+  let _llSort = { seq: 0, E: false, k: '', d: 1 };
+  const _sortOn = () => _llSort.k && _llSort.seq === _activeSeq && _llSort.E === _isCo();
+  function _llOrdenar(list) {
+    if (!_sortOn()) return list;
+    const k = _llSort.k, E = _isCo();
+    const val = r => {
+      if (E) return k.startsWith('v:') ? (r.vars || {})[k.slice(2)] : r[k];
+      if (k === 'nombre_completo') return [r.nombre, r.apellido].filter(Boolean).join(' ') || r.email;
+      if (k === 'estado') return (_LL_EST[r.estado] || [r.estado])[0];
+      if (k === 'entreg') return (_LL_ENT[r.entreg] || [''])[0];
+      if (k.startsWith('v:') && _llSrc(k).tipo === 'dns') return _llDnsTxt(k, r);
+      return _llVal(r, k);
+    };
+    // las celdas vacías quedan siempre al final
+    return list.map(r => [String(val(r) == null ? '' : val(r)).trim(), r]).sort((a, b) => !a[0] || !b[0] ? (a[0] ? -1 : b[0] ? 1 : 0) : _llSort.d * a[0].localeCompare(b[0], 'es', { numeric: true, sensitivity: 'base' })).map(x => x[1]);
+  }
+  const _llDnsTxt = (k, r) => { const v = (r.vars || {})[k.slice(2)]; if (v) return v; const x = ((_llM.checks || {})[k] || {})[r.cid]; return !x ? 'Sin revisar' : x.e === 'falta' ? 'Vacía' : _DNS_EST[x.e][0]; };
+  function _llPins() { try { const v = JSON.parse(localStorage.getItem(_isCo() ? 'lm_llc_pin' : 'lm_ll_pin') || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+  function _llPinSet(v) { try { localStorage.setItem(_isCo() ? 'lm_llc_pin' : 'lm_ll_pin', JSON.stringify(v)); } catch (_) {} }
+  // Las columnas fijadas se quedan quietas a la izquierda al desplazar la tabla.
+  function _llPinPaint() {
+    const t = document.querySelector('.ll__tbl table.ll-t'); if (!t || !t.tHead) return;
+    const ths = [...t.tHead.rows[0].cells], pins = new Set(_llPins());
+    const i0 = ths.findIndex(h => h.dataset.col === _llLockK()); if (i0 < 0) return;
+    const base = i0 ? ths[0].getBoundingClientRect().width : 0;
+    if (i0) [...t.rows].forEach(tr => { if (tr.cells.length === ths.length) tr.cells[i0].style.left = base + 'px'; });
+    if (!pins.size) return;
+    let left = base + ths[i0].getBoundingClientRect().width;
+    ths.forEach((h, i) => {
+      if (!pins.has(h.dataset.col)) return;
+      const w = h.getBoundingClientRect().width;
+      [...t.rows].forEach(tr => { const c = tr.cells[i]; if (c && tr.cells.length === ths.length) { c.classList.add('ll-pin'); c.style.left = left + 'px'; } });
+      left += w;
+    });
+  }
+  function _llTh(c) {
+    const kind = _colKind(c.k), src = _llSrc(c.k), titulo = _colTitulo(c), tok = _colToken(c.k);
+    const ico = kind === 'ai' ? _ICO_IA : src.tipo === 'dns' ? _ICO_DNS : '';
+    const orden = _sortOn() && _llSort.k === c.k ? `<em class="ll-th__s">${_llSort.d > 0 ? '↑' : '↓'}</em>` : '';
+    return `<button type="button" class="ll-th-var ll-th${ico ? ' has-ico' : ''}" data-k="${esc(c.k)}" title="${esc(titulo)}${tok ? ` · variable {{${esc(tok)}}}` : ''}" onclick="LeadManagerModule.llColInfo(event,this.dataset.k)">${ico ? _llI(ico, 13) : ''}<span>${esc(titulo)}</span>${_llPins().includes(c.k) ? _llI(_ICO_PIN, 12) : ''}${orden}<svg class="ll-th__c" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>`;
+  }
+  // ── Menú del título ──
+  let _cmx = null;
   function llColInfo(ev, k) {
     const c = _llAllCols().find(x => x.k === k); if (!c) return;
-    const tok = _varTok(_colVarName(c)), u = _usosActuales(_activeSeq).get(_slugVar(tok)), f = _varLlenos(tok, _activeSeq);
-    const ai = c.aicol ? (_llAi.cols || []).find(x => 'ai:' + x.id === k) : null, kk = encodeURIComponent(k).replace(/'/g, '%27');
-    _llPop(ev, `<div class="nv-pop"><small>Esta columna es la variable</small><code class="nv-chip">{{${esc(tok)}}}</code>${f ? `<p><b>${f.n}</b> de ${f.total} prospectos con dato</p>` : ''}<p>${_usoTxt(u)}</p></div><div class="sed-pop__sep"></div>
-      ${_llMI('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'Copiar la variable', `LeadManagerModule.llVarCopy('${tok}')`)}
-      ${ai ? _llMI('<polygon points="6 4 20 12 6 20 6 4"/>', ai.modo === 'regla' ? 'Recalcular la columna' : 'Pedir a Claude que la complete', `LeadManagerModule.llAiRun('${k}')`) : ''}
-      ${_llMI('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Ocultar columna', `LeadManagerModule.llColHide(decodeURIComponent('${kk}'))`)}`, 300);
+    const kind = _colKind(k), tok = _colToken(k), src = _llSrc(k), ai = _aiDe(k), propia = kind === 'var' || kind === 'ai';
+    const titulo = _colTitulo(c).replace(/^✨ /, '');
+    _cmx = { k, th: ev.currentTarget, titulo };
+    const u = tok ? _usosActuales(_activeSeq).get(_slugVar(tok)) : null, f = propia && tok ? _varLlenos(tok, _activeSeq) : null;
+    const it = (ic, t, act, o) => `<button type="button" class="sed-pop__i${o && o.cls ? ' ' + o.cls : ''}" ${o && o.off ? `disabled title="${esc(o.off)}"` : `onclick="LeadManagerModule.cmDo('${act}')"`}>${_llI(ic, 15)}<span>${t}</span>${o && o.der ? o.der : ''}</button>`;
+    const fijo = k === _llLockK(), pinned = _llPins().includes(k), ordenada = _sortOn() && _llSort.k === k;
+    const NOSYS = 'Es un dato de Nova: no se puede duplicar ni eliminar';
+    const auto = src.tipo === 'dns' ? 'Revisar el dominio' : ai ? (ai.modo === 'regla' ? 'Recalcular' : 'Pedir a Claude') : '';
+    const guess = kind === 'var' && !src.tipo && _dnsDe(k.slice(2));
+    const html = `<div class="cm">
+      <label class="cm-l" for="cm-n">Etiqueta del campo</label>
+      <input id="cm-n" class="form-input cm-in" maxlength="60" autocomplete="off" value="${esc(titulo)}" onkeydown="if(event.key==='Enter')LeadManagerModule.cmDo('label')" onchange="LeadManagerModule.cmDo('label')">
+      ${tok ? `<div class="cm-var"><span>Variable</span><code class="nv-chip">{{${esc(tok)}}}</code><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>` : ''}
+      ${propia ? `<p class="cm-p">${f ? `<b>${f.n}</b> de ${f.total} con dato · ` : ''}${_usoTxt(u)}</p>` : ''}</div>
+      <div class="sed-pop__sep"></div>
+      ${guess ? it(_ICO_DNS, `Rellenar sola: revisar ${_DNS[guess]}`, 'dns', { cls: 'cm-hi', der: '<em>sin IA</em>' }) : ''}
+      ${propia || kind === 'cvar' ? it('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', ai ? 'Editar columna de IA' : 'Configurar columna', 'config') : ''}
+      ${auto ? it('<polygon points="6 4 20 12 6 20 6 4"/>', auto, 'run') : ''}
+      ${kind === 'var' ? `<button type="button" class="sed-pop__i" onclick="LeadManagerModule.cmSub(this)">${_llI('<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>', 15)}<span>Convertir columna en</span><b class="cm-ar">›</b></button><div class="cm-sub">
+        ${it(_ICO_DNS, 'Revisión del dominio (sin IA)', 'dns', src.tipo === 'dns' ? { der: '<em>actual</em>' } : null)}
+        ${it(_ICO_IA, 'Columna de IA', 'ia')}
+        ${it('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', 'La relleno a mano', 'manual', !src.tipo ? { der: '<em>actual</em>' } : null)}</div>` : ''}
+      <div class="cm-ord"><span>Ordenar</span><button type="button" class="${ordenada && _llSort.d > 0 ? 'on' : ''}" onclick="LeadManagerModule.cmDo('asc')">A → Z</button><button type="button" class="${ordenada && _llSort.d < 0 ? 'on' : ''}" onclick="LeadManagerModule.cmDo('desc')">Z → A</button></div>
+      ${it('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 'Filtrar por esta columna', 'filtrar', _llFD().some(x => x.k === k) ? null : { off: 'Esta columna no tiene filtro' })}
+      ${it(_ICO_PIN, pinned ? 'Soltar columna' : 'Fijar', 'pin', fijo ? { off: 'Esta columna ya está fija' } : null)}
+      ${it('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', 'Ocultar', 'hide', fijo ? { off: 'Esta columna no se puede ocultar' } : null)}
+      ${it('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 'Duplicar', 'dup', propia ? null : { off: NOSYS })}
+      <div class="sed-pop__sep"></div>
+      ${it('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', 'Eliminar', 'del', propia ? { cls: 'cm-del' } : { off: NOSYS })}`;
+    const m = _llPop(ev, html, 286); m.classList.add('cm-pop'); _cmEncajar();
+  }
+  function _cmEncajar() { const m = document.getElementById('sed-pop'); if (m) m.style.top = Math.max(8, Math.min(parseFloat(m.style.top) || 8, window.innerHeight - m.offsetHeight - 8)) + 'px'; }
+  function cmSub(b) { b.classList.toggle('is-open'); b.nextElementSibling.classList.toggle('is-open'); _cmEncajar(); }
+  const _cmCerrar = () => document.getElementById('sed-pop')?.remove();
+  async function cmDo(a) {
+    if (!_cmx) return;
+    const { k, th } = _cmx;
+    if (a === 'label') {
+      const v = (document.getElementById('cm-n')?.value || '').trim(); if (v === _cmx.titulo) return;
+      _cmx.titulo = v; _cmCerrar(); await _colEtiqueta(k, v); return;
+    }
+    _cmCerrar();
+    if (a === 'config') return llColPanel(k);
+    if (a === 'dns' || a === 'ia' || a === 'manual') return llColPanel(k, a);
+    if (a === 'run') { const ai = _aiDe(k); return ai ? llAiRun(k) : _colCorrerYa(k); }
+    if (a === 'asc' || a === 'desc') { const d = a === 'asc' ? 1 : -1; _llSort = _sortOn() && _llSort.k === k && _llSort.d === d ? { seq: 0, E: false, k: '', d: 1 } : { seq: _activeSeq, E: _isCo(), k, d }; _llPage = 0; return _llRepaint(); }
+    if (a === 'filtrar') { const b = [...document.querySelectorAll('.ll-th')].find(x => x.dataset.k === k) || th; return llFilterOpen({ currentTarget: b, stopPropagation() {} }, k); }
+    if (a === 'pin') { const p = _llPins(); _llPinSet(p.includes(k) ? p.filter(x => x !== k) : p.concat(k)); return _llRepaint(); }
+    if (a === 'hide') return llColHide(k);
+    if (a === 'dup') return _colDupAsk(k);
+    if (a === 'del') return _colDelAsk(k);
+  }
+  async function _colPost(path, body, method) {
+    const r = await apiFetch(`${API}/lm/${path}`, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'No se pudo completar'); return d;
+  }
+  async function _colEtiqueta(k, v) {
+    const c = _llAllCols().find(x => x.k === k), orig = k.startsWith('ai:') ? (_aiDe(k) || {}).nombre : (c && c.orig) || (c && c.l);
+    try { await _colPost('columns/meta', { col_key: _mk(k), label: v === orig ? '' : v }, 'PUT'); await _llMetaLoad(_activeSeq, true); showBanner(v && v !== orig ? `La columna ahora se llama «${v}». La variable no cambia.` : 'Nombre original restaurado', 'success'); }
+    catch (e) { showBanner('Error: ' + e.message, 'error'); }
+  }
+  // Vuelve a traer los datos de la lista tras cambiar columnas.
+  async function _colRecargar() {
+    try { await load(); const rr = await apiFetch(`${API}/lm/custom-fields`); if (rr.ok) { const j = await rr.json(); _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; } } catch (_) {}
+    _vcCat = null; _llFDc = null;
+    await Promise.all([_llMetaLoad(_activeSeq, true), _llAiLoad(_activeSeq, true)]);
+    if (_section === 'sequence') _llRepaint();
+  }
+  function _colResumen(t) {
+    const p = [];
+    if (t.falta) p.push(`${t.falta} sin registro`); if (t.ok) p.push(`${t.ok} correctos`); if (t.probable) p.push(`${t.probable} con probable falta`);
+    if (t.dudoso) p.push(`${t.dudoso} sin confirmar`); if (t.sin_dominio) p.push(`${t.sin_dominio} sin dominio`); if (t.error) p.push(`${t.error} que no se pudieron consultar`); if (t.manual) p.push(`${t.manual} escritos a mano (no se tocaron)`);
+    return `${t.hechos} revisado${t.hechos === 1 ? '' : 's'}: ${p.join(' · ') || 'sin resultados'}.`;
+  }
+  async function _colCorrer(k, todas, avance) {
+    const seq = _activeSeq, { ids } = await _colPost('columns/dns/pending', { col_key: k, sequence_id: seq, todas: !!todas });
+    const t = { hechos: 0 };
+    for (let i = 0; i < ids.length; i += 20) {
+      if (avance) avance(i, ids.length);
+      const r = await _colPost('columns/dns/run', { col_key: k, ids: ids.slice(i, i + 20) });
+      Object.keys(r).forEach(x => { t[x] = (t[x] || 0) + r[x]; });
+    }
+    if (avance) avance(ids.length, ids.length);
+    return t;
+  }
+  const _colCorriendo = new Set();
+  async function _colCorrerYa(k) {
+    if (_colCorriendo.has(k)) return;
+    _colCorriendo.add(k);
+    try {
+      const { ids } = await _colPost('columns/dns/pending', { col_key: k, sequence_id: _activeSeq, todas: false });
+      showBanner(ids.length ? `Revisando ${ids.length} prospecto${ids.length === 1 ? '' : 's'}…` : 'Volviendo a revisar a todos…', 'info');
+      const t = await _colCorrer(k, !ids.length);
+      await _colRecargar(); showBanner('✓ ' + _colResumen(t), 'success', { ms: 12000 });
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    _colCorriendo.delete(k);
+  }
+  function _colDupAsk(k) {
+    const ai = _aiDe(k), base = ai ? ai.nombre : k.slice(2);
+    _llModal('Duplicar columna', `<label class="ll-var-l" for="cd-n">Nombre de la copia (será su variable)</label><input id="cd-n" class="form-input" maxlength="60" autocomplete="off" value="${esc(base + ' copia')}" onkeydown="if(event.key==='Enter')LeadManagerModule.colDup(this.dataset.k)" data-k="${esc(k)}">`,
+      `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--primary btn--sm" data-k="${esc(k)}" onclick="LeadManagerModule.colDup(this.dataset.k)">Duplicar</button>`, 440);
+    setTimeout(() => { const i = document.getElementById('cd-n'); if (i) { i.focus(); i.select(); } }, 30);
+  }
+  async function colDup(k) {
+    const nombre = (document.getElementById('cd-n')?.value || '').trim(); if (!nombre) return;
+    llModalClose();
+    try {
+      let nk;
+      const ai = _aiDe(k);
+      if (ai) {
+        const d = await _colPost('ai-columns', { nombre, prompt: ai.prompt || ('Regla de Nova: ' + ai.nombre), tipo: ai.tipo, entidad: ai.entidad, web: !!(ai.params || {})._web, scope_type: 'sequence', scope_id: _activeSeq });
+        const nid = (d.columna || {}).id, vals = Object.entries((_llAi.vals || {})[ai.id] || {}).map(([eid, v]) => ({ entity_id: +eid, valor: typeof v === 'object' ? v.v : v }));
+        for (let i = 0; i < vals.length; i += 200) await _colPost(`ai-columns/${nid}/values`, { valores: vals.slice(i, i + 200) });
+        nk = 'ai:' + nid; _llSeenAi(nk);
+      } else nk = (await _colPost('columns/duplicate', { col_key: k, nuevo: nombre })).col_key;
+      _llVerCol(nk); await _colRecargar(); _llIrACol(nk); showBanner(`✓ Copia creada: {{${_varTok(nombre)}}}`, 'success');
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+  }
+  function _colDelAsk(k) {
+    const c = _llAllCols().find(x => x.k === k); if (!c) return;
+    const ai = _aiDe(k), tok = _colToken(k), u = _usosActuales(_activeSeq).get(_slugVar(tok)), f = _varLlenos(tok, _activeSeq);
+    _llModal(`Eliminar «${esc(_colTitulo(c))}»`, `<p class="ll-m__p">${ai ? 'Se borra la columna de IA y todo lo que escribió.' : 'Se borra la columna y su dato en <b>todos tus contactos y secuencias</b>. Nova guarda una copia por si hay que recuperarla.'}${f && f.n ? ` En esta lista tienen dato <b>${f.n}</b> prospectos.` : ''}</p>${u ? `<p class="cd-av">${_usoTxt(u)} Sin la columna, {{${esc(tok)}}} saldrá vacía.</p>` : ''}`,
+      `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--sm cd-del" data-k="${esc(k)}" onclick="LeadManagerModule.colDel(this.dataset.k)">Eliminar columna</button>`, 460);
+  }
+  async function colDel(k) {
+    llModalClose();
+    try {
+      const ai = _aiDe(k);
+      if (ai) await _colPost('ai-columns/' + ai.id, null, 'DELETE'); else await _colPost('columns/delete', { col_key: k });
+      const v = _llCols(); v.delete(k); _llSaveCols(v); _llPinSet(_llPins().filter(x => x !== k));
+      await _colRecargar(); showBanner('Columna eliminada', 'success');
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
   }
   function llColHide(k) { const set = _llCols(); set.delete(k); _llSaveCols(set); _llRepaint(); }
+  const cmRun = k => _colCorrerYa(k);
+  // ── Panel «Configurar columna» (lateral) ──
+  let _cs = null;
+  function llColPanel(k, modo) {
+    const c = _llAllCols().find(x => x.k === k); if (!c) return;
+    const kind = _colKind(k), src = _llSrc(k), ai = _aiDe(k), name = kind === 'var' ? k.slice(2) : '';
+    const fill = ai ? 'ia' : modo || (src.tipo === 'dns' ? 'dns' : 'manual');
+    _vcCat = null;
+    _cs = {
+      k, kind, fill, ai, titulo: _colTitulo(c).replace(/^✨ /, ''), orig: ai ? ai.nombre : (c.orig || c.l), name, varName: name, actualizar: true,
+      dns: { check: src.check || _dnsDe(name) || 'dmarc', texto: src.texto || 'Falta', dkim_probable: !!src.dkim_probable, auto: src.tipo === 'dns' ? !!(src.auto && (src.secuencias || []).includes(_activeSeq)) : true },
+      ia: { prompt: ai ? (ai.prompt || '') : '', tipo: ai ? ai.tipo : 'texto', web: !!(ai && (ai.params || {})._web), entidad: ai ? ai.entidad : 'contacto' },
+      prueba: null, ocupado: '', avance: null, resumen: '',
+    };
+    _csPaint(true);
+  }
+  // «+ Añadir → Revisión del dominio»: crea las columnas elegidas ya configuradas.
+  function llDnsNew() {
+    _cs = { k: '', kind: 'nuevo', fill: 'dns', titulo: 'Revisión del dominio', sel: new Set(['dkim', 'dmarc', 'spf']), dns: { check: 'dmarc', texto: 'Falta', dkim_probable: false, auto: true }, prueba: null, ocupado: '', avance: null, resumen: '' };
+    _csPaint(true);
+  }
+  function csClose() { if (_cs && _cs.ocupado === 'run') { showBanner('Espera a que termine la revisión.', 'info'); return; } document.getElementById('ll-side')?.remove(); _cs = null; }
+  function csSet(p, v) { if (!_cs) return; const [a, b] = p.split('.'); if (b) _cs[a][b] = v; else _cs[a] = v; }
+  function csPick(p, v) { csSet(p, v); _cs.prueba = null; _cs.resumen = ''; _csPaint(); }
+  function csSel(ch, on) { if (!_cs) return; if (on) _cs.sel.add(ch); else _cs.sel.delete(ch); _cs.prueba = null; _csPaint(); }
+  const _csChecks = () => _cs.kind === 'nuevo' ? ['dkim', 'dmarc', 'spf', 'mx'].filter(x => _cs.sel.has(x)) : [_cs.dns.check];
+  const _DNS_EST = { falta: ['Falta', 'is-falta'], ok: ['Correcto', 'is-ok'], probable: ['Probable que falte', 'is-prob'], dudoso: ['Sin confirmar', 'is-duda'], error: ['No se pudo consultar', 'is-duda'], sin_dominio: ['Sin dominio', 'is-duda'] };
+  const _DNS_QUE = { dkim: 'la firma que prueba que el correo salió de ese dominio', dmarc: 'qué hacer con los correos que suplantan el dominio', spf: 'qué servidores pueden enviar por ese dominio', mx: 'a dónde llega el correo del dominio' };
+  function _csDnsHtml() {
+    const d = _cs.dns, checks = _csChecks(), conDkim = checks.includes('dkim');
+    const elegir = _cs.kind === 'nuevo'
+      ? `<div class="cs-checks">${Object.keys(_DNS).map(x => `<label class="${_cs.sel.has(x) ? 'on' : ''}"><input type="checkbox" ${_cs.sel.has(x) ? 'checked' : ''} onchange="LeadManagerModule.csSel('${x}',this.checked)"><b>${_DNS[x]}</b><small>${_DNS_QUE[x]}</small></label>`).join('')}</div>`
+      : `<div class="cs-seg">${Object.keys(_DNS).map(x => `<button type="button" class="${d.check === x ? 'on' : ''}" onclick="LeadManagerModule.csPick('dns.check','${x}')">${_DNS[x]}</button>`).join('')}</div><p class="cs-h">Revisa ${_DNS_QUE[d.check]}. Son datos públicos: gratis, sin IA.</p>`;
+    const tok = _cs.kind === 'nuevo' ? _DNS[checks[0] || 'dmarc'].replace(/\W+/g, '') : _varTok(_cs.varName || _cs.name);
+    return `${elegir}
+      <label class="cs-l" for="cs-txt">Si falta, escribir en la celda</label>
+      <input id="cs-txt" class="form-input" maxlength="60" value="${esc(d.texto)}" oninput="LeadManagerModule.csSet('dns.texto',this.value)">
+      <p class="cs-h">Si está bien, la celda queda vacía. Así <code>{% if ${esc(tok)} %}</code> solo se activa cuando de verdad falta.</p>
+      ${conDkim ? `<div class="cs-warn"><b>DKIM no se puede asegurar al 100 % desde fuera.</b> Nova lo marca solo cuando es seguro (Microsoft 365 sin activar); si no, lo deja vacío para no afirmar algo falso.<label><input type="checkbox" ${d.dkim_probable ? 'checked' : ''} onchange="LeadManagerModule.csSet('dns.dkim_probable',this.checked)"> Marcar también los muy probables (Google Workspace)</label></div>` : ''}
+      <label class="nv-sw cs-sw"><input type="checkbox" ${d.auto ? 'checked' : ''} onchange="LeadManagerModule.csSet('dns.auto',this.checked)"><i></i><span>Revisar solos a los prospectos nuevos de esta secuencia</span></label>`;
+  }
+  const _IA_VARS = ['nombre_pila', 'apellido', 'cargo', 'empresa', 'dominio', 'website', 'industria', 'tamano', 'pais', 'ciudad', 'linkedin', 'descripcion', 'email'];
+  function _csIaHtml() {
+    const a = _cs.ia, regla = _cs.ai && _cs.ai.modo === 'regla';
+    if (regla) return '<p class="cs-h">Es una regla de Nova: se calcula sola, sin IA. Pulsa «Recalcular» para volver a pasarla.</p>';
+    const otras = (_llAi.cols || []).filter(x => !_cs.ai || x.id !== _cs.ai.id).map(x => x.clave).filter(Boolean);
+    const op = (arr, sel) => arr.map(([k, l]) => `<option value="${k}"${sel === k ? ' selected' : ''}>${l}</option>`).join('');
+    return `<label class="cs-l" for="cs-pr">¿Qué debe hacer la columna cada vez que se ejecuta?</label>
+      <div class="cs-pr"><textarea id="cs-pr" class="form-input" rows="6" placeholder="Escribe las instrucciones. Escribe / para insertar un dato del prospecto." oninput="LeadManagerModule.csPrompt(this)">${esc(a.prompt)}</textarea>
+      <button type="button" class="cs-vbtn" onclick="LeadManagerModule.csVars()"><b>{ }</b> Insertar dato</button>
+      <div id="cs-vars" class="cs-vars" hidden>${_IA_VARS.concat(otras).map(v => `<button type="button" onclick="LeadManagerModule.csIns('${esc(v)}')">{${esc(v)}}</button>`).join('')}</div></div>
+      <div class="cs-2"><label><span class="cs-l">Formato de salida</span><select class="form-input" onchange="LeadManagerModule.csSet('ia.tipo',this.value)">${op([['texto', 'Texto'], ['si_no', 'Sí / no'], ['numero', 'Número'], ['fecha', 'Fecha'], ['url', 'Enlace']], a.tipo)}</select></label>
+      <label><span class="cs-l">Una respuesta por</span><select class="form-input" ${_cs.ai ? 'disabled' : ''} onchange="LeadManagerModule.csSet('ia.entidad',this.value)">${op([['contacto', 'Contacto'], ['empresa', 'Empresa']], a.entidad)}</select></label></div>
+      <label class="nv-sw cs-sw"><input type="checkbox" ${a.web ? 'checked' : ''} onchange="LeadManagerModule.csSet('ia.web',this.checked)"><i></i><span>Acceso a la web</span></label>
+      <div class="cs-note">Nova no tiene clave de IA propia: estas columnas las completa <b>Claude conectado a Nova</b>, sin créditos. «Generar» te copia el pedido para pegárselo.</div>
+      ${_cs.kind === 'var' ? `<div class="cs-warn">Al convertirla, los datos de «${esc(_cs.name)}» pasan a una columna de IA <b>de esta secuencia</b> con la misma variable.${_cs.confirmar ? ' <b>Pulsa otra vez «Guardar» o «Generar» para confirmarlo.</b>' : ''}</div>` : ''}`;
+  }
+  function _csPruebaHtml() {
+    if (!_cs.prueba) return '';
+    if (_cs.fill === 'ia') return `<div class="cs-res"><b>Así le llega la instrucción para ${esc(_cs.prueba.quien)}</b><p>${esc(_cs.prueba.texto)}</p></div>`;
+    return `<div class="cs-res">${_cs.prueba.map(g => `<b>${_DNS[g.check]}</b>${g.filas.map(f => { const e = _DNS_EST[f.estado]; return `<div class="cs-r"><span>${esc(f.dominio || f.quien)}</span><em class="ll-dns ${e[1]}">${e[0]}</em><small>${esc(f.detalle)}</small></div>`; }).join('')}`).join('')}</div>`;
+  }
+  function _csPaint(nuevo) {
+    if (!_cs) return;
+    let w = document.getElementById('ll-side');
+    if (!w || nuevo) {
+      w?.remove(); w = document.createElement('div'); w.id = 'll-side'; w.className = 'cs-bd';
+      w.addEventListener('mousedown', e => { if (e.target === w) csClose(); });
+      document.body.appendChild(w);
+    }
+    const sc = w.querySelector('.cs-body'), top = sc ? sc.scrollTop : 0;
+    const s = _cs, nvo = s.kind === 'nuevo', propia = s.kind === 'var' || s.kind === 'ai', tok = s.kind === 'ai' ? _colToken(s.k) : _colToken(s.k) || '';
+    const usa = s.k ? _usosActuales(_activeSeq).get(_slugVar(tok)) : null;
+    const sueltas = s.kind === 'var' ? [..._usosActuales(_activeSeq).values()].filter(u => !_varInfo(u.n, _activeSeq)) : [];
+    const cabeza = nvo ? '' : `<label class="cs-l" for="cs-tit">Etiqueta del campo</label>
+      <input id="cs-tit" class="form-input" maxlength="60" value="${esc(s.titulo)}" oninput="LeadManagerModule.csSet('titulo',this.value)">
+      <label class="cs-l" for="cs-var">Variable asignada</label>
+      ${s.kind === 'var' ? `<div class="cs-var"><i>{{</i><input id="cs-var" maxlength="60" style="width:${Math.max(3, _varTok(s.varName).length)}ch" value="${esc(_varTok(s.varName))}" oninput="this.style.width=Math.max(3,this.value.length)+'ch';LeadManagerModule.csSet('varName',this.value)"><i>}}</i><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>
+      <label class="cs-chk"><input type="checkbox" ${s.actualizar ? 'checked' : ''} onchange="LeadManagerModule.csSet('actualizar',this.checked)"> Si la cambio, actualizar también los mensajes que la usan</label>`
+      : tok ? `<div class="cs-var is-ro"><code class="nv-chip">{{${esc(tok)}}}</code><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>` : ''}
+      <p class="cs-h">${_usoTxt(usa)}</p>
+      ${sueltas.length ? `<div class="cs-sueltas"><span>Tus mensajes usan sin columna:</span>${sueltas.map(u => `<button type="button" class="nv-chip is-miss" data-n="${esc(u.n)}" onclick="LeadManagerModule.csUsar(this.dataset.n)">{{${esc(u.n)}}}</button>`).join('')}</div>` : ''}`;
+    const modos = s.kind === 'var' ? `<div class="cs-l">¿Cómo se rellena?</div><div class="cs-modos">${[['manual', 'A mano', 'Pulsando la celda o con CSV', '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'], ['dns', 'Revisar el dominio', 'DKIM, DMARC, SPF · sin IA', _ICO_DNS], ['ia', 'Con IA', 'La completa Claude', _ICO_IA]].map(([k, t, d, ic]) => `<button type="button" class="${s.fill === k ? 'on' : ''}" onclick="LeadManagerModule.csPick('fill','${k}')">${_llI(ic, 17)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>` : '';
+    const cuerpo = s.fill === 'dns' ? _csDnsHtml() : s.fill === 'ia' ? _csIaHtml() : propia ? '<p class="cs-h">La rellenas tú: pulsa la celda de cada prospecto o sube un CSV con una columna que se llame igual.</p>' : '<p class="cs-h">Es un dato de Nova: puedes cambiarle la etiqueta; la variable y el dato se rellenan solos.</p>';
+    const av = s.avance, prog = av ? `<div class="cs-prog"><div><i style="width:${av.total ? Math.round(av.i / av.total * 100) : 100}%"></i></div><span>${esc(av.que)} · ${av.i} de ${av.total}</span></div>` : '';
+    const puede = s.fill === 'dns' || s.fill === 'ia', regla = s.ai && s.ai.modo === 'regla', oc = s.ocupado ? 'disabled' : '';
+    w.innerHTML = `<aside class="cs" role="dialog" aria-label="Configurar columna">
+      <header class="cs-hd">${_llI(s.fill === 'dns' ? _ICO_DNS : s.fill === 'ia' ? _ICO_IA : '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>', 17)}<b>${esc(nvo ? 'Revisión del dominio' : s.titulo)}</b><button type="button" aria-label="Cerrar" onclick="LeadManagerModule.csClose()">✕</button></header>
+      <div class="cs-body">${cabeza}${modos}${cuerpo}${_csPruebaHtml()}${s.resumen ? `<div class="cs-ok">✓ ${esc(s.resumen)}</div>` : ''}</div>
+      ${prog}
+      <footer class="cs-ft">${puede && !regla ? `<button type="button" class="btn btn--ghost btn--sm" ${oc} onclick="LeadManagerModule.csProbar()">${s.ocupado === 'prueba' ? 'Probando…' : 'Probar'}</button>` : ''}<span class="sp"></span>
+        <button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.csClose()">${s.resumen ? 'Cerrar' : 'Cancelar'}</button>
+        ${nvo ? '' : `<button type="button" class="btn ${puede ? 'btn--ghost' : 'btn--primary'} btn--sm" ${oc} onclick="LeadManagerModule.csGuardar(false)">Guardar</button>`}
+        ${puede ? `<button type="button" class="btn btn--primary btn--sm" ${oc} onclick="LeadManagerModule.csGuardar(true)">${s.ocupado === 'run' ? 'Revisando…' : regla ? 'Recalcular' : nvo ? 'Crear y revisar' : 'Generar'}</button>` : ''}</footer></aside>`;
+    const nb = w.querySelector('.cs-body'); if (nb) nb.scrollTop = top;
+  }
+  function csUsar(n) { if (!_cs) return; _cs.varName = n; _cs.actualizar = false; _csPaint(); }
+  function csPrompt(t) { if (!_cs) return; _cs.ia.prompt = t.value; const v = document.getElementById('cs-vars'); if (v) v.hidden = !t.value.slice(0, t.selectionStart).endsWith('/'); }
+  function csVars() { const v = document.getElementById('cs-vars'); if (v) v.hidden = !v.hidden; }
+  function csIns(n) {
+    const t = document.getElementById('cs-pr'); if (!t || !_cs) return;
+    let a = t.selectionStart; const b = t.selectionEnd;
+    if (t.value[a - 1] === '/' && a === b) a--;
+    t.value = t.value.slice(0, a) + '{' + n + '}' + t.value.slice(b); _cs.ia.prompt = t.value; t.focus(); t.setSelectionRange(a + n.length + 2, a + n.length + 2); csVars();
+  }
+  async function csProbar() {
+    const s = _cs; if (!s) return;
+    const rows = _llRows(_activeSeq), sel = _llSel.size ? rows.filter(r => _llSel.has(r.cid)) : rows;
+    if (!sel.length) { showBanner('Añade un prospecto primero.', 'info'); return; }
+    if (s.fill === 'ia') {
+      if (!s.ia.prompt.trim()) { showBanner('Escribe primero las instrucciones.', 'info'); return; }
+      const r = sel[0], co = r.co || {};
+      const d = { nombre_pila: r.nombre, nombre: [r.nombre, r.apellido].filter(Boolean).join(' '), apellido: r.apellido, cargo: r.cargo, empresa: r.empresa, dominio: co.dominio, website: co.website, industria: co.industria, tamano: co.tamano, pais: r.pais, ciudad: (r.c || {}).ciudad || co.ciudad, linkedin: r.linkedin, descripcion: co.descripcion, email: r.email };
+      s.prueba = { quien: d.nombre || r.email, texto: s.ia.prompt.replace(/\{(\w+)\}/g, (m, k) => d[k] ? d[k] : '(sin dato)') }; return _csPaint();
+    }
+    const checks = _csChecks(); if (!checks.length) { showBanner('Elige al menos una revisión.', 'info'); return; }
+    s.ocupado = 'prueba'; _csPaint();
+    try {
+      const con = sel.filter(r => (r.co || {}).dominio || (r.co || {}).website || r.email), ids = (con.length ? con : sel).slice(0, 3).map(r => r.cid), out = [];
+      for (const ch of checks) out.push({ check: ch, filas: (await _colPost('columns/dns/preview', { check: ch, ids })).resultados });
+      s.prueba = out;
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    s.ocupado = ''; if (_cs === s) _csPaint();
+  }
+  const _dnsSource = (prev, check, d) => {
+    const secs = new Set((prev && prev.secuencias) || []); if (d.auto) secs.add(_activeSeq); else secs.delete(_activeSeq);
+    return { tipo: 'dns', check, texto: (d.texto || '').trim() || 'Falta', dkim_probable: !!d.dkim_probable, auto: secs.size > 0, secuencias: [...secs] };
+  };
+  // Busca la columna por nombre; si no existe, la crea (campo personalizado libre o, si no quedan, columna propia).
+  async function _colAsegurar(label) {
+    const ya = _llAllCols().find(c => c.k.startsWith('v:') && _slugVar(c.k.slice(2)) === _slugVar(label));
+    if (ya) return ya.k;
+    const libre = LM_CUSTOM_KEYS.find(k => !(_lmCustomFields.contact || []).some(f => f.field_key === k && ((f.label || '').trim() || f.n)));
+    if (libre) {
+      await _colPost('custom-fields', { entity: 'contact', field_key: libre, label }, 'PUT');
+      const rr = await apiFetch(`${API}/lm/custom-fields`); if (rr.ok) { const j = await rr.json(); _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; }
+    }
+    return 'v:' + label;
+  }
+  async function csGuardar(generar) {
+    const s = _cs; if (!s || s.ocupado) return;
+    const convierte = s.kind === 'var' && s.fill === 'ia';
+    if (convierte && !s.ia.prompt.trim()) { showBanner('Escribe las instrucciones de la columna.', 'info'); return; }
+    if (convierte && !s.confirmar) { s.confirmar = true; _csPaint(); const b = document.querySelector('#ll-side .cs-body'); if (b) b.scrollTop = b.scrollHeight; return; }
+    try {
+      if (s.kind === 'nuevo') {
+        const checks = _csChecks(); if (!checks.length) { showBanner('Elige al menos una revisión.', 'info'); return; }
+        s.ocupado = 'run'; const partes = [];
+        for (const ch of checks) {
+          const k = await _colAsegurar(ch === 'mx' ? 'MX' : _DNS[ch]);
+          await _colPost('columns/meta', { col_key: k, source: _dnsSource((_llM.meta[k] || {}).source, ch, s.dns) }, 'PUT');
+          _llVerCol(k);
+          const t = await _colCorrer(k, false, (i, total) => { s.avance = { i, total, que: _DNS[ch] }; _csPaint(); });
+          partes.push(`${_DNS[ch]}: ${_colResumen(t)}`);
+        }
+        s.ocupado = ''; s.avance = null; s.resumen = partes.join(' '); _csPaint(); await _colRecargar(); return;
+      }
+      if (s.fill === 'ia' && !(s.ai && s.ai.modo === 'regla') && !s.ia.prompt.trim()) { showBanner('Escribe las instrucciones de la columna.', 'info'); return; }
+      s.ocupado = generar && s.fill === 'dns' ? 'run' : 'save'; _csPaint();
+      let k = s.k;
+      if (s.kind === 'var' && _varTok(s.varName) && _varTok(s.varName) !== _varTok(s.name)) {
+        const sinEtiqueta = s.titulo.trim() === s.name;
+        const r = await _colPost('columns/rename', { col_key: k, nuevo: s.varName.trim(), actualizar_mensajes: s.actualizar });
+        if (sinEtiqueta) s.titulo = r.col_key.slice(2);
+        const v = _llCols(); v.delete(k); v.add(r.col_key); _llSaveCols(v);
+        _llPinSet(_llPins().map(x => x === k ? r.col_key : x));
+        try { localStorage.setItem('lm_ll_order', JSON.stringify(_llOrder().map(x => x === k ? r.col_key : x))); } catch (_) {}
+        k = s.k = r.col_key; s.name = s.varName = r.col_key.slice(2);
+        if (r.mensajes) showBanner(`Variable actualizada en ${r.mensajes} mensaje${r.mensajes === 1 ? '' : 's'}`, 'success');
+        if (_sequences) { try { await load(); } catch (_) {} }
+      }
+      const orig = s.ai ? s.ai.nombre : s.kind === 'var' ? s.name : s.orig, etiqueta = s.titulo.trim() && s.titulo.trim() !== orig ? s.titulo.trim() : '';
+      if (convierte) {
+        const vals = _llRows(_activeSeq).map(r => ({ entity_id: r.cid, valor: String((r.vars || {})[s.name] || '') })).filter(x => x.valor);
+        const d = await _colPost('ai-columns', { nombre: s.name, prompt: s.ia.prompt.trim(), tipo: s.ia.tipo, entidad: s.ia.entidad, web: !!s.ia.web, scope_type: 'sequence', scope_id: _activeSeq });
+        const nid = (d.columna || {}).id;
+        if (s.ia.entidad === 'contacto') for (let i = 0; i < vals.length; i += 200) await _colPost(`ai-columns/${nid}/values`, { valores: vals.slice(i, i + 200) });
+        await _colPost('columns/delete', { col_key: k });
+        const nk = 'ai:' + nid; _llSeenAi(nk); _llVerCol(nk);
+        if (etiqueta) await _colPost('columns/meta', { col_key: nk, label: etiqueta }, 'PUT');
+        s.ocupado = ''; csClose(); await _colRecargar();
+        if (generar && typeof SignalsModule !== 'undefined') SignalsModule.pedirColumna(s.name, _activeSeq); else showBanner('Columna convertida a IA', 'success');
+        return;
+      }
+      const body = { col_key: _mk(k), label: etiqueta };
+      if (s.kind === 'var') body.source = s.fill === 'dns' ? _dnsSource((_llM.meta[_mk(s.k)] || {}).source, s.dns.check, s.dns) : null;
+      await _colPost('columns/meta', body, 'PUT');
+      if (s.ai && s.ai.modo !== 'regla') await _colPost('ai-columns/' + s.ai.id, { prompt: s.ia.prompt.trim(), tipo: s.ia.tipo, web: !!s.ia.web }, 'PATCH');
+      if (generar && s.fill === 'dns') {
+        await _llMetaLoad(_activeSeq, true);
+        const { ids } = await _colPost('columns/dns/pending', { col_key: k, sequence_id: _activeSeq, todas: false });
+        const t = await _colCorrer(k, !ids.length, (i, total) => { s.avance = { i, total, que: _DNS[s.dns.check] }; _csPaint(); });
+        s.ocupado = ''; s.avance = null; s.resumen = _colResumen(t); _csPaint(); await _colRecargar(); return;
+      }
+      s.ocupado = ''; const ai = s.ai; csClose(); await _colRecargar();
+      if (generar && ai) llAiRun('ai:' + ai.id); else showBanner('✓ Columna guardada', 'success');
+    } catch (e) { s.ocupado = ''; s.avance = null; if (_cs === s) _csPaint(); showBanner('Error: ' + e.message, 'error'); }
+  }
   // Crear columna: la variable se asigna a la vista, y se ofrece lo que los mensajes ya usan y aún no tiene columna.
   let _nv = null;
   function llVarNew(o) {
@@ -26528,6 +26943,7 @@ const LeadManagerModule = (() => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo guardar');
         if (cf) { c[cf.field_key] = valor; if (c.raw) delete c.raw[k]; } else c.raw = Object.assign({}, c.raw, { [k]: valor });
         btn.textContent = valor || '＋ añadir'; btn.classList.toggle('is-empty', !valor); if (inp.isConnected) inp.replaceWith(btn);
+        if (btn.classList.contains('ll-dns')) _llRepaint();
       } catch (e) { showBanner('Error: ' + e.message, 'error'); if (inp.isConnected) inp.replaceWith(btn); }
     };
     inp.onclick = e => e.stopPropagation();
@@ -26538,13 +26954,13 @@ const LeadManagerModule = (() => {
   function _llHtml(id) {
     const rows = _llRows(id), isE = _llMode === 'empresas', emp = _llCompanies(id, rows), vis = _llCols();
     let fRows, empF;
-    if (isE) { empF = _llCoFilter(emp); const ks = new Set(empF.map(c => c.key)); fRows = (_llF.length || _llQ) ? rows.filter(r => ks.has(_llCoKey(r))) : rows; }
+    if (isE) { empF = _llOrdenar(_llCoFilter(emp)); const ks = new Set(empF.map(c => c.key)); fRows = (_llF.length || _llQ) ? rows.filter(r => ks.has(_llCoKey(r))) : rows; }
     else { fRows = _llFiltered(id, rows); empF = (_llF.length || _llQ) ? _llCompanies(id, fRows).filter(c => !c.cola) : emp; }
     const all = isE ? empF : fRows;
     const allc = _llAllOrdered(rows), cols = allc.filter(c => vis.has(c.k)), hidden = allc.filter(c => !vis.has(c.k));
     const pages = Math.max(1, Math.ceil(all.length / _LL_PAGE)); if (_llPage >= pages) _llPage = pages - 1;
     const view = all.slice(_llPage * _LL_PAGE, (_llPage + 1) * _LL_PAGE);
-    _llAiLoad(id);
+    _llAiLoad(id); _llMetaLoad(id); setTimeout(_llPinPaint, 0);
     const sinEmail = rows.filter(r => !r.email).length, nSel = _llSel.size;
     const allSel = !isE && view.length && view.every(r => _llSel.has(r.cid));
     const enrN = nSel || rows.length;
@@ -26568,7 +26984,7 @@ const LeadManagerModule = (() => {
       ${nSel ? `<div class="ll-selbar"><b>${nSel} seleccionado${nSel === 1 ? '' : 's'}</b>${!isE && fRows.length > nSel ? `<button class="is-link" onclick="LeadManagerModule.llSelAll()">Seleccionar los ${fRows.length}</button>` : ''}<button onclick="LeadManagerModule.llBulk('pause')">Pausar</button><button onclick="LeadManagerModule.llBulk('resume')">Reanudar</button><button onclick="LeadManagerModule.llBulk('verify')">Verificar emails</button><button class="is-red" onclick="LeadManagerModule.llBulk('remove')">Quitar de la secuencia</button><span class="sp"></span><button title="Quitar la selección" onclick="LeadManagerModule.llSelClear()">✕</button></div>` : ''}
       ${isE ? _llCoTable(view, loading, cols) : `      <div class="ll__tbl"><table class="ll-t"><thead><tr>
         <th class="ll-ck"><input type="checkbox" ${allSel ? 'checked' : ''} onchange="LeadManagerModule.llSelPage(this.checked)"></th>
-        ${cols.map(c => `<th>${_llTh(c)}${c.aicol ?`<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : ''}</th>`).join('')}
+        ${cols.map(c => `<th data-col="${esc(c.k)}">${_llTh(c)}${c.aicol ?`<button class="ll-ai-run" title="${((_llAi.cols || []).find(x => 'ai:' + x.id === c.k) || {}).modo === 'regla' ? 'Recalcular la columna' : 'Copiar el pedido para que Claude la complete'}" onclick="event.stopPropagation();LeadManagerModule.llAiRun('${c.k}')">▶</button>` : _llSrc(c.k).tipo === 'dns' ? `<button class="ll-ai-run" title="Revisar el dominio de los que faltan" data-k="${esc(c.k)}" onclick="event.stopPropagation();LeadManagerModule.cmRun(this.dataset.k)">▶</button>` : ''}</th>`).join('')}
         <th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead>
         <tbody>${loading ? `<tr><td colspan="${cols.length + 2}" class="ll-empty">Cargando prospectos…</td></tr>` : view.length ? view.map(r => `<tr onclick="LeadManagerModule.openContactPage(${r.cid})"><td class="ll-ck" onclick="event.stopPropagation()"><input type="checkbox" ${_llSel.has(r.cid) ? 'checked' : ''} onchange="LeadManagerModule.llSelToggle(${r.cid},this.checked)"></td>${cols.map(c => `<td>${_llCell(c.k, r)}</td>`).join('')}<td></td></tr>`).join('') : `<tr><td colspan="${cols.length + 2}" class="ll-empty">${rows.length ? 'Ningún prospecto coincide con la búsqueda o los filtros.' : `<b>Aún no hay prospectos</b><br>Pulsa «Añadir prospectos» para importar un CSV, pegar emails o elegirlos de tu CRM.`}</td></tr>`}</tbody></table></div>`}
       <div class="ll__foot"><span><b>${all.length ? _llPage * _LL_PAGE + 1 : 0} - ${Math.min((_llPage + 1) * _LL_PAGE, all.length)}</b> de ${all.length}${(isE ? all.length !== emp.length : all.length !== rows.length) ? ` (${isE ? emp.length : rows.length} en total)` : ''}</span><span class="sp"></span><button ${_llPage <= 0 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(-1)">‹</button><button ${_llPage >= pages - 1 ? 'disabled' : ''} onclick="LeadManagerModule.llPg(1)">›</button></div>
@@ -26620,9 +27036,13 @@ const LeadManagerModule = (() => {
   function _llCoTable(view, loading, cols) {
     const n = cols.length + 1;
     const row = c => `<tr ${c.id != null ? `onclick="LeadManagerModule.openCompanyPage(${c.id})"` : ''}>${cols.map(k => `<td>${_llCoCell(k.k, c)}</td>`).join('')}<td></td></tr>`;
-    return `<div class="ll__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${esc(c.l)}</th>`).join('')}<th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead><tbody>${loading ? `<tr><td colspan="${n}" class="ll-empty">Cargando…</td></tr>` : view.length ? view.map(row).join('') : `<tr><td colspan="${n}" class="ll-empty">${_llF.length || _llQ ? 'Ninguna empresa coincide con la búsqueda o los filtros.' : 'Aún no hay empresas en esta secuencia.'}</td></tr>`}</tbody></table></div>`;
+    return `<div class="ll__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th data-col="${esc(c.k)}">${_llTh(c)}</th>`).join('')}<th class="ll-add"><button onclick="LeadManagerModule.llColAdd(event)">+ Añadir</button></th></tr></thead><tbody>${loading ? `<tr><td colspan="${n}" class="ll-empty">Cargando…</td></tr>` : view.length ? view.map(row).join('') : `<tr><td colspan="${n}" class="ll-empty">${_llF.length || _llQ ? 'Ninguna empresa coincide con la búsqueda o los filtros.' : 'Aún no hay empresas en esta secuencia.'}</td></tr>`}</tbody></table></div>`;
   }
-  function _llRepaint() { _renderBody(); }
+  function _llRepaint() {
+    const x = (document.querySelector('.ll__tbl') || {}).scrollLeft || 0;
+    _renderBody();
+    const t = document.querySelector('.ll__tbl'); if (t && x) t.scrollLeft = x;
+  }
   function llSearch(v) {
     _llQ = String(v || '').trim(); _llPage = 0;
     const el = document.getElementById('ll-q'), pos = el ? el.selectionStart : 0; _llRepaint();
@@ -26770,6 +27190,7 @@ const LeadManagerModule = (() => {
     const quick = [['company_context', 'Contexto de la empresa'], ['clean_company_name', 'Limpiar el nombre de la empresa'], ['icebreaker_company', 'Rompehielos desde la descripción de la empresa'], ['extract_city', 'Extraer la ciudad de la dirección'], ['latest_news', 'Encontrar las últimas noticias de la empresa']];
     _llPop(ev, `${_llMI('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 'Crear columna (la rellenas tú)', 'LeadManagerModule.llVarNew()')}
       ${_llMI('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>', 'Crear columna de IA', 'LeadManagerModule.llVarNew({ia:true})')}
+      ${_isCo() ? '' : _llMI(_ICO_DNS, 'Revisar dominio: DKIM, DMARC, SPF', 'LeadManagerModule.llDnsNew()', { badge: 'sin IA' })}
       <div class="sed-pop__g">PLANTILLAS DE COLUMNA DE IA</div>
       ${quick.map(([k, l]) => `<button class="sed-pop__i" onclick="document.getElementById('sed-pop')?.remove();LeadManagerModule.llAiQuick('${k}')">${esc(l)}</button>`).join('')}
       <button class="sed-pop__i" style="font-weight:600" onclick="document.getElementById('sed-pop')?.remove();LeadManagerModule.llAiCols()">Explorar todas las plantillas</button>
@@ -47248,7 +47669,7 @@ ${rhead}${foot}
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, cmDo, cmRun, cmSub, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,
