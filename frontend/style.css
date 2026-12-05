@@ -22988,3 +22988,32 @@ button.nv-chip:hover{filter:brightness(.96)}
 .cs-ft .btn--primary{background:#00804C;border-color:#00804C;color:#fff}.cs-ft .btn--primary:hover{background:#006B40;border-color:#006B40}
 /* la casilla no cabía en su celda y asomaban unos puntos suspensivos al lado */
 .ll-t td.ll-ck,.ll-t th.ll-ck{text-overflow:clip;padding:0 6px 0 12px}
+
+/* Configuración unificada: secuencia, conexiones del cliente y campaña */
+.fin-pi-box.cc-box > .cc-side { flex: 0 0 248px; padding: 16px 10px; }
+.cc-side h3 { padding: 0 10px; }
+.cc-nav { gap: 0; }
+.cc-navg { display: flex; flex-direction: column; margin-top: 8px; }
+.fin-pi-box.cc-box { height: min(92vh, 760px); }
+.fin-pi-box.cc-box > .cc-side { padding-top: 12px; padding-bottom: 12px; }
+.cc-side h3 { margin-bottom: 0; }
+.cc-navh { padding: 0 10px; font-size: 11px; font-weight: 600; line-height: 16px; color: #8C97A3; }
+.cc-navs { display: block; padding: 0 10px 2px; font-size: 12px; line-height: 16px; color: #45586A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-seqsel.form-input { margin: 2px 6px 4px; width: calc(100% - 12px); height: 30px; min-height: 0; padding: 0 24px 0 6px; font-size: 12px; }
+.cc-nav .cc-navg button { padding: 3px 10px; font-size: 13px; line-height: 18px; }
+.cc-navn { margin: 2px 10px 0; font-size: 12px; line-height: 16px; color: #8C97A3; }
+.cc-ph { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 36px 14px 0; }
+.cc-ph h3 { margin: 0; font-size: 18px; line-height: 24px; color: var(--text, #0A2540); }
+.cc-scope { display: inline-block; font-size: 11px; font-style: normal; font-weight: 600; line-height: 16px; padding: 1px 8px; border-radius: 999px; }
+.cc-scope--seq { background: #E7F5EE; color: #00704A; }
+.cc-scope--cli { background: #EEF2F7; color: #45586A; }
+.cc-scope--cmp { background: #FFF4DB; color: #8A5A00; }
+.cc-pane[hidden] { display: none; }
+.cc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.cc-grid > * { min-width: 0; }
+.cc-card--row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 12px; padding-bottom: 12px; }
+.cc-tip { margin: 0 0 12px; }
+.cn-sum { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; background: #F6F7ED; }
+.cc-ft__b { display: flex; gap: 8px; flex-shrink: 0; }
+.ccf-chg { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 760px) { .fin-pi-box.cc-box > .cc-side { flex: 0 0 auto; } .cc-grid { grid-template-columns: 1fr; } }

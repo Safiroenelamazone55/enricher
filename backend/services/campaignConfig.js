@@ -257,7 +257,11 @@ function mount(app, { pool, requireAuth }) {
         await cx.query(`UPDATE sequences SET send_mode=$3, updated_at=NOW() WHERE campaign_id=$1 AND user_id=$2 AND ($4::int[] IS NULL OR id = ANY($4::int[]))`,
           [c.id, uid, cfg.planificacion.email_modo, Array.isArray(b.aplicar_a) ? b.aplicar_a.map(x => parseInt(x, 10)).filter(Boolean) : null]);
       }
-      await cx.query(`UPDATE sequences SET linkedin_auto=($3 <> 'manual'), li_modo=CASE WHEN $3='auto' THEN 'auto' ELSE 'asistido' END, li_plan=$4 WHERE campaign_id=$1 AND user_id=$2`, [c.id, uid, cfg.planificacion.li_modo, cfg.planificacion.li_plan]);
+      // el tracking es de toda la campaña, aunque el horario no se copie a ninguna secuencia
+      if (b.tracking_todas === true) await cx.query(`UPDATE sequences SET track_opens=$3, track_clicks=$4 WHERE campaign_id=$1 AND user_id=$2`, [c.id, uid, cfg.tracking.aperturas, cfg.tracking.clics]);
+      // LinkedIn: sin cambios no se pisa el modo que cada secuencia tenga
+      if (b.aplicar_li === 'plan') await cx.query(`UPDATE sequences SET li_plan=$3 WHERE campaign_id=$1 AND user_id=$2`, [c.id, uid, cfg.planificacion.li_plan]);
+      else if (b.aplicar_li !== false) await cx.query(`UPDATE sequences SET linkedin_auto=($3 <> 'manual'), li_modo=CASE WHEN $3='auto' THEN 'auto' ELSE 'asistido' END, li_plan=$4 WHERE campaign_id=$1 AND user_id=$2`, [c.id, uid, cfg.planificacion.li_modo, cfg.planificacion.li_plan]);
       if (Array.isArray(b.remitentes)) {
         await cx.query(`DELETE FROM campaign_senders WHERE campaign_id=$1`, [c.id]);
         for (const r of b.remitentes) {
@@ -271,6 +275,27 @@ function mount(app, { pool, requireAuth }) {
       res.json({ ok: true, config: cfg });
     } catch (e) { await cx.query('ROLLBACK').catch(() => {}); console.error('[campaignConfig] PUT', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
     finally { cx.release(); }
+  });
+
+  // Copia a otras secuencias de la campaña SOLO los ajustes de envío y horario que se cambiaron en una
+  app.post('/api/campaigns/:id/copiar-horario', requireAuth, async (req, res) => {
+    try {
+      const c = await cargar(req, res); if (!c) return;
+      const b = req.body || {}, k = isObj(b.campos) ? b.campos : {};
+      const ids = Array.isArray(b.ids) ? b.ids.map(x => parseInt(x, 10)).filter(Boolean) : [];
+      const sets = [], vals = [c.id, req.workspaceOwnerId, ids];
+      const pon = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
+      if ('send_days' in k && /^[01]{7}$/.test(k.send_days) && k.send_days.includes('1')) pon('send_days', k.send_days);
+      if ('send_interval_min' in k) { const n = parseInt(k.send_interval_min, 10); if (n >= 1 && n <= 240) pon('send_interval_min', n); }
+      if (typeof k.timezone === 'string' && k.timezone) { try { new Intl.DateTimeFormat('en', { timeZone: k.timezone }); pon('timezone', k.timezone.slice(0, 60)); } catch (_) {} }
+      if ('festivos' in k) pon('festivos', require('./holidays').sanFestivos(k.festivos));
+      if ('conteo_dias' in k) pon('conteo_dias', require('./holidays').sanConteo(k.conteo_dias));
+      if (['manual', 'preaprobado', 'auto'].includes(k.send_mode)) pon('send_mode', k.send_mode);
+      if (!ids.length || !sets.length) return res.json({ ok: true, secuencias: 0 });
+      const { rows } = await pool.query(`UPDATE sequences SET ${sets.join(', ')}, updated_at=NOW() WHERE campaign_id=$1 AND user_id=$2 AND id = ANY($3::int[]) RETURNING id`, vals);
+      for (const s of rows) await require('./calendario').correrInicios(pool, s.id).catch(e => console.warn('[campaignConfig] festivos', e.message));
+      res.json({ ok: true, secuencias: rows.length });
+    } catch (e) { console.error('[campaignConfig] copiar', e.message); res.status(500).json({ error: 'No se pudo copiar a las otras secuencias' }); }
   });
 }
 

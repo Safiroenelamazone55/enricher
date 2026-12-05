@@ -24397,7 +24397,7 @@ const LeadManagerModule = (() => {
   function cmRowMenu(ev, id) {
     const r = _cmRows().find(x => x.c.id === id); if (!r) return;
     const arch = r.der === 'archived', it = (ic, l, fn, dis) => `<button type="button" class="cm-mi${dis ? ' is-dis' : ''}"${dis ? ' disabled' : ` onclick="LeadManagerModule._cmPopClose();${fn}"`}>${_cmI(ic)}<span>${l}</span></button>`;
-    _cmPopOpen(ev, it('open', 'Abrir en una pestaña nueva', `LeadManagerModule.cmOpenNew(${id})`) + it('users', 'Lista de prospectos', `LeadManagerModule.cmGoSeq(${id},'lista')`) + it('gear', 'Configuración de la campaña <small>(Más acciones)</small>', `LeadManagerModule.openCampaignConfig(${id})`) + it('rocket', 'Prospectos lanzados', `LeadManagerModule.cmGoSeq(${id},'lanzar')`, !r.st.contactados) + '<div class="cm-pop__sep"></div>' + it('link', 'Compartir enlace', `LeadManagerModule.cmShare(${id})`) + it('doc', 'Guardar campaña como template', `LeadManagerModule.cmSaveTpl(${id})`) + it('copy', 'Duplicar', `LeadManagerModule.cmDup(${id})`) + it('folder', 'Mover a carpeta…', `LeadManagerModule.cmMoveMenu([${id}])`) + it('archive', arch ? 'Restaurar campaña' : 'Archivar campaña', `LeadManagerModule.cmArchiveOne(${id},${arch ? 'false' : 'true'})`), 270);
+    _cmPopOpen(ev, it('open', 'Abrir en una pestaña nueva', `LeadManagerModule.cmOpenNew(${id})`) + it('users', 'Lista de prospectos', `LeadManagerModule.cmGoSeq(${id},'lista')`) + it('gear', 'Configuración', `LeadManagerModule.openCampaignConfig(${id})`) + it('rocket', 'Prospectos lanzados', `LeadManagerModule.cmGoSeq(${id},'lanzar')`, !r.st.contactados) + '<div class="cm-pop__sep"></div>' + it('link', 'Compartir enlace', `LeadManagerModule.cmShare(${id})`) + it('doc', 'Guardar campaña como template', `LeadManagerModule.cmSaveTpl(${id})`) + it('copy', 'Duplicar', `LeadManagerModule.cmDup(${id})`) + it('folder', 'Mover a carpeta…', `LeadManagerModule.cmMoveMenu([${id}])`) + it('archive', arch ? 'Restaurar campaña' : 'Archivar campaña', `LeadManagerModule.cmArchiveOne(${id},${arch ? 'false' : 'true'})`), 270);
   }
   const _cmLink = id => location.origin + '/?tab=lead-manager&campaign=' + id;
   function cmOpenNew(id) { window.open(_cmLink(id), '_blank', 'noopener'); }
@@ -24746,7 +24746,7 @@ const LeadManagerModule = (() => {
     const fila = (ic, tipo, nombre, sub, est, ok, btn) => `<div class="cc-snd"><span class="cc-snd__ic cc-snd__ic--${tipo}">${ic}</span><span class="cc-row__t"><b>${esc(nombre)}</b><small>${esc(sub)}</small></span>${chip(est, ok)}${btn}</div>`;
     const okEm = x => ['ok', 'conectado', 'activo', 'verificado'].includes(String(x.estado || '').toLowerCase());
     const ev = (_li.events || []).filter(x => ids.has(x.account_id)).slice(0, 8), q = (_li.queue || []).filter(x => ids.has(x.account_id)).slice(0, 8);
-    root.innerHTML = `<div class="snd-top"><p class="li-p" style="margin:0">Aquí conectas y gestionas lo que envía en nombre de este cliente. Las campañas eligen cuáles usar en «Configuración de la campaña → Remitentes».</p>
+    root.innerHTML = `<div class="snd-top"><p class="li-p" style="margin:0">Aquí conectas y gestionas lo que envía en nombre de este cliente. Las campañas eligen cuáles usar en «Configuración → Remitentes».</p>
         <button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.sndAddMenu(event)">+ Añadir remitente</button></div>
       <div class="cc-grp">Email</div>${d.email.length ? d.email.map(x => fila('✉', 'email', x.email, x.provider || '', okEm(x) ? 'Conectado' : (x.estado || '—'), okEm(x), `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.mbManageOpen(${id})">Editar</button>`)).join('') : '<div class="cc-empty">Sin buzón conectado.</div>'}
       <div class="cc-grp">WhatsApp</div>${d.whatsapp.length ? d.whatsapp.map(x => fila('✆', 'whatsapp', x.nombre || x.numero || 'Línea', x.numero || '', x.estado === 'conectado' ? 'Conectado' : (x.estado || '—'), x.estado === 'conectado', `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.wamOpen(${id})">Editar</button>`)).join('') : '<div class="cc-empty">Sin línea de WhatsApp conectada.</div>'}
@@ -25249,12 +25249,11 @@ const LeadManagerModule = (() => {
     await apiFetch(`${API}/li/accounts/${id}`, { method: 'DELETE' }); document.getElementById('li-modal')?.remove(); _li.acc = 0; _liLoad();
     showBanner('Cuenta eliminada', 'success');
   }
-  // ── Configuración de la campaña (como la de lemlist): automatización, tracking, remitentes, planificación, CRM y general ──
+  // ── Configuración (engranaje): secuencia, conexiones del cliente y campaña ──
   let _cc = null;
-  const _CC_SECC = [['canales', 'Canales y límites'], ['auto', 'Automatización'], ['tracking', 'Tracking'], ['rem', 'Remitentes'], ['plan', 'Planificaciones de envío y lanzamiento'], ['crm', 'Integración con CRM'], ['gen', 'General']];
   const _CC_SOON = '<span class="cc-soon">Próximamente</span>';
   const _ccGet = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), _cc.cfg);
-  function ccSet(path, v) { const ks = path.split('.'), last = ks.pop(); const o = ks.reduce((a, k) => a[k], _cc.cfg); o[last] = v; _cc.dirty = true; }
+  function ccSet(path, v) { const ks = path.split('.'), last = ks.pop(); const o = ks.reduce((a, k) => a[k], _cc.cfg); o[last] = v; }
   function ccSetRep(path, v) { ccSet(path, v); ccPaint(); }
   const _ccSw = (path, label, o = {}) => `<label class="cc-row${o.soon ? ' is-off' : ''}"><span class="cc-sw"><input type="checkbox"${_ccGet(path) ? ' checked' : ''}${o.soon || o.lock ? ' disabled' : ''} onchange="LeadManagerModule.ccSet('${path}', this.checked)"><i></i></span><span class="cc-row__t"><b>${label}</b>${o.desc ? `<small>${o.desc}</small>` : ''}</span>${o.soon ? _CC_SOON : ''}</label>`;
   const _ccSeg = (path, opts) => `<div class="cc-seg">${opts.map(([v, l]) => `<button type="button" class="${_ccGet(path) === v ? 'is-on' : ''}" onclick="LeadManagerModule.ccSetRep('${path}','${v}')">${l}</button>`).join('')}</div>`;
@@ -25289,21 +25288,13 @@ const LeadManagerModule = (() => {
         ${grp('LinkedIn', r.linkedin, x => _ccSenderRow('linkedin', x, x.nombre, x.slug ? 'linkedin.com/in/' + x.slug : 'sin identidad aún', x.estado === 'activa' ? (x.conectada ? 'Activa' : 'Extensión sin conexión') : ({ pausada: 'Pausada', restringida: 'Restringida', desconectada: 'Sin sesión' }[x.estado] || x.estado), x.estado === 'activa' && x.conectada))}
         <div class="cc-grp">SMS · Llamadas</div><div class="cc-row is-off"><span class="cc-row__t"><b>SMS y llamadas</b><small>Se podrán conectar como remitentes.</small></span>${_CC_SOON}</div></div>`;
   }
-  const _CC_ZONAS = ['America/Lima', 'America/Bogota', 'America/Mexico_City', 'America/Santiago', 'America/Argentina/Buenos_Aires', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/Madrid', 'Europe/Paris', 'Europe/Berlin', 'Europe/London', 'UTC'];
   function _ccPlan() {
-    const p = _cc.cfg.planificacion, g = _cc.global || {}, dn = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+    const p = _cc.cfg.planificacion;
     return `<div class="cc-card"><h4>Lanzamiento automático</h4>${_ccSw('planificacion.lanzamiento_auto', 'Activar el lanzamiento automático para esta campaña', { desc: 'En cuanto añadas un prospecto a una secuencia de esta campaña que todavía esté en borrador, se lanza sola — no hace falta pulsar «Lanzar secuencia» cada vez.' })}</div>
-      <div class="cc-card"><h4>La planificación de envío de la campaña</h4>
-        <div class="cc-lbl">Días de envío</div><div class="cc-days">${dn.map((d, i) => `<button type="button" class="${p.dias.includes(i + 1) ? 'is-on' : ''}" onclick="LeadManagerModule.ccDia(${i + 1})">${d}</button>`).join('')}</div>
-        <p class="cc-note" style="margin:0 0 14px">Cómo se envía cada canal (manual, automático o asistido) y sus límites: pestaña <a href="#" onclick="LeadManagerModule.ccTab('canales');return false">Canales y límites</a>.</p>
-        <div class="cc-two"><label><span class="cc-lbl">Enviar cada (minutos)</span><input class="form-input" type="number" min="1" max="240" value="${p.cada_min}" onchange="LeadManagerModule.ccSet('planificacion.cada_min', Number(this.value))"></label>
-          <label><span class="cc-lbl">Zona horaria</span><input class="form-input" list="cc-zonas" value="${esc(p.zona)}" placeholder="La de cada secuencia" onchange="LeadManagerModule.ccSetRep('planificacion.zona', this.value.trim())"><datalist id="cc-zonas">${_CC_ZONAS.map(z => `<option value="${z}">`).join('')}</datalist></label></div>
-        <p class="cc-note">Horario de envío: de <b>${g.window_start != null ? g.window_start : 9}:00</b> a <b>${g.window_end != null ? g.window_end : 18}:00</b>${g.send_weekends ? ' (incluye fines de semana)' : ''}. Ese horario es global para todo Nova y se cambia en Configuración de envío.</p></div>
       <div class="cc-card"><h4>Fecha de fin <small>(opcional)</small></h4><p class="cc-note">La campaña deja de enviar en esta fecha. Elige qué ocurre con los prospectos que siguen en la secuencia.</p>
         <div class="cc-two"><label><span class="cc-lbl">Fecha</span><input class="form-input" type="date" value="${esc(p.fecha_fin)}" onchange="LeadManagerModule.ccSet('planificacion.fecha_fin', this.value)"></label>
           <label><span class="cc-lbl">Con quien siga en la secuencia</span><select class="form-input" onchange="LeadManagerModule.ccSet('planificacion.al_finalizar', this.value)"><option value="terminar"${p.al_finalizar === 'terminar' ? ' selected' : ''}>Terminar su secuencia</option><option value="pausar"${p.al_finalizar === 'pausar' ? ' selected' : ''}>Pausarlo</option></select></label></div></div>
-      <div class="cc-card"><h4>Esperas entre pasos</h4>${_conteoHtml('cc-conteo', p.conteo_dias)}</div>
-      <div class="cc-card"><h4>Pausar durante las vacaciones</h4><p class="cc-note">Elige durante qué festivos se pausa la campaña. Se pausa y se reanuda automáticamente después de ellos.</p>${_festPickHtml('cc-fest', p.festivos, p.zona)}</div>`;
+      <p class="cc-note">Los días, la zona horaria, el intervalo y los festivos se eligen en cada secuencia: <a href="#" onclick="LeadManagerModule.ccTab('senv');return false">Envío y horario</a>.</p>`;
   }
   function _ccCrm() {
     return `<div class="cc-card"><h4>Integración con CRM</h4>${['HubSpot', 'Salesforce', 'Pipedrive'].map(n => `<div class="cc-row is-off"><span class="cc-row__t"><b>${n}</b><small>No conectado</small></span>${_CC_SOON}</div>`).join('')}<p class="cc-note">Elige el CRM que quieras usar con esta campaña. Nova todavía no tiene integraciones de CRM.</p></div>`;
@@ -25315,76 +25306,175 @@ const LeadManagerModule = (() => {
       <div class="cc-card"><h4>Cancelar suscripción del contacto</h4><p class="cc-note">Comportamiento cuando el contacto haga clic en el enlace de baja del email.</p>
         <label class="cc-rad"><input type="radio" name="cc-baja"${g.baja === 'email' ? ' checked' : ''} onchange="LeadManagerModule.ccSet('general.baja','email')"><span><b>Cancelar la suscripción del email del contacto</b><small>Deja de recibir email; LinkedIn/WhatsApp siguen.</small></span></label>
         <label class="cc-rad"><input type="radio" name="cc-baja"${g.baja === 'todo' ? ' checked' : ''} onchange="LeadManagerModule.ccSet('general.baja','todo')"><span><b>Cancelar la suscripción de todo el contacto</b><small>Incluye otros canales — no se le vuelve a contactar.</small></span></label>
-        ${_ccSw('general.enlace_baja', 'Añadir un enlace de baja a los emails de esta campaña', { desc: 'Se añade automáticamente debajo de la firma, en el idioma del contacto, en cada email que se envíe mientras esto esté activado.' })}</div>
-      <div class="cc-card"><h4>Eliminar campaña</h4><p class="cc-note">Esta acción elimina la campaña de forma permanente.</p><button class="btn btn--ghost btn--danger btn--sm" onclick="document.getElementById('cc-modal')?.remove();LeadManagerModule.confirmDeleteCampaign(${_cc.camp.id})">Eliminar campaña</button></div>`;
+        ${_ccSw('general.enlace_baja', 'Añadir un enlace de baja a los emails de esta campaña', { desc: 'Se añade automáticamente debajo de la firma, en el idioma del contacto, en cada email que se envíe mientras esto esté activado.' })}</div>`;
   }
   // ═══ Canales y límites: cómo se ejecuta cada canal de esta campaña, qué está conectado y cuánto puede hacer por día ═══
   const _EM_MODO = { manual: ['Manual', 'Nova no envía: lo haces tú.'], preaprobado: ['Con aprobación', 'Nova redacta y tú apruebas cada envío.'], auto: ['Automático', 'Nova envía sola, dentro de los límites.'], mixto: ['Mixto', 'Cada secuencia tiene el suyo.'] };
   const _LI_MODO = { manual: ['Manual', 'Los haces tú desde las tareas.'], asistido: ['Asistido (beta)', 'La extensión abre el perfil; tú pulsas Enviar. Solo pruebas.'], auto: ['Automático', 'La extensión los envía sola. Más riesgo para la cuenta.'], mixto: ['Mixto', 'Cada secuencia tiene el suyo.'] };
   function _ccCanales() {
-    const p = _cc.cfg.planificacion, r = _cc.rem, g = _cc.global || {}, cid = _cc.camp.outbound_client_id;
+    const p = _cc.cfg ? _cc.cfg.planificacion : null, r = _cc.rem, g = _cc.global || {}, cid = _ccCid();
     const chip = (t, ok) => `<span class="cc-chip ${ok ? 'ok' : 'warn'}">${esc(t)}</span>`;
     const okEm = x => ['ok', 'conectado', 'activo', 'verificado'].includes(String(x.estado || '').toLowerCase());
-    const sel = (path, cur, tabla, fn) => `<select class="form-input" onchange="LeadManagerModule.${fn}(this.value)">${Object.entries(tabla).filter(([k]) => k !== 'mixto' || cur === 'mixto').map(([k, v]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(v[0])}</option>`).join('')}</select>`;
+    const sel = (cur, tabla, fn) => `<select class="form-input" onchange="LeadManagerModule.${fn}(this.value)">${Object.entries(tabla).filter(([k]) => k !== 'mixto' || cur === 'mixto').map(([k, v]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(v[0])}</option>`).join('')}</select>`;
     const nota = (tabla, cur) => `<span class="cc-note" style="display:block;margin-top:6px">${esc((tabla[cur] || tabla.manual)[1])}</span>`;
     // ── Email
     const emRows = r.email.length ? r.email.map(x => {
       const lim = x.limite > 0 ? `${x.limite} por día` : x.calentamiento ? `calentamiento: hoy hasta ${x.cap_hoy}` : 'sin tope';
-      return `<div class="cn-row"><span class="cn-t"><b>${esc(x.email)}</b><small>Límite: ${esc(lim)} · Enviados hoy: ${x.enviados_hoy}${x.cap_hoy ? ' de ' + x.cap_hoy : ''}</small></span>${chip(okEm(x) ? 'Conectado' : (x.estado || '—'), okEm(x))}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.mbHealthOpen(${x.id})">Límites</button></div>`;
+      const det = p ? `Límite: ${lim} · Enviados hoy: ${x.enviados_hoy}${x.cap_hoy ? ' de ' + x.cap_hoy : ''}` : (x.provider || 'Buzón del cliente');
+      return `<div class="cn-row"><span class="cn-t"><b>${esc(x.email)}</b><small>${esc(det)}</small></span>${chip(okEm(x) ? 'Conectado' : (x.estado || '—'), okEm(x))}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.mbHealthOpen(${x.id})">Límites</button></div>`;
     }).join('') : `<div class="cn-row"><span class="cn-t"><b>Sin buzón conectado</b><small>Sin buzón, Nova no puede enviar emails.</small></span><button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.ccGoConnect('email',${cid})">Conectar buzón</button></div>`;
-    const dn = _ccDiasTxt(_ccMaskDe(p.dias));
+    // cómo envía la secuencia elegida: se cambia en un solo sitio, «Envío y horario»
+    const envio = $('seq-mode') ? `<div class="cn-sum"><span class="cn-t"><small>Esta secuencia envía</small><b>${esc((_EM_MODO[$('seq-mode').value] || _EM_MODO.manual)[0])}</b><small>Cada ${esc($('seq-interval').value)} min · ${esc(_ccDiasTxt(_sanSendDays($('seq-senddays').value)))} · de ${g.window_start != null ? g.window_start : 9}:00 a ${g.window_end != null ? g.window_end : 18}:00</small></span><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.ccTab('senv')">Cambiar</button></div>` : '';
     // ── LinkedIn
     const liRows = r.linkedin.length ? r.linkedin.map(x => {
       const t = x.topes || {}, est = x.estado === 'activa' ? (x.conectada ? 'Activa' : 'Extensión sin conexión') : ({ pausada: 'Pausada', restringida: 'Restringida', desconectada: 'Sin sesión' }[x.estado] || x.estado);
       return `<div class="cn-row"><span class="cn-t"><b>${esc(x.nombre)}</b><small>${t.inv}/día invitaciones (${t.inv_sem}/semana) · ${t.msg} mensajes · ${t.vis} visitas · ${t.inmail} InMail · máx. ${t.total}/día${x.calentamiento ? ' · calentamiento' : ''} · Hoy: ${x.hechas_hoy}</small></span>${chip(est, x.estado === 'activa' && x.conectada)}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.liEdit(${x.id})">Límites</button></div>`;
     }).join('') : `<div class="cn-row"><span class="cn-t"><b>Sin cuenta de LinkedIn</b><small>Conéctala para detectar aceptaciones y respuestas.</small></span><button type="button" class="btn btn--primary btn--sm" onclick="LeadManagerModule.ccGoConnect('linkedin',${cid})">Conectar cuenta</button></div>`;
+    const liCard = !p ? `<div class="cc-card"><div class="cn-hd"><h4>LinkedIn</h4></div><p class="cc-note">La cuenta y el modo de LinkedIn se eligen por campaña: asigna una en Secuencia → General.</p></div>`
+      : `<div class="cc-card"><div class="cn-hd"><h4>LinkedIn</h4>${r.linkedin.length ? chip(r.linkedin.length + (r.linkedin.length > 1 ? ' cuentas' : ' cuenta'), r.linkedin.some(x => x.estado === 'activa' && x.conectada)) : chip('Sin conectar', false)}</div>
+        ${liRows}
+        <div class="cc-field" style="margin-top:12px"><span class="cc-lbl">¿Cómo se ejecutan los pasos? <em class="cc-scope cc-scope--cmp">Toda la campaña</em></span>${sel(p.li_modo, _LI_MODO, 'ccLiModo')}${nota(_LI_MODO, p.li_modo)}</div>
+        <div style="margin-top:10px">${_ccSw('planificacion.li_detectar', 'Detectar aceptaciones y respuestas', { desc: r.linkedin.some(x => x.estado === 'activa' && x.conectada) ? 'La extensión lo revisa sola, también en Manual.' : '<span style="color:#B45309">Ahora no detecta: activa la cuenta y abre la extensión.</span>' })}</div>
+        <label style="display:block;margin-top:12px"><span class="cc-lbl">Tipo de cuenta de LinkedIn</span><select class="form-input" onchange="LeadManagerModule.ccSetRep('planificacion.li_plan', this.value)"><option value="gratis"${p.li_plan !== 'premium' ? ' selected' : ''}>Gratuita (sin InMail)</option><option value="premium"${p.li_plan === 'premium' ? ' selected' : ''}>Premium / Sales Navigator (con InMail)</option></select><span class="cc-note" style="display:block;margin-top:6px">Sin suscripción o sin créditos, los InMail pasan a tarea manual.</span></label></div>`;
     // ── WhatsApp
     const waRows = r.whatsapp.length ? r.whatsapp.map(x => `<div class="cn-row"><span class="cn-t"><b>${esc(x.nombre || x.numero || 'Línea')}</b><small>${esc(x.numero || '')} · Cola con ritmo y tope diario propios</small></span>${chip(x.estado === 'conectado' ? 'Conectado' : (x.estado || '—'), x.estado === 'conectado')}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.ccGoConnect('whatsapp',${cid})">Editar</button></div>`).join('') : `<div class="cn-row"><span class="cn-t"><b>Sin línea de WhatsApp</b><small>Opcional.</small></span><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.ccGoConnect('whatsapp',${cid})">Conectar</button></div>`;
     return `<div class="cc-card"><div class="cn-hd"><h4>Email</h4>${r.email.length ? chip(r.email.length + (r.email.length > 1 ? ' buzones' : ' buzón'), r.email.some(okEm)) : chip('Sin conectar', false)}</div>
-        ${emRows}
-        <div class="cc-field" style="margin-top:12px"><span class="cc-lbl">¿Cómo se envían los emails?</span>${sel('email_modo', p.email_modo, _EM_MODO, 'ccEmailModo')}${nota(_EM_MODO, p.email_modo)}</div>
-        <p class="cc-note" style="margin-top:10px">Envía cada <b>${p.cada_min} min</b> · días ${esc(dn)} · de <b>${g.window_start != null ? g.window_start : 9}:00</b> a <b>${g.window_end != null ? g.window_end : 18}:00</b>. <a href="#" onclick="LeadManagerModule.ccTab('plan');return false">Cambiar horario</a></p></div>
-      <div class="cc-card"><div class="cn-hd"><h4>LinkedIn</h4>${r.linkedin.length ? chip(r.linkedin.length + (r.linkedin.length > 1 ? ' cuentas' : ' cuenta'), r.linkedin.some(x => x.estado === 'activa' && x.conectada)) : chip('Sin conectar', false)}</div>
-        ${liRows}
-        <div class="cc-field" style="margin-top:12px"><span class="cc-lbl">¿Cómo se ejecutan los pasos?</span>${sel('li_modo', p.li_modo, _LI_MODO, 'ccLiModo')}${nota(_LI_MODO, p.li_modo)}</div>
-        <div style="margin-top:10px">${_ccSw('planificacion.li_detectar', 'Detectar aceptaciones y respuestas', { desc: r.linkedin.some(x => x.estado === 'activa' && x.conectada) ? 'La extensión lo revisa sola, también en Manual.' : '<span style="color:#B45309">Ahora no detecta: activa la cuenta y abre la extensión.</span>' })}</div>
-        <label style="display:block;margin-top:12px"><span class="cc-lbl">Cuenta de LinkedIn de esta campaña</span><select class="form-input" onchange="LeadManagerModule.ccSetRep('planificacion.li_plan', this.value)"><option value="gratis"${p.li_plan !== 'premium' ? ' selected' : ''}>Gratuita (sin InMail)</option><option value="premium"${p.li_plan === 'premium' ? ' selected' : ''}>Premium / Sales Navigator (con InMail)</option></select><span class="cc-note" style="display:block;margin-top:6px">Sin suscripción o sin créditos, los InMail pasan a tarea manual.</span></label></div>
+        ${emRows}${envio}</div>
+      ${liCard}
       <div class="cc-card"><div class="cn-hd"><h4>WhatsApp</h4>${r.whatsapp.length ? chip(r.whatsapp.length + (r.whatsapp.length > 1 ? ' líneas' : ' línea'), r.whatsapp.some(x => x.estado === 'conectado')) : chip('Sin conectar', false)}</div>${waRows}</div>`;
   }
-  async function ccEmailModo(v) {
-    if (v === 'auto' && !(await novaConfirm({ title: 'Envío automático', message: 'Nova enviará los emails sola, dentro de los límites del buzón y del horario. ¿Activarlo para esta campaña?', ok: 'Activar' }))) { ccPaint(); return; }
-    _cc.cfg.planificacion.email_modo = v; _cc.emailTocado = true; _cc.dirty = true; ccPaint();
+  function ccLiModo(v) { _cc.cfg.planificacion.li_modo = v; ccPaint(); }
+  // Una sola ventana, la del engranaje: lo de la secuencia, las conexiones del cliente y lo de la campaña
+  const _CC_NAV = [
+    ['seq', 'Secuencia', [['sgen', 'General'], ['senv', 'Envío y horario'], ['sritmo', 'Ritmo y límites'], ['sest', 'Estrategia']]],
+    ['cli', 'Conexiones del cliente', [['canales', 'Canales y límites'], ['rem', 'Remitentes']]],
+    ['cmp', 'Campaña', [['cdata', 'Datos de campaña'], ['auto', 'Automatización'], ['tracking', 'Tracking'], ['plan', 'Lanzamiento y fin'], ['crm', 'Integración con CRM'], ['gen', 'Etiquetas y baja']]],
+  ];
+  // Formularios: se pintan una sola vez para no perder lo escrito al cambiar de apartado
+  const _CC_FIJAS = ['sgen', 'senv', 'sritmo', 'sest', 'cdata'];
+  const _ccAmbito = t => (['sgen', 'senv', 'sritmo', 'sest'].includes(t) ? ['seq', 'Solo esta secuencia'] : t === 'canales' ? ['cli', 'Conexiones del cliente'] : ['cmp', 'Toda la campaña']);
+  const _ccSeqRec = () => (_cc && _cc.seqId ? _sequences.find(x => x.id === _cc.seqId) || null : null);
+  const _ccCid = () => (!_cc ? 0 : _cc.camp ? _cc.camp.outbound_client_id : (_ccSeqRec() || {}).outbound_client_id || 0);
+  const _ccSeqState = () => ($('seq-nombre') ? JSON.stringify({ ..._seqBody(), nombre: $('seq-nombre').value }) : '');
+  const _ccCmpState = () => ($('cmp-nombre') ? JSON.stringify({ ..._cmpBody(), nombre: $('cmp-nombre').value }) : '');
+  const _ccCfgState = () => (_cc && _cc.cfg ? JSON.stringify({ c: _cc.cfg, r: _cc.rem }) : '');
+  const _ccSeqDirty = () => !!_cc && _ccSeqState() !== _cc.snapSeq;
+  const _ccCmpDirty = () => !!_cc && _ccCmpState() !== _cc.snapCmp;
+  const _ccCfgDirty = () => !!_cc && _ccCfgState() !== _cc.snapCfg;
+  const _ccDirty = () => _ccSeqDirty() || _ccCmpDirty() || _ccCfgDirty();
+  function _ccDrop() { document.getElementById('cc-modal')?.remove(); document.getElementById('cc-confirm')?.remove(); _cc = null; }
+  function openCampaignConfig(id, tab, seqId) { return _ccOpen(id, seqId || null, tab); }
+  function openSeqConfig(seqId, tab) {
+    const s = _sequences.find(x => x.id === seqId); if (!s) return;
+    return _ccOpen(s.campaign_id || null, seqId, tab || 'sgen');
   }
-  function ccLiModo(v) { _cc.cfg.planificacion.li_modo = v; _cc.dirty = true; ccPaint(); }
-  function ccPaint() {
-    const r = document.getElementById('cc-body'); if (!r || !_cc) return;
-    r.innerHTML = { canales: _ccCanales, auto: _ccAuto, tracking: _ccTracking, rem: _ccRem, plan: _ccPlan, crm: _ccCrm, gen: _ccGen }[_cc.tab]();
-    document.querySelectorAll('#cc-modal .cc-nav button').forEach(b => b.classList.toggle('is-on', b.dataset.t === _cc.tab));
-  }
-  function ccTab(t) { _cc.tab = t; ccPaint(); }
-  async function openCampaignConfig(id, tab) {
-    document.getElementById('cc-modal')?.remove();
+  async function _ccOpen(campId, seqId, tab) {
+    _ccDrop();
     const m = document.createElement('div'); m.id = 'cc-modal'; m.className = 'fin-pi-backdrop';
     m.onclick = e => { if (e.target === m) ccClose(); };
     m.innerHTML = '<div class="fin-pi-box cc-box"><div class="ctp-empty" style="padding:60px">Cargando…</div></div>'; document.body.appendChild(m);
-    let d; try { const r = await apiFetch(`${API}/campaigns/${id}/config`); d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error'); } catch (e) { m.remove(); return showBanner('No se pudo cargar la configuración: ' + e.message, 'error'); }
-    _cc = { id, camp: d.campana, cfg: d.config, rem: d.remitentes, global: d.global, seqs: d.secuencias, tab: tab || 'canales', dirty: false, emailTocado: false, orig: JSON.stringify({ a: d.config.automatizacion, r: d.remitentes }) };
-    m.querySelector('.cc-box').innerHTML = `<div class="cc-side"><h3>Configuración de la campaña</h3><div class="cc-sub">${esc(d.campana.nombre)}</div><div class="cc-nav">${_CC_SECC.map(([k, l]) => `<button type="button" data-t="${k}" onclick="LeadManagerModule.ccTab('${k}')">${l}</button>`).join('')}</div></div>
-      <div class="cc-main"><button class="fin-pi-x" onclick="LeadManagerModule.ccClose()">✕</button><div class="cc-scroll" id="cc-body"></div>
-        <div class="cc-ft"><span class="cc-note" id="cc-msg">Los cambios afectan a toda la campaña y a sus ${_cc.seqs.length} secuencia(s).</span><div><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.ccClose()">Cancelar</button> <button class="btn btn--primary btn--sm" id="cc-save" onclick="LeadManagerModule.ccSave()">Guardar</button></div></div></div>`;
+    const s0 = seqId ? _sequences.find(x => x.id === seqId) : null;
+    let d = null, rem = { email: [], whatsapp: [], linkedin: [] };
+    try {
+      if (campId) {
+        const r = await apiFetch(`${API}/campaigns/${campId}/config`); d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+      } else if (s0 && s0.outbound_client_id) {
+        const r = await apiFetch(`${API}/outbound-clients/${s0.outbound_client_id}/senders`); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Error');
+        rem = { email: j.email || [], whatsapp: j.whatsapp || [], linkedin: [] };
+      }
+    } catch (e) { m.remove(); return showBanner('No se pudo cargar la configuración: ' + e.message, 'error'); }
+    // cerrada mientras cargaba, o reemplazada por otra apertura
+    if (!document.body.contains(m)) return;
+    const seqs = d ? d.secuencias : [];
+    const sid = s0 ? s0.id : (seqs.find(q => _sequences.some(x => x.id === q.id)) || {}).id || null;
+    // el modo de LinkedIn que se muestra es el que de verdad tienen las secuencias
+    if (d && seqs.length && d.modo_li_real) d.config.planificacion.li_modo = d.modo_li_real;
+    let t = tab || (seqId ? 'sgen' : 'cdata'); const aFestivos = t === 'fest'; if (aFestivos) t = 'senv';
+    if (!d && !['sgen', 'senv', 'sritmo', 'sest', 'canales'].includes(t)) t = 'sgen';
+    if (!sid && _ccAmbito(t)[0] === 'seq') t = 'cdata';
+    _cc = { id: campId || null, camp: d ? d.campana : null, cfg: d ? d.config : null, rem: d ? d.remitentes : rem, global: (d && d.global) || {}, seqs, seqId: sid, tab: t, snapSeq: '', snapCmp: '', snapCfg: '' };
+    m.querySelector('.cc-box').innerHTML = `<div class="cc-side"><h3>Configuración</h3><div class="cc-nav" id="cc-navs"></div></div>
+      <div class="cc-main"><button class="fin-pi-x" onclick="LeadManagerModule.ccClose()">✕</button><div class="cc-scroll" id="cc-body"><div class="cc-ph" id="cc-ph"></div><div id="cc-fseq"></div><div id="cc-fcmp"></div><div id="cc-dyn"></div></div>
+        <div class="cc-ft"><span class="cc-note" id="cc-msg"></span><div class="cc-ft__b"><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.ccClose()">Cancelar</button> <button class="btn btn--primary btn--sm" id="cc-save" onclick="LeadManagerModule.ccSave()">Guardar</button></div></div></div>`;
+    _ccFormCmp(); _ccFormSeq();
+    _cc.snapCfg = _ccCfgState();
     ccPaint();
+    if (aFestivos) setTimeout(() => $('seq-fest-wrap')?.closest('.cc-card')?.scrollIntoView({ block: 'start' }), 60);
   }
+  function _ccNavHtml() {
+    const s = _ccSeqRec(), n = _cc.seqs.length;
+    return _CC_NAV.map(([g, titulo, items]) => {
+      let its = items, sub = '', nada = '';
+      if (g === 'seq') {
+        const lista = _cc.seqs.filter(q => _sequences.some(x => x.id === q.id));
+        if (!s) { its = []; nada = 'Esta campaña aún no tiene secuencias.'; }
+        else sub = lista.length > 1 ? `<select class="form-input cc-seqsel" title="Elige qué secuencia configuras" onchange="LeadManagerModule.ccSeqPick(Number(this.value))">${lista.map(q => `<option value="${q.id}"${q.id === s.id ? ' selected' : ''}>${esc(q.nombre)}</option>`).join('')}</select>` : `<small class="cc-navs" title="${esc(s.nombre)}">${esc(s.nombre)}</small>`;
+      } else if (g === 'cli') {
+        const cli = _clientName(_ccCid()) || '';
+        sub = cli ? `<small class="cc-navs" title="${esc(cli)}">${esc(cli)}</small>` : '';
+        if (!_cc.camp) its = [['canales', 'Canales y límites']];
+      } else if (!_cc.camp) { its = []; nada = 'Sin campaña. Se asigna en Secuencia → General.'; }
+      else sub = `<small class="cc-navs" title="${esc(_cc.camp.nombre)}">${esc(_cc.camp.nombre)} · ${n} secuencia${n === 1 ? '' : 's'}</small>`;
+      return `<div class="cc-navg"><div class="cc-navh">${titulo}</div>${sub}${its.map(([k, l]) => `<button type="button" data-t="${k}" onclick="LeadManagerModule.ccTab('${k}')">${l}</button>`).join('')}${nada ? `<p class="cc-navn">${nada}</p>` : ''}</div>`;
+    }).join('');
+  }
+  const _ccPane = (k, html) => `<div class="cc-pane" data-p="${k}" hidden>${html}</div>`;
+  const _ccCard = (titulo, inner) => `<div class="cc-card">${titulo ? `<h4>${titulo}</h4>` : ''}<div class="cc-grid">${inner}</div></div>`;
+  function _ccFormSeq() {
+    const host = $('cc-fseq'), s = _ccSeqRec(); if (!host) return;
+    if (!s) { host.innerHTML = ''; _cc.snapSeq = ''; return; }
+    const f = _seqF(s, s.outbound_client_id), g = _cc.global || {};
+    const horario = `<p class="cc-note fin-pi-full" style="margin:0">Horario de envío: de <b>${g.window_start != null ? g.window_start : 9}:00</b> a <b>${g.window_end != null ? g.window_end : 18}:00</b>${g.send_weekends ? ' (incluye fines de semana)' : ''}. Es global para todo Nova y se cambia en Configuración de envío.</p>`;
+    const otras = _cc.seqs.length > 1 ? `<p class="cc-note cc-tip">Si cambias el envío o el horario, al guardar Nova te pregunta si lo copias a las otras secuencias de la campaña.</p>` : '';
+    const borrar = `<div class="cc-card cc-card--row"><span class="cc-row__t"><b>Eliminar secuencia</b><small>Borra la secuencia y sus pasos de forma permanente.</small></span><button type="button" class="btn btn--ghost btn--danger btn--sm" onclick="LeadManagerModule.confirmDeleteSequence(${s.id})">Eliminar</button></div>`;
+    host.innerHTML = _ccPane('sgen', _ccCard('', f.nm + f.cliente + f.campana + f.estado + f.pref) + borrar)
+      + _ccPane('senv', otras + _ccCard('Cómo salen los emails', f.modo + f.intervalo + horario) + _ccCard('Cuándo', f.tz + f.inicio + f.dias) + _ccCard('', f.conteo + f.fest))
+      + _ccPane('sritmo', _ccCard('Arranque y límites', f.drip + f.dlim) + _ccCard('Reglas', f.rot + f.rotpaso + f.nurture))
+      + _ccPane('sest', _ccCard('', f.objetivo + f.mercado + f.icp + f.target + f.notas));
+    _seqFormInit(s.id);
+    // la foto para saber si hubo cambios se toma ya, y otra vez cuando llega el prefijo del nombre
+    _cc.snapSeq = _ccSeqState();
+  }
+  function _ccFormCmp() {
+    const host = $('cc-fcmp'); if (!host) return;
+    const c = _cc.camp ? _campaigns.find(x => x.id === _cc.id) : null;
+    if (!c) { host.innerHTML = _cc.camp ? _ccPane('cdata', '<div class="cc-card"><p class="cc-note">No se pudieron cargar los datos de esta campaña.</p></div>') : ''; _cc.snapCmp = ''; return; }
+    const pie = `<div class="cc-card cc-card--row"><span class="cc-row__t"><b>Informe de la campaña</b><small>Descárgalo en PDF.</small></span><button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmpReportOpen(${c.id})">${_ico('down')} Informe PDF</button></div>
+      <div class="cc-card cc-card--row"><span class="cc-row__t"><b>Eliminar campaña</b><small>La elimina de forma permanente. Los leads no se borran.</small></span><button type="button" class="btn btn--ghost btn--danger btn--sm" onclick="LeadManagerModule.confirmDeleteCampaign(${c.id})">Eliminar</button></div>`;
+    host.innerHTML = _ccPane('cdata', _ccCard('', _cmpFieldsHtml(c, c.outbound_client_id)) + pie);
+    _cmpFormInit(c.id);
+    _cc.snapCmp = _ccCmpState();
+  }
+  async function ccSeqPick(id) {
+    if (_ccSeqDirty() && !(await novaConfirm({ title: 'Cambios sin guardar', message: 'La secuencia actual tiene cambios sin guardar. ¿Cambiar de secuencia y descartarlos?', ok: 'Descartar y cambiar', tone: 'danger' }))) { ccPaint(); return; }
+    _cc.seqId = id; _ccFormSeq();
+    ccTab(_ccAmbito(_cc.tab)[0] === 'seq' || _cc.tab === 'canales' ? _cc.tab : 'sgen');
+  }
+  function ccPaint() {
+    const dyn = $('cc-dyn'); if (!dyn || !_cc) return;
+    const fija = _CC_FIJAS.includes(_cc.tab);
+    document.querySelectorAll('#cc-modal .cc-pane').forEach(p => { p.hidden = p.dataset.p !== _cc.tab; });
+    dyn.innerHTML = fija ? '' : { canales: _ccCanales, auto: _ccAuto, tracking: _ccTracking, rem: _ccRem, plan: _ccPlan, crm: _ccCrm, gen: _ccGen }[_cc.tab]();
+    $('cc-navs').innerHTML = _ccNavHtml();
+    document.querySelectorAll('#cc-modal .cc-nav button').forEach(b => b.classList.toggle('is-on', b.dataset.t === _cc.tab));
+    const [ambito, etiqueta] = _ccAmbito(_cc.tab);
+    const titulo = [].concat(..._CC_NAV.map(x => x[2])).find(x => x[0] === _cc.tab)[1];
+    $('cc-ph').innerHTML = `<h3>${titulo}</h3><span class="cc-scope cc-scope--${ambito}">${etiqueta}</span>`;
+    const s = _ccSeqRec(), msg = $('cc-msg'); msg.style.color = '';
+    msg.textContent = ambito === 'seq' ? 'Estos cambios son solo de esta secuencia.' : ambito === 'cli' ? 'Las cuentas conectadas pertenecen al cliente.' : `Se aplica a la campaña y a ${_cc.seqs.length === 1 ? 'su secuencia' : 'sus ' + _cc.seqs.length + ' secuencias'}.`;
+    msg.title = s ? s.nombre : '';
+  }
+  function ccTab(t) { if (!_cc) return; _cc.tab = t; ccPaint(); const b = $('cc-body'); if (b) b.scrollTop = 0; }
   async function ccClose() {
-    if (_cc && _cc.dirty && !(await novaConfirm({ title: 'Cambios sin guardar', message: 'Tienes cambios sin guardar. ¿Cerrar de todas formas?', ok: 'Cerrar sin guardar', tone: 'danger' }))) return;
-    document.getElementById('cc-modal')?.remove(); _cc = null;
+    if (_ccDirty() && !(await novaConfirm({ title: 'Cambios sin guardar', message: 'Tienes cambios sin guardar. ¿Cerrar de todas formas?', ok: 'Cerrar sin guardar', tone: 'danger' }))) return;
+    _ccDrop();
   }
-  function ccDia(n) { const a = _cc.cfg.planificacion.dias, i = a.indexOf(n); if (i >= 0) { if (a.length > 1) a.splice(i, 1); } else a.push(n); a.sort(); _cc.dirty = true; ccPaint(); }
-  function ccTagAdd(v) { v = String(v || '').trim(); if (!v) return; const a = _cc.cfg.general.etiquetas; if (!a.includes(v) && a.length < 12) a.push(v); _cc.dirty = true; ccPaint(); }
-  function ccTagDel(i) { _cc.cfg.general.etiquetas.splice(i, 1); _cc.dirty = true; ccPaint(); }
-  function ccSender(tipo, id, on) { const x = (_cc.rem[tipo] || []).find(y => y.id === id); if (x) { x.activo = on; _cc.dirty = true; } }
+  function ccTagAdd(v) { v = String(v || '').trim(); if (!v) return; const a = _cc.cfg.general.etiquetas; if (!a.includes(v) && a.length < 12) a.push(v); ccPaint(); }
+  function ccTagDel(i) { _cc.cfg.general.etiquetas.splice(i, 1); ccPaint(); }
+  function ccSender(tipo, id, on) { const x = (_cc.rem[tipo] || []).find(y => y.id === id); if (x) x.activo = on; }
   function ccAddMenu(ev) {
     ev.stopPropagation(); document.querySelectorAll('.cp-mark-menu').forEach(m => m.remove());
-    const cid = _cc.camp.outbound_client_id, go2 = js => `document.querySelectorAll('.cp-mark-menu').forEach(m=>m.remove());LeadManagerModule.ccGoConnect('${js}',${cid})`;
+    const cid = _ccCid(), go2 = js => `document.querySelectorAll('.cp-mark-menu').forEach(m=>m.remove());LeadManagerModule.ccGoConnect('${js}',${cid})`;
     const menu = document.createElement('div'); menu.className = 'cp-mark-menu'; menu.style.minWidth = '210px'; menu.style.zIndex = '10050';
     menu.innerHTML = `<div class="cp-mark-menu__list"><button class="cp-mark-menu__b" onclick="${go2('email')}">✉ Email (conectar buzón)</button><button class="cp-mark-menu__b" onclick="${go2('whatsapp')}">✆ WhatsApp</button><button class="cp-mark-menu__b" onclick="${go2('linkedin')}">in LinkedIn</button><button class="cp-mark-menu__b" disabled style="opacity:.55;cursor:default">SMS ${_CC_SOON}</button><button class="cp-mark-menu__b" disabled style="opacity:.55;cursor:default">Llamadas ${_CC_SOON}</button></div>`;
     document.body.appendChild(menu);
@@ -25392,69 +25482,88 @@ const LeadManagerModule = (() => {
     setTimeout(() => document.addEventListener('click', function f(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', f); } }), 0);
   }
   async function ccGoConnect(tipo, clientId) {
-    if (_cc && _cc.dirty) { const r = await novaConfirm({ title: 'Guardar antes de salir', message: 'Para conectar un remitente hay que salir de esta pantalla. ¿Guardo los cambios primero?', ok: 'Guardar y continuar', cancel: 'Descartar' }); if (r) { await ccSave(true); if (document.getElementById('cc-confirm')) return; } }
-    document.getElementById('cc-modal')?.remove(); _cc = null;
+    if (_ccDirty() && (await novaConfirm({ title: 'Guardar antes de salir', message: 'Para conectar un remitente hay que salir de esta pantalla. ¿Guardo los cambios primero?', ok: 'Guardar y continuar', cancel: 'Descartar' }))) { if (!(await ccSave(true))) return; }
+    _ccDrop();
     if (tipo === 'email') mbManageOpen(clientId); else if (tipo === 'whatsapp') wamOpen(clientId); else liConnectFor(clientId);
   }
-  // Qué cambiaría en cada secuencia de la campaña con la configuración nueva
   const _ccMaskDe = dias => [1, 2, 3, 4, 5, 6, 7].map(d => (dias.includes(d) ? '1' : '0')).join('');
   const _ccDiasTxt = m => { const dn = ['L', 'M', 'X', 'J', 'V', 'S', 'D']; return dn.filter((_, i) => String(m || '1111100')[i] === '1').join('·') || '—'; };
-  function _ccCambios() {
-    const p = _cc.cfg.planificacion, t = _cc.cfg.tracking, g = _cc.global || {}, mk = _ccMaskDe(p.dias);
-    return (_cc.seqs || []).map(q => {
-      const c = [];
-      if (String(q.send_days || '1111100') !== mk) c.push(`Días de envío: ${_ccDiasTxt(q.send_days)} → ${_ccDiasTxt(mk)}`);
-      if ((q.send_interval_min || 5) !== p.cada_min) c.push(`Entre envíos: ${q.send_interval_min || 5} min → ${p.cada_min} min`);
-      if (p.zona && p.zona !== q.timezone) c.push(`Zona horaria: ${q.timezone || '—'} → ${p.zona}`);
-      { const e0 = ['auto', 'preaprobado'].includes(q.send_mode) ? q.send_mode : 'manual'; if (_cc.emailTocado && p.email_modo !== 'mixto' && e0 !== p.email_modo) c.push(`Envío de email: ${_EM_MODO[e0][0]} → ${_EM_MODO[p.email_modo][0]}`); }
-      { const l0 = q.linkedin_auto ? (q.li_modo === 'auto' ? 'auto' : 'asistido') : 'manual'; if (p.li_modo !== 'mixto' && l0 !== p.li_modo) c.push(`LinkedIn: ${_LI_MODO[l0][0]} → ${_LI_MODO[p.li_modo][0]}`); }
-      const ao = q.track_opens != null ? q.track_opens : g.track_opens !== false, ac = q.track_clicks != null ? q.track_clicks : g.track_clicks !== false;
-      if (ao !== t.aperturas) c.push(`Aperturas: ${ao ? 'sí' : 'no'} → ${t.aperturas ? 'sí' : 'no'}`);
-      if (ac !== t.clics) c.push(`Clics: ${ac ? 'sí' : 'no'} → ${t.clics ? 'sí' : 'no'}`);
-      return { q, cambios: c };
-    });
-  }
   const _CC_MODO = { manual: ['Manual', '#64748B'], auto: ['Automática', '#00804C'], preaprobado: ['Con tu aprobación', '#1E5FA8'] };
   const _CC_SEQ_EST = { activa: 'Activa', pausada: 'Pausada', draft: 'Borrador', completada: 'Completada', archivada: 'Archivada' };
+  // Ajustes de envío y horario que se pueden copiar de una secuencia a sus hermanas
+  const _CC_COPIA = {
+    send_mode: v => 'Envío de email: ' + (_EM_MODO[v] || _EM_MODO.manual)[0],
+    send_interval_min: v => 'Entre envíos: ' + v + ' min',
+    send_days: v => 'Días de envío: ' + _ccDiasTxt(v),
+    timezone: v => 'Zona horaria: ' + v,
+    festivos: v => 'Festivos: ' + (v === 'auto' ? 'automático según cada empresa' : v === 'no' ? 'no pausar' : v),
+    conteo_dias: v => 'Esperas entre pasos: ' + (v === 'naturales' ? 'días naturales' : 'días de envío'),
+  };
+  // Pregunta a qué otras secuencias copiar lo cambiado. null = volver sin guardar; [] = solo esta.
+  function _ccPedirCopia(otras, campos) {
+    return new Promise(res => {
+      document.getElementById('cc-confirm')?.remove();
+      const m = document.createElement('div'); m.id = 'cc-confirm'; m.className = 'fin-pi-backdrop'; m.style.zIndex = '10060';
+      const fila = q => { const md = _CC_MODO[q.send_mode] || _CC_MODO.manual; return `<label class="ccf-row"><input type="checkbox" class="ccf-ck" value="${q.id}"><span class="ccf-t"><b>${esc(q.nombre)}</b><span class="ccf-m"><i style="color:${md[1]}">${md[0]}</i> · ${_CC_SEQ_EST[q.estado] || esc(q.estado)}${q.activos ? ` · ${q.activos} persona(s) en curso` : ''}</span></span></label>`; };
+      m.innerHTML = `<div class="fin-pi-box ccf-box"><div class="fin-pi-box__hd"><h3>¿Copiar a otras secuencias?</h3></div>
+        <div class="fin-pi-form" style="display:block"><p class="cc-note" style="margin:0 0 6px">Cambiaste:</p><div class="ccf-chg">${Object.entries(campos).map(([k, v]) => `<span class="ccf-c">${esc(_CC_COPIA[k](v))}</span>`).join('')}</div>
+          <p class="cc-note" style="margin:10px 0">Marca las que también deban llevarlo. Si no marcas ninguna, queda solo en esta.</p><div class="ccf-list">${otras.map(fila).join('')}</div></div>
+        <div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--ghost btn--sm" id="ccf-no">Volver</button><button class="btn btn--primary btn--sm" id="ccf-ok">Guardar</button></div></div></div>`;
+      document.body.appendChild(m);
+      const fin = v => { m.remove(); res(v); };
+      m.querySelector('#ccf-no').onclick = () => fin(null);
+      m.querySelector('#ccf-ok').onclick = () => fin([...m.querySelectorAll('.ccf-ck:checked')].map(x => Number(x.value)));
+    });
+  }
+  // Guarda solo lo que cambió: secuencia, datos de la campaña y configuración de la campaña. Devuelve true si quedó guardado.
   async function ccSave(silent) {
-    // Verificación en dos pasos: solo si la campaña tiene MÁS de una secuencia y el cambio toca a alguna. Con una sola secuencia (la primera) se guarda directo.
-    const lista = _ccCambios(), n = (_cc.seqs || []).length;
-    const autoCambio = JSON.stringify({ a: _cc.cfg.automatizacion, r: _cc.rem }) !== _cc.orig;
-    const tocadas = lista.filter(x => x.cambios.length);
-    if (n > 1 && (tocadas.length || autoCambio)) return _ccConfirmar(lista, autoCambio, silent);
-    return _ccGuardar(silent, null);
-  }
-  function _ccConfirmar(lista, autoCambio, silent) {
-    document.getElementById('cc-confirm')?.remove();
-    const m = document.createElement('div'); m.id = 'cc-confirm'; m.className = 'fin-pi-backdrop'; m.style.zIndex = '10060';
-    const fila = x => {
-      const md = _CC_MODO[x.q.send_mode] || _CC_MODO.manual, hay = x.cambios.length > 0;
-      return `<label class="ccf-row${hay ? '' : ' is-off'}"><input type="checkbox" class="ccf-ck" value="${x.q.id}"${hay ? ' checked' : ' disabled'}><span class="ccf-t"><b>${esc(x.q.nombre)}</b>
-        <span class="ccf-m"><i style="color:${md[1]}">${md[0]}</i> · ${_CC_SEQ_EST[x.q.estado] || esc(x.q.estado)}${x.q.activos ? ` · ${x.q.activos} persona(s) en curso` : ''}</span>
-        ${hay ? x.cambios.map(c => `<span class="ccf-c">${esc(c)}</span>`).join('') : '<span class="ccf-m">Sin cambios en horario ni tracking</span>'}</span></label>`;
+    if (!_cc) return false;
+    const s = _ccSeqRec(), seqD = _ccSeqDirty(), cmpD = _ccCmpDirty(), cfgD = _ccCfgDirty();
+    if (!seqD && !cmpD && !cfgD) { if (!silent) _ccDrop(); return true; }
+    const msg = $('cc-msg'), btn = $('cc-save');
+    const fail = (tab, t) => { if (tab) ccTab(tab); const e = $('cc-msg'); if (e) { e.textContent = t; e.style.color = '#B42318'; } if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; } return false; };
+    const body = seqD ? _seqBody() : null, cb = cmpD ? _cmpBody() : null;
+    if (body && !($('seq-nombre').value || '').trim()) return fail('sgen', 'El nombre de la secuencia es requerido');
+    if (body && !body.outbound_client_id) return fail('sgen', 'Selecciona el cliente de la secuencia');
+    if (cb && !($('cmp-nombre').value || '').trim()) return fail('cdata', 'El nombre de la campaña es requerido');
+    if (cb && !cb.outbound_client_id) return fail('cdata', 'Selecciona el cliente de la campaña');
+    if (cb) { const prev = _campaigns.find(c => c.id === _cc.id) || {}; if (prev.estado === 'activa' && ['pausada', 'cerrada', 'archivada', 'draft'].includes(cb.estado) && !(await novaConfirm(_PAUSE_MSG(1)))) return false; }
+    const antes = _cc.snapSeq ? JSON.parse(_cc.snapSeq) : {};
+    if (body && body.send_mode === 'auto' && antes.send_mode !== 'auto' && !(await novaConfirm({ title: 'Envío automático', message: 'Nova enviará los emails sola, dentro de los límites del buzón y del horario. ¿Activarlo para esta secuencia?', ok: 'Activar' }))) return false;
+    // ¿Se copia el envío / horario a las otras secuencias de la campaña?
+    let copiar = null;
+    if (body && _cc.id && body.campaign_id === (s.campaign_id || null)) {
+      const campos = {};
+      Object.keys(_CC_COPIA).forEach(k => { if (String(body[k] ?? '') !== String(antes[k] ?? '') && String(body[k] ?? '') !== '') campos[k] = body[k]; });
+      const otras = _cc.seqs.filter(q => q.id !== s.id);
+      if (Object.keys(campos).length && otras.length) {
+        const ids = await _ccPedirCopia(otras, campos); if (ids === null) return false;
+        if (ids.length) copiar = { ids, campos };
+      }
+    }
+    if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+    const enviar = async (url, method, data) => {
+      const r = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Error'); return j;
     };
-    m.innerHTML = `<div class="fin-pi-box ccf-box"><div class="fin-pi-box__hd"><h3>Este cambio afecta a otras secuencias</h3></div>
-      <div class="fin-pi-form"><p class="cc-note" style="margin:0 0 10px">Esta campaña tiene <b>${lista.length} secuencias</b>. Elige a cuáles se aplica el nuevo horario y tracking. Cada secuencia puede ser distinta (manual, automática o con aprobación): desmarca las que no quieras tocar.</p>
-        <div class="ccf-list">${lista.map(fila).join('')}</div>
-        ${autoCambio ? '<p class="cc-note" style="margin:12px 0 0"><b>Reglas de automatización y remitentes:</b> cambiaron y se aplican siempre a <b>toda la campaña</b> (todas sus secuencias).</p>' : ''}
-        ${lista.some(x => x.cambios.length && x.q.estado === 'activa' && x.q.send_mode !== 'manual') ? '<p class="cc-note" style="margin:10px 0 0;color:#B45309">Hay secuencias activas que envían solas: el cambio se nota desde el próximo envío.</p>' : ''}</div>
-      <div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--ghost btn--sm" onclick="document.getElementById('cc-confirm').remove()">Volver</button><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.ccConfirmGo(${silent ? 'true' : 'false'})">Confirmar y guardar</button></div></div></div>`;
-    document.body.appendChild(m);
-  }
-  function ccConfirmGo(silent) {
-    const ids = [...document.querySelectorAll('#cc-confirm .ccf-ck:checked')].map(x => Number(x.value));
-    document.getElementById('cc-confirm')?.remove();
-    return _ccGuardar(silent, ids);
-  }
-  async function _ccGuardar(silent, aplicarA) {
-    const b = document.getElementById('cc-save'), msg = document.getElementById('cc-msg'); if (b) { b.disabled = true; b.textContent = 'Guardando…'; }
-    const remitentes = [].concat(...['email', 'whatsapp', 'linkedin'].map(t => (_cc.rem[t] || []).map(x => ({ tipo: t, ref_id: x.id, activo: x.activo }))));
     try {
-      const r = await apiFetch(`${API}/campaigns/${_cc.id}/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config: _cc.cfg, remitentes, aplicar_a: aplicarA, aplicar_email_modo: !!_cc.emailTocado }) });
-      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
-      _cc.dirty = false; _cc.emailTocado = false; _cc.orig = JSON.stringify({ a: _cc.cfg.automatizacion, r: _cc.rem }); try { await load(); } catch (_) {}
-      if (!silent) { document.getElementById('cc-modal')?.remove(); showBanner('✓ Configuración de la campaña guardada', 'success'); _cc = null; }
-    } catch (e) { if (msg) { msg.textContent = e.message; msg.style.color = '#B42318'; } if (b) { b.disabled = false; b.textContent = 'Guardar'; } }
+      if (body) { await enviar(`${API}/sequences/${s.id}`, 'PUT', body); _cc.snapSeq = _ccSeqState(); }
+      if (copiar) await enviar(`${API}/campaigns/${_cc.id}/copiar-horario`, 'POST', copiar);
+      if (cb) { await enviar(`${API}/campaigns/${_cc.id}`, 'PUT', cb); _cc.snapCmp = _ccCmpState(); }
+      if (cfgD) {
+        const o = JSON.parse(_cc.snapCfg).c, p = _cc.cfg.planificacion, t = _cc.cfg.tracking;
+        const li = p.li_modo !== o.planificacion.li_modo ? true : p.li_plan !== o.planificacion.li_plan ? 'plan' : false;
+        const tr = t.aperturas !== o.tracking.aperturas || t.clics !== o.tracking.clics;
+        const remitentes = [].concat(...['email', 'whatsapp', 'linkedin'].map(k => (_cc.rem[k] || []).map(x => ({ tipo: k, ref_id: x.id, activo: x.activo }))));
+        // aplicar_a vacío: el horario de cada secuencia se guarda en la propia secuencia
+        await enviar(`${API}/campaigns/${_cc.id}/config`, 'PUT', { config: _cc.cfg, remitentes, aplicar_a: [], tracking_todas: tr, aplicar_li: li });
+        _cc.snapCfg = _ccCfgState();
+      }
+      try { await load(); } catch (_) {}
+      if (!silent) { _ccDrop(); showBanner('✓ Configuración guardada', 'success'); }
+      else if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+      return true;
+    } catch (e) { return fail(null, e.message); }
   }
   // ── Vista de flujo (estilo Lemlist): los pasos como nodos a la izquierda y el contenido editable a la derecha ──
   let _sfl = { seq: 0, sel: 0, ver: 0 };
@@ -25553,11 +25662,10 @@ const LeadManagerModule = (() => {
     const it = (ic, l, fn, cls) => `<button type="button" class="cm-mi${cls ? ' ' + cls : ''}" onclick="LeadManagerModule._cmPopClose();${fn}">${_cmI(ic)}<span>${l}</span></button>`;
     const pausada = s.estado === 'pausada';
     _cmPopOpen(ev, it('flow', 'Ver como flujo (editar pasos)', `LeadManagerModule.seqFlowOpen(${seqId})`)
-      + (s.campaign_id ? it('gear', 'Configuración de la campaña', `LeadManagerModule.openCampaignConfig(${s.campaign_id})`) : '')
+      + it('gear', 'Configuración', `LeadManagerModule.openSeqConfig(${seqId})`)
       + it(s.linkedin_auto ? 'pause' : 'bolt', s.linkedin_auto ? 'Quitar «LinkedIn automático»' : 'Activar «LinkedIn automático»', `LeadManagerModule.seqLiAuto(${seqId})`)
       + it('plus', 'Añadir paso', `LeadManagerModule.openStepDrawer(${seqId})`)
       + it('users', 'Agregar contacto', `LeadManagerModule.seqAddContactOpen(${seqId})`)
-      + it('edit', 'Editar secuencia', `LeadManagerModule.openSequenceDrawer(${seqId})`)
       + it(pausada ? 'play' : 'pause', pausada ? 'Reactivar todo' : 'Pausar todo', pausada ? `LeadManagerModule.seqResumeAll(${seqId})` : `LeadManagerModule.seqPauseAll(${seqId})`)
       + it('pdf', 'Informe PDF', `LeadManagerModule.seqReportOpen(${seqId})`)
       + it('dl', 'Descargar plantillas (Word / PDF)', `LeadManagerModule.seqCopyDocOpen(${seqId})`)
@@ -25929,7 +26037,7 @@ const LeadManagerModule = (() => {
     const fin = (d.embudo.interrumpido || 0), term = (d.pasos.length ? d.pasos[d.pasos.length - 1].hechos + (d.pasos[d.pasos.length - 1].saltados || 0) : 0);
     const cli = _clientName(s.outbound_client_id) || '·', ini = String(cli).trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
     return `<div class="rd-right rd-right--flow"><div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">
-      <div class="sed-start" onclick="LeadManagerModule.openSequenceDrawer(${id})"><div class="sed-start__c"><small>Remitente</small><span class="sed-start__av">${esc(ini)}</span></div><div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${_seqTzChip(s) || 'Planificación predeterminada'}</span></div></div><div class="sed-link sed-link--s"></div>
+      <div class="sed-start" onclick="LeadManagerModule.openSeqConfig(${id},'senv')"><div class="sed-start__c"><small>Remitente</small><span class="sed-start__av">${esc(ini)}</span></div><div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${_seqTzChip(s) || 'Planificación predeterminada'}</span></div></div><div class="sed-link sed-link--s"></div>
       ${nodes || '<div class="ll-empty">Sin pasos para este canal.</div>'}<div class="sed-link sed-link--s"></div><div class="rd-fin"><span>Fin</span><b>${term}</b></div></div>
       </div><div class="sed-tools"><button title="Acercar" onclick="LeadManagerModule.sedZ(0.1)">${_sedI('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>')}</button><button title="Alejar" onclick="LeadManagerModule.sedZ(-0.1)">${_sedI('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/>')}</button><button title="Ajustar" onclick="LeadManagerModule.sedZ(0)">${_sedI('<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>')}</button><button title="Centrar" onclick="LeadManagerModule.sedCenter()">${_sedI('<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/>')}</button></div></div></div>`;
   }
@@ -26032,7 +26140,7 @@ const LeadManagerModule = (() => {
       <div class="lz-sel"><label><input type="checkbox" ${list.length && list.every(r => _llSel.has(r.cid)) ? 'checked' : ''} onchange="LeadManagerModule.lzSelAll(this.checked)"> <span>${nSel} prospecto${nSel === 1 ? '' : 's'} seleccionado${nSel === 1 ? '' : 's'}</span></label>${nSel ? `<button onclick="LeadManagerModule.llBulk('verify')" title="Verificar los emails de la selección">${_llI('<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>', 15)}</button><button onclick="LeadManagerModule.llSelClear()" title="Quitar la selección">✕</button>` : ''}</div>
       <div class="lz-list">${loading ? '<div class="ll-empty">Cargando prospectos…</div>' : list.length ? list.slice(0, 200).map(card).join('') : `<div class="ll-empty">${_lzTab === 'validar' ? 'Nada que validar: todos los prospectos tienen lo necesario para esta secuencia.' : 'Aún no hay prospectos en curso.'}</div>`}${list.length > 200 ? `<div class="ll-empty">Mostrando 200 de ${list.length}. Usa la búsqueda o los filtros.</div>` : ''}</div>
     </div>`;
-    const start = `<div class="sed-start lz-start${launched ? ' is-live' : ''}" onclick="LeadManagerModule.openSequenceDrawer(${id})" title="Cambiar remitente, horario y cadencia"><div class="sed-start__c"><small>Remitente</small><span class="sed-start__av">${esc((String(_clientName(s.outbound_client_id) || '·').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('') || '·').toUpperCase())}</span></div><div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${_seqTzChip(s) || 'Planificación predeterminada'}</span></div></div>`;
+    const start = `<div class="sed-start lz-start${launched ? ' is-live' : ''}" onclick="LeadManagerModule.openSeqConfig(${id},'senv')" title="Cambiar remitente, horario y cadencia"><div class="sed-start__c"><small>Remitente</small><span class="sed-start__av">${esc((String(_clientName(s.outbound_client_id) || '·').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('') || '·').toUpperCase())}</span></div><div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${_seqTzChip(s) || 'Planificación predeterminada'}</span></div></div>`;
     const g = _seqProg(id, s, steps);
     const launchBar = launched ? '' : `<div class="lz-launch"><div><b>${g.p1 && g.p2 ? 'Todo listo para lanzar' : 'Aún falta algo'}</b><small>${g.pasos} paso${g.pasos === 1 ? '' : 's'} · ${g.lista} prospecto${g.lista === 1 ? '' : 's'}${val.length ? ` · ${val.length} por validar` : ''}</small></div><button class="ll-pri" ${g.p1 && g.p2 ? '' : 'disabled'} onclick="LeadManagerModule.lzLaunch()">${_llI('<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>', 15)} Lanzar secuencia</button></div>`;
     const right = `<div class="lz-right">${launchBar}<div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">${start}<div class="sed-link sed-link--s"></div>${steps.length ? steps.map((st, i) => _lzNode(st, i, steps, rows, states, acc, launched)).join('') : '<div class="ll-empty">Esta secuencia aún no tiene pasos.</div>'}</div>
@@ -27523,7 +27631,7 @@ const LeadManagerModule = (() => {
       const h = `<div class="sed-col">${_sedNode(steps[r.idx], r.idx, steps)}</div>`; _prev = Number(steps[r.idx].dia) || 0; return h;
     }).join('');
     return `<div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">
-        <div class="sed-col"><div class="sed-start" onclick="LeadManagerModule.openSequenceDrawer(${id})" title="Cambiar remitente, horario y cadencia de la secuencia">
+        <div class="sed-col"><div class="sed-start" onclick="LeadManagerModule.openSeqConfig(${id},'senv')" title="Cambiar remitente, horario y cadencia de la secuencia">
           <div class="sed-start__c"><small>Remitente</small><span class="sed-start__av" title="${esc(cli)}">${esc(ini)}</span></div>
           <div class="sed-start__c"><small>Planificación de envío</small><span class="sed-start__sch">${sch ? sch : 'Planificación predeterminada'}</span></div>
         </div></div>
@@ -27925,12 +28033,12 @@ const LeadManagerModule = (() => {
     const falta = g.launched ? '' : (!g.p1 ? 'Crea al menos un paso' : !g.p2 ? 'Añade prospectos a la lista' : 'Todo listo para lanzar');
     return `<div class="seqtop">
       <div class="seqtop__row1">
-        <span class="seqtop__cmp">${ic('<path d="M3 11l18-8v18L3 13z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>', 16)}${s.campaign_id ? `<button title="Configuración de la campaña" onclick="LeadManagerModule.openCampaignConfig(${s.campaign_id})">${esc(cmp || 'Campaña')}</button>` : `<button class="is-none" title="Asignar una campaña" onclick="LeadManagerModule.openSequenceDrawer(${id})">Sin campaña · asignar</button>`}</span>
+        <span class="seqtop__cmp">${ic('<path d="M3 11l18-8v18L3 13z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>', 16)}${s.campaign_id ? `<button title="Configuración de la campaña" onclick="LeadManagerModule.openCampaignConfig(${s.campaign_id},'cdata',${id})">${esc(cmp || 'Campaña')}</button>` : `<button class="is-none" title="Asignar una campaña" onclick="LeadManagerModule.openSeqConfig(${id})">Sin campaña · asignar</button>`}</span>
         <span class="seqtop__seq" title="${esc(s.nombre)}">${esc(s.nombre)}</span>
         <button class="seqtop__ib" title="${s.starts_on ? 'Inicio: ' + esc(String(s.starts_on).slice(0, 10)) : 'Fechas y horario'}" onclick="LeadManagerModule.seqTab('config')">${ic('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>')}</button>
         <button class="seqtop__est" style="--c:${col}" onclick="LeadManagerModule.seqEstadoMenu(event,${id})"><i></i>${esc((_CC_SEQ_EST || {})[est] || est)} ${ic('<polyline points="6 9 12 15 18 9"/>', 12)}</button>
         <button class="seqtop__ib${fav ? ' is-fav' : ''}" title="Favorita" onclick="LeadManagerModule.seqFav(${id})">${ic('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>')}</button>
-        <button class="seqtop__ib" title="Configuración" onclick="${s.campaign_id ? `LeadManagerModule.openCampaignConfig(${s.campaign_id})` : `LeadManagerModule.openSequenceDrawer(${id})`}">${ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}</button>
+        <button class="seqtop__ib" title="Configuración" onclick="LeadManagerModule.openSeqConfig(${id})">${ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}</button>
         <button class="seqtop__ib" title="Más acciones" onclick="LeadManagerModule.seqMoreMenu(event,${id})">${ic('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>', 16)}</button>
       </div>
       <div class="seqtop__row2"><div class="seqtop__steps">${stepsHtml}</div>${g.launched ? '' : `<span class="seqtop__hint${g.p1 && g.p2 ? ' ok' : ''}">${g.p1 && g.p2 ? ic(check, 13) : ic('<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', 13)} ${falta}</span>`}</div>
@@ -28834,7 +28942,7 @@ ${rhead}${foot}
       ['Festivos (sin envío)', esc(_festTexto(s))], ['Esperas entre pasos', s.conteo_dias === 'naturales' ? 'Días naturales' : 'Días de envío'],
       ['Inicio', s.starts_on ? esc(String(s.starts_on).slice(0, 10)) : ''], ['Contactos que arrancan por día', s.drip_per_day ? s.drip_per_day : ''],
       ['Límite diario de envíos', s.daily_limit ? s.daily_limit : ''], ['Pasos', steps.length ? steps.length + (lastDia ? ' · último paso el día ' + lastDia : '') : 'Sin pasos'],
-    ]) + `<div style="margin-top:12px"><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.openSequenceDrawer(${id})">Editar configuración</button></div>`);
+    ]) + `<div style="margin-top:12px"><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.openSeqConfig(${id})">Abrir configuración</button></div>`);
     const fiestas = _cal(s).paises.length ? card('Próximos festivos', `<div class="fest-proxl">${_festProximos(_cal(s).paises, 6)}</div>`, (s.festivos || 'auto') === 'auto' ? 'nacionales; cada empresa suma los de su zona' : 'esos días Nova no envía') : '';
     if (!list) return cfg + fiestas + `<div class="cp-empty2" style="padding:22px">Cargando contactos…</div>`;
     const empresasN = new Set(list.map(c => c.company_id != null ? 'i' + c.company_id : 'n' + (c.company_nombre || '').toLowerCase())).size;
@@ -30338,7 +30446,7 @@ ${rhead}${foot}
     const sinDatos = conBuzon.filter(a => a.gaps && a.gaps.length), lista = conBuzon.filter(a => !(a.gaps && a.gaps.length));
     if (!lista.length) { showBanner(`Los ${todos.length} emails tienen datos sin completar (ciudad, empresa…): ábrelos con «Revisar / editar» y complétalos antes de aprobar.`, 'error'); return; }
     { const sinTz = [...new Set(lista.map(x => x.sequence_id))].map(id => (_sequences || []).find(q => q.id === id)).filter(q => q && !String(q.timezone || '').trim());
-      if (sinTz.length) { showBanner(`Primero define la zona horaria de la secuencia «${sinTz[0].nombre}»${sinTz.length > 1 ? ` (y ${sinTz.length - 1} más)` : ''} (Editar secuencia → Zona horaria): sin ella no se sabe a qué hora programar el envío.`, 'error'); return; } }
+      if (sinTz.length) { showBanner(`Primero define la zona horaria de la secuencia «${sinTz[0].nombre}»${sinTz.length > 1 ? ` (y ${sinTz.length - 1} más)` : ''} (Configuración → Envío y horario): sin ella no se sabe a qué hora programar el envío.`, 'error'); return; } }
     const avisoBuzon = sinBuzon.length ? `<div class="apall-w">${sinBuzon.length} no se aprobará${sinBuzon.length !== 1 ? 'n' : ''}: su cliente no tiene un buzón conectado (${esc([...new Set(sinBuzon.map(a => a.seq_nombre || 'secuencia'))].join(', '))}).</div>` : '';
     _apAllPend = { lista, sinDatos };
     const porSeq = [...new Set(lista.map(a => a.sequence_id))].map(id => { const g = lista.filter(a => a.sequence_id === id); return `<div class="apall-r"><span>${esc(g[0].seq_nombre || 'Secuencia')}</span><b>${g.length}</b></div>`; }).join('');
@@ -32787,7 +32895,7 @@ ${rhead}${foot}
         : _festBan(false, `${_festCuando(i)}, festivo para este contacto.`, `Pasa al ${_fmtDiaL(i.reanuda)}. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`);
     }
     const i = _festInfo(s, 7); if (!i) return '';
-    const aj = `<button type="button" class="fest-ban__a" onclick="LeadManagerModule.openSequenceDrawer(${s.id})">Ajustar festivos</button>`;
+    const aj = `<button type="button" class="fest-ban__a" onclick="LeadManagerModule.openSeqConfig(${s.id},'fest')">Ajustar festivos</button>`;
     if (i.hoy) {
       const otra = _isoLocal(i.fecha) !== _isoLocal(new Date()) ? ` <em>Allí ya es ${_fmtDiaL(i.fecha)}.</em>` : '';
       const donde = ` ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`;
@@ -32861,7 +32969,6 @@ ${rhead}${foot}
   function _festPoner(id, v, tz) {
     const w = document.getElementById(id + '-wrap'), i = document.getElementById(id); if (!w || !i) return;
     w.innerHTML = _festPickInner(id, v, tz != null ? tz : i.dataset.tz || '');
-    if (id === 'cc-fest' && _cc) ccSet('planificacion.festivos', v);
   }
   function festMode(id, m) {
     const i = document.getElementById(id); if (!i) return;
@@ -32878,7 +32985,7 @@ ${rhead}${foot}
   const _CONTEO = [['envio', 'Días de envío', '«Esperar 3 días» son 3 días en los que se envía: no cuentan los fines de semana sin envío ni los festivos.'], ['naturales', 'Días naturales', 'Cuentan todos los días del calendario; si la fecha cae en un día sin envío o festivo, pasa al siguiente.']];
   function _conteoInner(id, v) { const o = _CONTEO.find(x => x[0] === v) || _CONTEO[0]; return `<input type="hidden" id="${id}" value="${o[0]}"><div class="fest-seg">${_CONTEO.map(([k, l]) => `<button type="button" class="${o[0] === k ? 'is-on' : ''}" onclick="LeadManagerModule.conteoSet('${id}','${k}')">${l}</button>`).join('')}</div><p class="fest-note">${o[2]}</p>`; }
   const _conteoHtml = (id, v) => `<div class="fest-pick" id="${id}-wrap">${_conteoInner(id, v || 'envio')}</div>`;
-  function conteoSet(id, v) { const w = document.getElementById(id + '-wrap'); if (!w) return; w.innerHTML = _conteoInner(id, v); if (id === 'cc-conteo' && _cc) ccSet('planificacion.conteo_dias', v); }
+  function conteoSet(id, v) { const w = document.getElementById(id + '-wrap'); if (!w) return; w.innerHTML = _conteoInner(id, v); }
   // Vencimiento del paso EFECTIVO: la cadencia (paso_date, el día que completaste el anterior) se ancla en el paso anterior que SÍ
   // aplicó al contacto (no en steps[idx-1]), para que al saltar ramas el timing sea correcto. Sin paso_date ancla en la inscripción.
   function _dueForEff(steps, cid, eff, enrolledAt, pasoDate, cal) {
@@ -42515,14 +42622,7 @@ ${rhead}${foot}
   }
   function closeCampaignStart() { document.getElementById('lm-cmpstart-modal')?.remove(); }
   function campaignStartManual(presetClient) { closeCampaignStart(); openCampaignDrawer(null, presetClient == null ? undefined : presetClient); }
-  function openCampaignDrawer(id, presetClient, onCreated) {
-    _cmpOnCreated = onCreated || null;
-    const c = id ? _campaigns.find(x => x.id === id) : null;
-    const clientId = c?.outbound_client_id ?? presetClient ?? '';
-    document.getElementById('lm-cmp-modal')?.remove();
-    const m = document.createElement('div');
-    m.id = 'lm-cmp-modal'; m.className = 'fin-pi-backdrop';
-    m.onclick = e => { if (e.target === m) closeCampaignDrawer(); };
+  function _cmpFieldsHtml(c, clientId) {
     const fld = (fid, lbl, val, ph, full) => `<label class="fin-cfg-field${full ? ' fin-pi-full' : ''}"><span class="fin-cfg-lbl">${lbl}</span><input class="form-input" id="${fid}" value="${val ? esc(val) : ''}" placeholder="${ph || ''}"></label>`;
     // Textarea (conserva saltos de línea al pegar contenido multilínea del sistema ICP).
     const fldTa = (fid, lbl, val, ph, full, rows) => `<label class="fin-cfg-field${full ? ' fin-pi-full' : ''}"><span class="fin-cfg-lbl">${lbl}</span><textarea class="form-input lm-ta-grow" id="${fid}" rows="${rows || 2}" placeholder="${ph || ''}">${val ? esc(val) : ''}</textarea></label>`;
@@ -42531,9 +42631,7 @@ ${rhead}${foot}
     const _CANAL_OPTS = ['Email', 'LinkedIn', 'Llamada', 'WhatsApp', 'SMS', 'Instagram', 'Video', 'Otro'];
     const chanSel = (fid, lbl, val, emptyLbl) => `<label class="fin-cfg-field"><span class="fin-cfg-lbl">${lbl}</span><select class="form-input" id="${fid}"><option value="">${emptyLbl}</option>${_CANAL_OPTS.map(o => `<option value="${o}"${val === o ? ' selected' : ''}>${o}</option>`).join('')}${val && !_CANAL_OPTS.includes(val) ? `<option value="${esc(val)}" selected>${esc(val)}</option>` : ''}</select></label>`;
     const clientOpts = '<option value="">— Selecciona cliente —</option>' + _clients.map(x => `<option value="${x.id}"${String(x.id) === String(clientId) ? ' selected' : ''}>${esc(x.nombre)}</option>`).join('');
-    m.innerHTML = `<div class="fin-pi-box">
-      <div class="fin-pi-box__hd"><h3>${c ? 'Editar campaña' : 'Nueva campaña'}</h3><button class="fin-pi-x" onclick="LeadManagerModule.closeCampaignDrawer()">✕</button></div>
-      <div class="fin-pi-form">
+    return `
         ${_nmField('cmp-nombre', 'Nombre de campaña *', c?.nombre, 'Ej. US Landscaping Q3')}
         <label class="fin-cfg-field"><span class="fin-cfg-lbl">Cliente outbound *</span><select class="form-input" id="cmp-client">${clientOpts}</select></label>
         <label class="fin-cfg-field"><span class="fin-cfg-lbl">Estado</span><select class="form-input" id="cmp-estado">${_CMP_OPTS.map(([v, l]) => `<option value="${v}"${c?.estado === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -42543,40 +42641,47 @@ ${rhead}${foot}
         ${fldTa('cmp-icp', 'ICP', c?.icp, 'Ej. Owners 5–50 empleados')}
         <label class="fin-cfg-field"><span class="fin-cfg-lbl">Fecha de inicio</span><input class="form-input" type="date" id="cmp-fecha" value="${c?.fecha_inicio ? String(c.fecha_inicio).split('T')[0] : ''}"></label>
         ${fldTa('cmp-objetivo', 'Objetivo', c?.objetivo, 'Ej. 5 reuniones / mes', true)}
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Notas</span><textarea class="form-input lm-ta-grow" id="cmp-notas" rows="3">${c ? esc(c.notas) : ''}</textarea></label>
-      </div>
-      <div class="fin-pi-box__ft">
-        <span class="fin-cfg-hint" id="cmp-hint"></span>
-        <div class="fin-pi-ft-btns">
-          ${c ? `<button class="btn btn--ghost btn--danger btn--sm" onclick="LeadManagerModule.confirmDeleteCampaign(${c.id})">Eliminar</button>` : ''}
-          ${c ? `<button class="btn btn--ghost btn--sm" onclick="document.getElementById('lm-cmp-modal')?.remove();LeadManagerModule.openCampaignConfig(${c.id})">⚙ Configuración de la campaña</button>` : ''}
-          ${c ? `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.cmpReportOpen(${c.id})">${_ico('down')} Informe PDF</button>` : ''}
-          <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.closeCampaignDrawer()">Cancelar</button>
-          <button class="btn btn--primary btn--sm" id="cmp-save" onclick="LeadManagerModule.saveCampaign(${c ? c.id : 'null'})">${c ? 'Guardar' : 'Crear campaña'}</button>
-        </div>
-      </div></div>`;
-    document.body.appendChild(m);
-    setTimeout(() => $('cmp-nombre')?.focus(), 60);
-    { const cl = $('cmp-client'); if (cl) cl.addEventListener('change', () => _nmRefresh('campaign', 'cmp-nombre', id)); _nmRefresh('campaign', 'cmp-nombre', id); }
+        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Notas</span><textarea class="form-input lm-ta-grow" id="cmp-notas" rows="3">${c ? esc(c.notas) : ''}</textarea></label>`;
   }
-  function closeCampaignDrawer() { document.getElementById('lm-cmp-modal')?.remove(); _cmpOnCreated = null; }
-  async function saveCampaign(id) {
-    const nombre = ($('cmp-nombre')?.value || '').trim() ? _nmJoin('cmp-nombre') : '';
-    const clientId = $('cmp-client')?.value;
-    const hint = $('cmp-hint');
-    const fail = msg => { if (hint) { hint.textContent = msg; hint.className = 'fin-cfg-hint fin-cfg-hint--err'; } };
-    if (!nombre) return fail('El nombre es requerido');
-    if (!clientId) return fail('Selecciona el cliente outbound');
-    const body = {
-      nombre, outbound_client_id: Number(clientId), estado: $('cmp-estado')?.value || 'draft',
+  function _cmpFormInit(id) { const cl = $('cmp-client'); if (cl) cl.addEventListener('change', () => _nmRefresh('campaign', 'cmp-nombre', id)); _nmRefresh('campaign', 'cmp-nombre', id); }
+  function _cmpBody() {
+    return {
+      nombre: ($('cmp-nombre')?.value || '').trim() ? _nmJoin('cmp-nombre') : '', outbound_client_id: Number($('cmp-client')?.value) || 0, estado: $('cmp-estado')?.value || 'draft',
       canal: $('cmp-canal')?.value.trim() || '', canal_secundario: $('cmp-canal2')?.value.trim() || '',
       mercado: $('cmp-mercado')?.value.trim() || '', icp: $('cmp-icp')?.value.trim() || '',
       fecha_inicio: $('cmp-fecha')?.value || null, objetivo: $('cmp-objetivo')?.value.trim() || '',
       notas: $('cmp-notas')?.value.trim() || '',
     };
-    // Pausar, cerrar, archivar o devolver a borrador una campaña ACTIVA detiene sus secuencias y a sus contactos en curso: se avisa igual que con el interruptor de la lista.
-    { const _prev = id ? (_campaigns.find(c => c.id === Number(id)) || {}) : {};
-      if (id && _prev.estado === 'activa' && ['pausada', 'cerrada', 'archivada', 'draft'].includes(body.estado) && !(await novaConfirm(_PAUSE_MSG(1)))) return; }
+  }
+  function openCampaignDrawer(id, presetClient, onCreated) {
+    // editar una campaña se hace en la ventana de configuración
+    if (id) return openCampaignConfig(id, 'cdata');
+    _cmpOnCreated = onCreated || null;
+    document.getElementById('lm-cmp-modal')?.remove();
+    const m = document.createElement('div');
+    m.id = 'lm-cmp-modal'; m.className = 'fin-pi-backdrop';
+    m.onclick = e => { if (e.target === m) closeCampaignDrawer(); };
+    m.innerHTML = `<div class="fin-pi-box">
+      <div class="fin-pi-box__hd"><h3>Nueva campaña</h3><button class="fin-pi-x" onclick="LeadManagerModule.closeCampaignDrawer()">✕</button></div>
+      <div class="fin-pi-form">${_cmpFieldsHtml(null, presetClient ?? '')}</div>
+      <div class="fin-pi-box__ft">
+        <span class="fin-cfg-hint" id="cmp-hint"></span>
+        <div class="fin-pi-ft-btns">
+          <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.closeCampaignDrawer()">Cancelar</button>
+          <button class="btn btn--primary btn--sm" id="cmp-save" onclick="LeadManagerModule.saveCampaign(null)">Crear campaña</button>
+        </div>
+      </div></div>`;
+    document.body.appendChild(m);
+    setTimeout(() => $('cmp-nombre')?.focus(), 60);
+    _cmpFormInit(0);
+  }
+  function closeCampaignDrawer() { document.getElementById('lm-cmp-modal')?.remove(); _cmpOnCreated = null; }
+  async function saveCampaign(id) {
+    const body = _cmpBody();
+    const hint = $('cmp-hint');
+    const fail = msg => { if (hint) { hint.textContent = msg; hint.className = 'fin-cfg-hint fin-cfg-hint--err'; } };
+    if (!body.nombre) return fail('El nombre es requerido');
+    if (!body.outbound_client_id) return fail('Selecciona el cliente outbound');
     const btn = $('cmp-save'); if (btn) btn.disabled = true;
     try {
       const res = await apiFetch(`${API}/campaigns${id ? '/' + id : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -42593,73 +42698,62 @@ ${rhead}${foot}
     try {
       const res = await apiFetch(`${API}/campaigns/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.json()).error || 'Error');
-      closeCampaignDrawer();
+      closeCampaignDrawer(); _ccDrop();
       await load();
     } catch (e) { alert('Error: ' + e.message); }
   }
 
   // ── Secuencia: drawer crear/editar ──
   const _SEQ_OPTS = [['draft', 'Draft'], ['activa', 'Activa'], ['pausada', 'Pausada'], ['completada', 'Culminada'], ['archivada', 'Archivada']];
-  function openSequenceDrawer(id, presetClient, onCreated) {
-    _seqOnCreated = onCreated || null;
-    const s = id ? _sequences.find(x => x.id === id) : null;
-    const clientId = s?.outbound_client_id ?? presetClient ?? '';
-    document.getElementById('lm-seq-modal')?.remove();
-    const m = document.createElement('div'); m.id = 'lm-seq-modal'; m.className = 'fin-pi-backdrop';
-    m.onclick = e => { if (e.target === m) closeSequenceDrawer(); };
+  // Los campos de la secuencia: los usan «Nueva secuencia» y la ventana de configuración
+  function _seqF(s, clientId) {
     const clientOpts = '<option value="">— Selecciona cliente —</option>' + _clients.map(x => `<option value="${x.id}"${String(x.id) === String(clientId) ? ' selected' : ''}>${esc(x.nombre)}</option>`).join('');
     const cmpOpts = '<option value="">— Sin campaña —</option>' + _campaigns.map(x => `<option value="${x.id}"${String(x.id) === String(s?.campaign_id ?? '') ? ' selected' : ''}>${esc(x.nombre)}</option>`).join('');
-    m.innerHTML = `<div class="fin-pi-box">
-      <div class="fin-pi-box__hd"><h3>${s ? 'Editar secuencia' : 'Nueva secuencia'}</h3><button class="fin-pi-x" onclick="LeadManagerModule.closeSequenceDrawer()">✕</button></div>
-      <div class="fin-pi-form">
-        ${_nmField('seq-nombre', 'Nombre *', s?.nombre, 'Ej. QuickBooks field service sequence')}
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Cliente outbound *</span><select class="form-input" id="seq-client">${clientOpts}</select></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Campaña (opcional)</span><select class="form-input" id="seq-campaign">${cmpOpts}</select></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Estado</span><select class="form-input" id="seq-estado">${_SEQ_OPTS.map(([v, l]) => { const lock = v === 'activa' && (!s || s.estado === 'draft'); return `<option value="${v}"${s?.estado === v || (!s && v === 'draft') ? ' selected' : ''}${lock ? ' disabled' : ''}>${l}${lock ? ' — se activa al lanzar' : ''}</option>`; }).join('')}</select></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Zona horaria del prospecto</span><div class="tz-combo"><input class="form-input" id="seq-tz-search" autocomplete="off" placeholder="Ciudad, estado o país (ej. Dallas, New York, Lima)…" value="${esc(_tzLabelFor(s?.timezone || ''))}" oninput="LeadManagerModule.tzSearch()" onfocus="LeadManagerModule.tzSearch()" onblur="LeadManagerModule.tzBlur()"><input type="hidden" id="seq-tz" value="${esc(s?.timezone || '')}"><div class="tz-list" id="seq-tz-list"></div></div></label>
-        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Fecha de inicio (opcional)</span>
+    return {
+      nm: `        ${_nmField('seq-nombre', 'Nombre *', s?.nombre, 'Ej. QuickBooks field service sequence')}`,
+      cliente: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Cliente outbound *</span><select class="form-input" id="seq-client">${clientOpts}</select></label>`,
+      campana: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Campaña (opcional)</span><select class="form-input" id="seq-campaign">${cmpOpts}</select></label>`,
+      estado: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Estado</span><select class="form-input" id="seq-estado">${_SEQ_OPTS.map(([v, l]) => { const lock = v === 'activa' && (!s || s.estado === 'draft'); return `<option value="${v}"${s?.estado === v || (!s && v === 'draft') ? ' selected' : ''}${lock ? ' disabled' : ''}>${l}${lock ? ' — se activa al lanzar' : ''}</option>`; }).join('')}</select></label>`,
+      tz: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Zona horaria del prospecto</span><div class="tz-combo"><input class="form-input" id="seq-tz-search" autocomplete="off" placeholder="Ciudad, estado o país (ej. Dallas, New York, Lima)…" value="${esc(_tzLabelFor(s?.timezone || ''))}" oninput="LeadManagerModule.tzSearch()" onfocus="LeadManagerModule.tzSearch()" onblur="LeadManagerModule.tzBlur()"><input type="hidden" id="seq-tz" value="${esc(s?.timezone || '')}"><div class="tz-list" id="seq-tz-list"></div></div></label>`,
+      inicio: `        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Fecha de inicio (opcional)</span>
           <div class="seq-start-row"><input class="form-input" type="date" id="seq-starts" value="${esc((s?.starts_on || '').slice(0, 10))}"><label class="seq-autoact" title="Al llegar la fecha de inicio, la secuencia pasa a “activa” automáticamente (aunque esté en borrador o pausada)."><input type="checkbox" id="seq-autoact" ${s?.auto_activar ? 'checked' : ''} style="width:auto"><span>Activar sola ese día</span></label></div>
-          <span class="seq-drip-hint">La secuencia arranca (día 1 de los contactos que enroles) en esta fecha. Vacío = arranca al momento de enrolar. Si cae en un día no permitido, se mueve al siguiente de cadencia. Con “Activar sola ese día”, pasa a “activa” sola al llegar la fecha.</span></div>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Modo de envío de los emails</span><select class="form-input" id="seq-mode" onchange="LeadManagerModule.seqModeHint()">
+          <span class="seq-drip-hint">La secuencia arranca (día 1 de los contactos que enroles) en esta fecha. Vacío = arranca al momento de enrolar. Si cae en un día no permitido, se mueve al siguiente de cadencia. Con “Activar sola ese día”, pasa a “activa” sola al llegar la fecha.</span></div>`,
+      modo: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Modo de envío de los emails</span><select class="form-input" id="seq-mode" onchange="LeadManagerModule.seqModeHint()">
           <option value="manual"${(s?.send_mode || 'manual') === 'manual' ? ' selected' : ''}>Yo envío cada email (aparece como tarea)</option>
           <option value="auto"${s?.send_mode === 'auto' ? ' selected' : ''}>Nova los envía sola (automático)</option>
           <option value="preaprobado"${s?.send_mode === 'preaprobado' ? ' selected' : ''}>Nova los prepara y yo los apruebo antes</option>
-        </select><span class="seq-drip-hint" id="seq-mode-hint"></span></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Intervalo entre envíos automáticos</span><select class="form-input" id="seq-interval">
+        </select><span class="seq-drip-hint" id="seq-mode-hint"></span></label>`,
+      intervalo: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Intervalo entre envíos automáticos</span><select class="form-input" id="seq-interval">
           ${[[2, 'Cada 2 min'], [5, 'Cada 5 min (recomendado)'], [10, 'Cada 10 min'], [15, 'Cada 15 min'], [30, 'Cada 30 min'], [60, 'Cada 1 hora']].map(([v, l]) => `<option value="${v}"${(s?.send_interval_min || 5) === v ? ' selected' : ''}>${l}</option>`).join('')}
-        </select><span class="seq-drip-hint">Espacio mínimo entre emails automáticos de ESTA secuencia — nunca salen 100 a la vez. Aplica a los modos automáticos y a los aprobados en cola.</span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Días de cadencia</span><input type="hidden" id="seq-senddays" value="${_sanSendDays(s?.send_days)}"><div class="seq-days" id="seq-days">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((lbl, i) => `<button type="button" class="seq-day${_sanSendDays(s?.send_days)[i] === '1' ? ' on' : ''}" data-d="${i}" onclick="LeadManagerModule.seqDayToggle(${i})">${lbl}</button>`).join('')}<span class="seq-days-sp"></span><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('week')">L–V</button><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('all')">Todos</button></div><span class="seq-drip-hint">Los pasos y tareas caen solo en los días marcados. Si un “día N” cae en un día no marcado, se mueve al siguiente permitido (ej. sáb/dom → lunes).</span></label>
-        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Esperas entre pasos</span>${_conteoHtml('seq-conteo', s?.conteo_dias)}</div>
-        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Pausar durante los festivos</span>${_festPickHtml('seq-fest', s?.festivos, s?.timezone)}</div>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Arranque escalonado · contactos por día</span><input class="form-input" type="number" id="seq-drip" min="0" step="1" value="${s ? (s.drip_per_day ? s.drip_per_day : '') : 20}" placeholder="0 = todos arrancan el mismo día"><span class="seq-drip-hint">Al enrolar muchos contactos a la vez, reparte su “día 1” en tandas (ej. 20/día) para no saturarte de tareas ni de envíos. Se distribuyen automáticamente en los días de cadencia permitidos.${s ? ` <button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqRedistribute(${s.id})" title="Recalcula las fechas de los contactos que aún no empiezan, según el valor de arriba (guárdalo primero)">↻ Repartir ahora los ya enrolados</button>` : ''}</span></label>
-        <label class="fin-cfg-field fin-pi-full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="seq-rotempresa" ${s?.rotacion_empresa ? 'checked' : ''} style="width:auto" onchange="LeadManagerModule.seqRotEmpresaToggle()"><span class="fin-cfg-lbl" style="margin:0">Un contacto por empresa a la vez</span><span class="seq-drip-hint" style="margin:0">Si una empresa tiene varios contactos enrolados, solo el de mayor prioridad queda activo — el resto espera su turno, sin contactarse en paralelo.</span></label>
-        <label class="fin-cfg-field fin-pi-full" id="seq-rotpaso-wrap" style="display:${s?.rotacion_empresa ? 'flex' : 'none'}"><span class="fin-cfg-lbl">Activar al siguiente contacto de esa empresa cuando…</span><select class="form-input" id="seq-rotpaso">
+        </select><span class="seq-drip-hint">Espacio mínimo entre emails automáticos de ESTA secuencia — nunca salen 100 a la vez. Aplica a los modos automáticos y a los aprobados en cola.</span></label>`,
+      dias: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Días de cadencia</span><input type="hidden" id="seq-senddays" value="${_sanSendDays(s?.send_days)}"><div class="seq-days" id="seq-days">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((lbl, i) => `<button type="button" class="seq-day${_sanSendDays(s?.send_days)[i] === '1' ? ' on' : ''}" data-d="${i}" onclick="LeadManagerModule.seqDayToggle(${i})">${lbl}</button>`).join('')}<span class="seq-days-sp"></span><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('week')">L–V</button><button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqDaysPreset('all')">Todos</button></div><span class="seq-drip-hint">Los pasos y tareas caen solo en los días marcados. Si un “día N” cae en un día no marcado, se mueve al siguiente permitido (ej. sáb/dom → lunes).</span></label>`,
+      conteo: `        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Esperas entre pasos</span>${_conteoHtml('seq-conteo', s?.conteo_dias)}</div>`,
+      fest: `        <div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Pausar durante los festivos</span>${_festPickHtml('seq-fest', s?.festivos, s?.timezone)}</div>`,
+      drip: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Arranque escalonado · contactos por día</span><input class="form-input" type="number" id="seq-drip" min="0" step="1" value="${s ? (s.drip_per_day ? s.drip_per_day : '') : 20}" placeholder="0 = todos arrancan el mismo día"><span class="seq-drip-hint">Al enrolar muchos contactos a la vez, reparte su “día 1” en tandas (ej. 20/día) para no saturarte de tareas ni de envíos. Se distribuyen automáticamente en los días de cadencia permitidos.${s ? ` <button type="button" class="seq-days-preset" onclick="LeadManagerModule.seqRedistribute(${s.id})" title="Recalcula las fechas de los contactos que aún no empiezan, según el valor de arriba (guárdalo primero)">↻ Repartir ahora los ya enrolados</button>` : ''}</span></label>`,
+      rot: `        <label class="fin-cfg-field fin-pi-full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="seq-rotempresa" ${s?.rotacion_empresa ? 'checked' : ''} style="width:auto" onchange="LeadManagerModule.seqRotEmpresaToggle()"><span class="fin-cfg-lbl" style="margin:0">Un contacto por empresa a la vez</span><span class="seq-drip-hint" style="margin:0">Si una empresa tiene varios contactos enrolados, solo el de mayor prioridad queda activo — el resto espera su turno, sin contactarse en paralelo.</span></label>`,
+      rotpaso: `        <label class="fin-cfg-field fin-pi-full" id="seq-rotpaso-wrap" style="display:${s?.rotacion_empresa ? 'flex' : 'none'}"><span class="fin-cfg-lbl">Activar al siguiente contacto de esa empresa cuando…</span><select class="form-input" id="seq-rotpaso">
           <option value="0"${!(s?.rotacion_empresa_paso) ? ' selected' : ''}>Termine TODA la secuencia sin responder</option>
           ${[2, 3, 4, 5].map(n => `<option value="${n}"${s?.rotacion_empresa_paso === n ? ' selected' : ''}>Llegue al paso ${n} sin responder</option>`).join('')}
-        </select><span class="seq-drip-hint">El primero sigue su curso igual — esto solo decide cuándo se suma el siguiente, no lo detiene.</span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Límite diario de envíos (esta secuencia)</span><input class="form-input" type="number" id="seq-dlim" min="0" step="1" value="${s?.daily_limit ? s.daily_limit : ''}" placeholder="0 = usa el calentamiento del buzón"><span class="seq-drip-hint">Tope de emails automáticos por día de ESTA secuencia. Al llegar al tope, el motor sigue con las demás y esta continúa mañana.</span><div id="seq-cap" class="seq-cap"><div class="seq-cap__load">Calculando cuánto puedes enviar hoy…</div></div></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Nutrición automática (días)</span><div class="seq-unit"><input class="form-input" type="number" id="seq-nurture" min="0" step="1" value="${s?.nurture_days ? s.nurture_days : ''}" placeholder="Ej. 90 · vacío = apagada"><span class="seq-unit__u">días</span></div><span class="seq-drip-hint">Si un contacto termina TODOS los pasos sin responder (ni ningún otro estado), pasa solo a "Contactar más adelante" con esta cantidad de días de espera — nunca se reinscribe en ninguna secuencia sola, solo crea un aviso en Tareas comerciales ("Para retomar") para que decidas qué hacer.</span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Canal principal</span><select class="form-input" id="seq-pref-channel" onchange="LeadManagerModule._seqPrefHint()">
+        </select><span class="seq-drip-hint">El primero sigue su curso igual — esto solo decide cuándo se suma el siguiente, no lo detiene.</span></label>`,
+      dlim: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Límite diario de envíos (esta secuencia)</span><input class="form-input" type="number" id="seq-dlim" min="0" step="1" value="${s?.daily_limit ? s.daily_limit : ''}" placeholder="0 = usa el calentamiento del buzón"><span class="seq-drip-hint">Tope de emails automáticos por día de ESTA secuencia. Al llegar al tope, el motor sigue con las demás y esta continúa mañana.</span><div id="seq-cap" class="seq-cap"><div class="seq-cap__load">Calculando cuánto puedes enviar hoy…</div></div></label>`,
+      nurture: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Nutrición automática (días)</span><div class="seq-unit"><input class="form-input" type="number" id="seq-nurture" min="0" step="1" value="${s?.nurture_days ? s.nurture_days : ''}" placeholder="Ej. 90 · vacío = apagada"><span class="seq-unit__u">días</span></div><span class="seq-drip-hint">Si un contacto termina TODOS los pasos sin responder (ni ningún otro estado), pasa solo a "Contactar más adelante" con esta cantidad de días de espera — nunca se reinscribe en ninguna secuencia sola, solo crea un aviso en Tareas comerciales ("Para retomar") para que decidas qué hacer.</span></label>`,
+      pref: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Canal principal</span><select class="form-input" id="seq-pref-channel" onchange="LeadManagerModule._seqPrefHint()">
           <option value=""${!(s?.preferred_channel) ? ' selected' : ''}>Automático</option>
           <option value="linkedin"${s?.preferred_channel === 'linkedin' ? ' selected' : ''}>LinkedIn</option>
           <option value="email"${s?.preferred_channel === 'email' ? ' selected' : ''}>Email</option>
-        </select><span class="seq-drip-hint" id="seq-pref-hint"></span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Objetivo</span><textarea class="form-input lm-ta-grow" id="seq-objetivo" rows="2" placeholder="Ej. Agendar demo">${s ? esc(s.objetivo) : ''}</textarea></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Mercado (de esta secuencia)</span><textarea class="form-input lm-ta-grow" id="seq-mercado" rows="2" placeholder="Ej. EE. UU. · Field services">${s ? esc(s.mercado || '') : ''}</textarea></label>
-        <label class="fin-cfg-field"><span class="fin-cfg-lbl">ICP (de esta secuencia)</span><textarea class="form-input lm-ta-grow" id="seq-icp" rows="2" placeholder="Ej. Owners 5–50 empleados">${s ? esc(s.icp || '') : ''}</textarea></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Target por prioridad (a quién buscar en LinkedIn)</span><div class="seq-co-form__row">
+        </select><span class="seq-drip-hint" id="seq-pref-hint"></span></label>`,
+      objetivo: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Objetivo</span><textarea class="form-input lm-ta-grow" id="seq-objetivo" rows="2" placeholder="Ej. Agendar demo">${s ? esc(s.objetivo) : ''}</textarea></label>`,
+      mercado: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">Mercado (de esta secuencia)</span><textarea class="form-input lm-ta-grow" id="seq-mercado" rows="2" placeholder="Ej. EE. UU. · Field services">${s ? esc(s.mercado || '') : ''}</textarea></label>`,
+      icp: `        <label class="fin-cfg-field"><span class="fin-cfg-lbl">ICP (de esta secuencia)</span><textarea class="form-input lm-ta-grow" id="seq-icp" rows="2" placeholder="Ej. Owners 5–50 empleados">${s ? esc(s.icp || '') : ''}</textarea></label>`,
+      target: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Target por prioridad (a quién buscar en LinkedIn)</span><div class="seq-co-form__row">
           <input class="form-input" id="seq-target-1" readonly onfocus="this.removeAttribute('readonly')" autocomplete="new-password" placeholder="Target 1 (prioridad) — Ej. CEO" value="${s ? esc(s.target_role_1 || '') : ''}">
           <input class="form-input" id="seq-target-2" readonly onfocus="this.removeAttribute('readonly')" autocomplete="new-password" placeholder="Target 2 (alternativa) — Ej. Jefe de Operaciones" value="${s ? esc(s.target_role_2 || '') : ''}">
-        </div><span class="seq-drip-hint">El target 1 es el puesto ideal; el target 2 es a quién buscar si no encuentras al primero. Aparece en la tarea de Cola de empresas.</span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Notas del segmento</span><textarea class="form-input lm-ta-grow" id="seq-notas" rows="3" placeholder="Ángulo, contexto del segmento, aprendizajes…">${s ? esc(s.notas || '') : ''}</textarea><span class="seq-drip-hint">Cada secuencia puede atacar un mercado/ICP distinto de su campaña (ej. Tier 1 · EE. UU.). Mercado, ICP y notas salen en el informe PDF; si los dejas vacíos, el informe usa los de la campaña. Los saltos de línea que pegues se conservan.</span></label>
-      </div>
-      <div class="fin-pi-box__ft"><span class="fin-cfg-hint" id="seq-hint"></span><div class="fin-pi-ft-btns">
-        ${s ? `<button class="btn btn--ghost btn--danger btn--sm" onclick="LeadManagerModule.confirmDeleteSequence(${s.id})">Eliminar</button>` : ''}
-        <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.closeSequenceDrawer()">Cancelar</button>
-        <button class="btn btn--primary btn--sm" id="seq-save" onclick="LeadManagerModule.saveSequence(${s ? s.id : 'null'})">${s ? 'Guardar' : 'Crear secuencia'}</button>
-      </div></div></div>`;
-    document.body.appendChild(m);
-    setTimeout(() => $('seq-nombre')?.focus(), 60);
+        </div><span class="seq-drip-hint">El target 1 es el puesto ideal; el target 2 es a quién buscar si no encuentras al primero. Aparece en la tarea de Cola de empresas.</span></label>`,
+      notas: `        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Notas del segmento</span><textarea class="form-input lm-ta-grow" id="seq-notas" rows="3" placeholder="Ángulo, contexto del segmento, aprendizajes…">${s ? esc(s.notas || '') : ''}</textarea><span class="seq-drip-hint">Cada secuencia puede atacar un mercado/ICP distinto de su campaña (ej. Tier 1 · EE. UU.). Mercado, ICP y notas salen en el informe PDF; si los dejas vacíos, el informe usa los de la campaña. Los saltos de línea que pegues se conservan.</span></label>`,
+    };
+  }
+  function _seqFormInit(id) {
+    const s = id ? { id } : null;
     { const cp = $('seq-campaign'); if (cp) cp.addEventListener('change', () => _nmRefresh('sequence', 'seq-nombre', id)); _nmRefresh('sequence', 'seq-nombre', id); }
     if (_mailboxes === null) _mbReload().then(() => seqModeHint()); else seqModeHint();
     const cl = $('seq-client'); if (cl) cl.addEventListener('change', seqModeHint);
@@ -42667,6 +42761,30 @@ ${rhead}${foot}
     _seqCapLoad(s ? s.id : 0);
     if (cl) cl.addEventListener('change', () => _seqCapLoad(s ? s.id : 0));
     const dl = $('seq-dlim'); if (dl) dl.addEventListener('input', () => { clearTimeout(window.__seqCapT); window.__seqCapT = setTimeout(() => _seqCapLoad(s ? s.id : 0), 350); });
+  }
+  function _seqBody() {
+    const nombre = ($('seq-nombre')?.value || '').trim() ? _nmJoin('seq-nombre') : ''; const clientId = $('seq-client')?.value;
+    const body = { nombre, outbound_client_id: Number(clientId) || 0, campaign_id: $('seq-campaign')?.value ? Number($('seq-campaign').value) : null, estado: $('seq-estado')?.value || 'draft', objetivo: $('seq-objetivo')?.value.trim() || '', timezone: $('seq-tz')?.value || '', drip_per_day: Math.max(0, parseInt($('seq-drip')?.value) || 0), send_days: _sanSendDays($('seq-senddays')?.value), festivos: $('seq-fest')?.value, conteo_dias: $('seq-conteo')?.value, starts_on: $('seq-starts')?.value || null, daily_limit: Math.max(0, parseInt($('seq-dlim')?.value) || 0), mercado: $('seq-mercado')?.value.trim() || '', icp: $('seq-icp')?.value.trim() || '', target_role_1: $('seq-target-1')?.value.trim() || '', target_role_2: $('seq-target-2')?.value.trim() || '', notas: $('seq-notas')?.value.trim() || '', send_mode: $('seq-mode')?.value || 'manual', send_interval_min: parseInt($('seq-interval')?.value) || 5, auto_activar: !!$('seq-autoact')?.checked, preferred_channel: $('seq-pref-channel')?.value || '', nurture_days: $('seq-nurture')?.value ? parseInt($('seq-nurture').value) : null, rotacion_empresa: !!$('seq-rotempresa')?.checked, rotacion_empresa_paso: parseInt($('seq-rotpaso')?.value) || 0 };
+    return body;
+  }
+  function openSequenceDrawer(id, presetClient, onCreated) {
+    // editar una secuencia se hace en la ventana de configuración (engranaje)
+    if (id) return openSeqConfig(id);
+    _seqOnCreated = onCreated || null;
+    document.getElementById('lm-seq-modal')?.remove();
+    const m = document.createElement('div'); m.id = 'lm-seq-modal'; m.className = 'fin-pi-backdrop';
+    m.onclick = e => { if (e.target === m) closeSequenceDrawer(); };
+    const f = _seqF(null, presetClient ?? '');
+    m.innerHTML = `<div class="fin-pi-box">
+      <div class="fin-pi-box__hd"><h3>Nueva secuencia</h3><button class="fin-pi-x" onclick="LeadManagerModule.closeSequenceDrawer()">✕</button></div>
+      <div class="fin-pi-form">${['nm','cliente','campana','estado','tz','inicio','modo','intervalo','dias','conteo','fest','drip','rot','rotpaso','dlim','nurture','pref','objetivo','mercado','icp','target','notas'].map(k => f[k]).join('')}</div>
+      <div class="fin-pi-box__ft"><span class="fin-cfg-hint" id="seq-hint"></span><div class="fin-pi-ft-btns">
+        <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.closeSequenceDrawer()">Cancelar</button>
+        <button class="btn btn--primary btn--sm" id="seq-save" onclick="LeadManagerModule.saveSequence()">Crear secuencia</button>
+      </div></div></div>`;
+    document.body.appendChild(m);
+    setTimeout(() => $('seq-nombre')?.focus(), 60);
+    _seqFormInit(0);
   }
   // Explica en una línea qué hace el canal principal elegido (los pasos con condición "si respondió" saltan según esto)
   function _seqPrefHint() {
@@ -42728,13 +42846,13 @@ ${rhead}${foot}
       : `Nova prepara cada email y lo deja en la pestaña “Aprobar”; cuando tú lo apruebas, sale solo desde ${mb.email}.`;
   }
   async function seqRedistribute(id) {
-    if (!confirm('¿Repartir de nuevo los contactos/empresas que AÚN NO empiezan según “X por día”?\n\nLos que ya avanzaron no se tocan. Guarda la secuencia antes si acabas de cambiar el número.')) return;
+    if (!(await novaConfirm({ title: 'Repartir de nuevo', message: 'Se recalculan las fechas de los contactos y empresas que aún no empiezan, según «contactos por día». Los que ya avanzaron no se tocan. Si acabas de cambiar el número, guarda antes.', ok: 'Repartir' }))) return;
     try {
       const res = await apiFetch(`${API}/lm/sequences/${id}/redistribute`, { method: 'POST' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || 'Error');
       showBanner(`✓ ${d.updated} repartido(s) en ${d.spread_days} día(s) (${d.per_day}/día)`, 'success');
-      closeSequenceDrawer(); await load();
+      closeSequenceDrawer(); _ccDrop(); await load();
       _seqPendingCos = null; if (_activeSeq === id) await Promise.all([_seqLoadPendingCos(id), _seqLoadCoStats(id)]);
     } catch (e) { alert('Error: ' + e.message); }
   }
@@ -42743,31 +42861,31 @@ ${rhead}${foot}
   function seqDaysPreset(k) { const inp = $('seq-senddays'); if (!inp) return; inp.value = k === 'all' ? '1111111' : '1111100'; _seqDaysRender(); }
   function closeSequenceDrawer() { document.getElementById('lm-seq-modal')?.remove(); _seqOnCreated = null; }
   function seqRotEmpresaToggle() { const wrap = $('seq-rotpaso-wrap'); if (wrap) wrap.style.display = $('seq-rotempresa')?.checked ? 'flex' : 'none'; }
-  async function saveSequence(id) {
-    const nombre = ($('seq-nombre')?.value || '').trim() ? _nmJoin('seq-nombre') : ''; const clientId = $('seq-client')?.value; const hint = $('seq-hint');
+  // crear una secuencia nueva (las existentes se guardan desde la ventana de configuración)
+  async function saveSequence() {
+    const body = _seqBody(); const hint = $('seq-hint');
     const fail = m => { if (hint) { hint.textContent = m; hint.className = 'fin-cfg-hint fin-cfg-hint--err'; } };
-    if (!nombre) return fail('El nombre es requerido');
-    if (!clientId) return fail('Selecciona el cliente outbound');
-    const body = { nombre, outbound_client_id: Number(clientId), campaign_id: $('seq-campaign')?.value ? Number($('seq-campaign').value) : null, estado: $('seq-estado')?.value || 'draft', objetivo: $('seq-objetivo')?.value.trim() || '', timezone: $('seq-tz')?.value || '', drip_per_day: Math.max(0, parseInt($('seq-drip')?.value) || 0), send_days: _sanSendDays($('seq-senddays')?.value), festivos: $('seq-fest')?.value, conteo_dias: $('seq-conteo')?.value, starts_on: $('seq-starts')?.value || null, daily_limit: Math.max(0, parseInt($('seq-dlim')?.value) || 0), mercado: $('seq-mercado')?.value.trim() || '', icp: $('seq-icp')?.value.trim() || '', target_role_1: $('seq-target-1')?.value.trim() || '', target_role_2: $('seq-target-2')?.value.trim() || '', notas: $('seq-notas')?.value.trim() || '', send_mode: $('seq-mode')?.value || 'manual', send_interval_min: parseInt($('seq-interval')?.value) || 5, auto_activar: !!$('seq-autoact')?.checked, preferred_channel: $('seq-pref-channel')?.value || '', nurture_days: $('seq-nurture')?.value ? parseInt($('seq-nurture').value) : null, rotacion_empresa: !!$('seq-rotempresa')?.checked, rotacion_empresa_paso: parseInt($('seq-rotpaso')?.value) || 0 };
+    if (!body.nombre) return fail('El nombre es requerido');
+    if (!body.outbound_client_id) return fail('Selecciona el cliente outbound');
     const btn = $('seq-save'); if (btn) btn.disabled = true;
     try {
-      const res = await apiFetch(`${API}/sequences${id ? '/' + id : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await apiFetch(`${API}/sequences`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error((await res.json()).error || 'Error');
       const saved = await res.json().catch(() => null);
       const cb = _seqOnCreated;
       closeSequenceDrawer(); await load();
-      if (!id && saved && saved.id) {
+      if (saved && saved.id) {
         if (cb) cb(saved);
         else openSequence(saved.id);
       }
     } catch (e) { fail(e.message); if (btn) btn.disabled = false; }
   }
   async function confirmDeleteSequence(id) {
-    if (!confirm('¿Eliminar esta secuencia y sus pasos?')) return;
+    if (!(await novaConfirm({ title: 'Eliminar secuencia', message: '¿Eliminar esta secuencia y sus pasos? No se puede deshacer.', ok: 'Eliminar', tone: 'danger' }))) return;
     try {
       const res = await apiFetch(`${API}/sequences/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.json()).error || 'Error');
-      closeSequenceDrawer(); _section = 'sequences'; _activeSeq = null; await load();
+      closeSequenceDrawer(); _ccDrop(); _section = 'sequences'; _activeSeq = null; await load();
     } catch (e) { alert('Error: ' + e.message); }
   }
 
@@ -47648,7 +47766,7 @@ ${rhead}${foot}
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    ccEmailModo, ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, ccTab, ccSet, ccSetRep, ccDia, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccConfirmGo, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, openSeqConfig, ccSeqPick, ccTab, ccSet, ccSetRep, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, emOpen, emMas, emExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
