@@ -22026,7 +22026,7 @@ body.ibx-lb-open{overflow:hidden}
 
 .tk .tk__tbl, .tk .ll__tbl { max-height: none !important; }
 
-#lm2-body:has(> .seqtop) > :not(.seqtop) { flex: 1 1 auto; min-height: 0; height: auto !important; max-height: none !important; }
+#lm2-body:has(> .seqtop) > :not(.seqtop):not(.fest-ban) { flex: 1 1 auto; min-height: 0; height: auto !important; max-height: none !important; }
 #lm2-body:has(> .seqtop) > .lz, #lm2-body:has(> .seqtop) > .rd, #lm2-body:has(> .seqtop) > .aj { overflow: auto; }
 #lm2-body:has(> .seqtop) > .ll { min-height: 0; overflow: hidden; }
 #lm2-body:has(> .seqtop) > .ll .ll__tbl { flex: 1 1 auto; min-height: 0; overflow: auto; }
@@ -22901,3 +22901,13 @@ button.nv-chip:hover{filter:brightness(.96)}
 .em-modal .lm-fx:not(.lm-fx-hd) { padding-top: 2px; padding-bottom: 2px; }
 .em-modal .lm-fx-sv.btn--primary { background: #fff; color: #00804C; border: 1px solid #BFDCCD; box-shadow: none; }
 .em-modal .lm-fx-sv.btn--primary:hover { background: #00804C; color: #fff; border-color: #00804C; }
+/* Avisos: una sola línea; «Ver más» despliega el resto */
+.fest-ban { flex: 0 0 auto; min-height: 42px; box-sizing: border-box; padding: 6px 12px; }
+.fest-ban--hoy { padding: 6px 12px; }
+.fest-ban__t { flex: 1 1 0; min-width: 0; }
+.fest-ban__l { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
+.fest-ban.is-open .fest-ban__l { white-space: normal; overflow: visible; }
+.fest-ban__mas { display: none; flex: none; border: 0; background: none; padding: 4px 2px; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.fest-ban.has-more .fest-ban__mas, .fest-ban.is-open .fest-ban__mas { display: block; }
+#lm2-body:has(> .seqtop) > .fest-ban, #lm2-body:has(> .tk) > .fest-ban { flex: 0 0 auto; margin: 8px 12px 0; }
+#lm2-body:has(> .seqtop) > .fest-ban + :not(.fest-ban), #lm2-body:has(> .tk) > .fest-ban + .tk { margin-top: 8px; }

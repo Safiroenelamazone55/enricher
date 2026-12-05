@@ -29740,24 +29740,24 @@ ${rhead}${foot}
     if (s && ['completada', 'archivada'].includes(s.estado)) return '';
     const l = _emFalta(s ? s.id : 0); if (!l.length) return '';
     const de = g => l.filter(x => x.g === g), a = de('ahora'), p = de('pronto'), t = de('lista'), m = de('luego');
-    let titulo, texto, suave = false;
+    let titulo, texto = '', suave = false;
     if (t.length) {
-      titulo = _emPl(t.length, 'prospecto de esta lista no tiene email', 'prospectos de esta lista no tienen email');
-      texto = 'El primer email es el día ' + Math.min(...t.map(x => x.dia)) + ' de la secuencia: complétalos antes.';
+      titulo = _emPl(t.length, 'prospecto sin email.', 'prospectos sin email.');
+      texto = 'Complétalos antes del día ' + Math.min(...t.map(x => x.dia)) + '.';
     } else if (a.length) {
-      titulo = _emPl(a.length, 'prospecto está en un paso de email y no tiene email', 'prospectos están en un paso de email y no tienen email');
-      texto = (a.length === 1 ? 'No le sale nada hasta completarlo.' : 'No les sale nada hasta completarlo.') + (p.length ? ' ' + _emPl(p.length, 'más llega', 'más llegan') + ' en los próximos 3 días de envío.' : '');
+      titulo = _emPl(a.length, 'prospecto en paso de email, sin email.', 'prospectos en paso de email, sin email.');
+      if (p.length) texto = _emPl(p.length, 'más llega', 'más llegan') + ' en 3 días.';
     } else if (p.length) {
-      titulo = _emPl(p.length, 'prospecto sin email llega a un email en los próximos 3 días', 'prospectos sin email llegan a un email en los próximos 3 días');
+      titulo = _emPl(p.length, 'prospecto sin email llega a uno en 3 días.', 'prospectos sin email llegan a uno en 3 días.');
       texto = 'El primero, el ' + _fmtDiaL(p[0].fecha) + '.';
     } else {
       if (!s) return '';
       suave = true;
-      titulo = _emPl(m.length, 'prospecto sin email llegará a un email más adelante', 'prospectos sin email llegarán a un email más adelante');
+      titulo = _emPl(m.length, 'prospecto sin email para más adelante.', 'prospectos sin email para más adelante.');
       texto = 'El primero, el ' + _fmtDiaL(m[0].fecha) + '.';
     }
     const reb = (t.length ? t : a.length || p.length ? a.concat(p) : m).filter(x => x.bad === 'rebote').length;
-    if (reb) texto += ' ' + _emPl(reb, 'de ellos tiene un email que rebotó.', 'de ellos tienen un email que rebotó.');
+    if (reb) texto += ' ' + _emPl(reb, 'con email rebotado.', 'con email rebotado.');
     if (!s) {
       const n = new Map(); a.concat(p).forEach(x => n.set(x.seqId, (n.get(x.seqId) || 0) + 1));
       const top = [...n.entries()].sort((x, y) => y[1] - x[1]);
@@ -29765,9 +29765,9 @@ ${rhead}${foot}
       texto += ' ' + links + (top.length > 3 ? ' y ' + (top.length - 3) + ' más' : '');
     }
     const ico = _llI('<path d="M21 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/><path d="m3 7 9 6 9-6"/><path d="M19 15v3M19 21.5v.01"/>', 16);
-    return '<div class="fest-ban em-ban' + (suave ? ' em-ban--suave' : '') + '"' + (suave ? '' : ' role="alert"') + '><span class="fest-ban__ic">' + ico + '</span><div class="fest-ban__t"><span><strong>' + titulo + '.</strong> ' + texto + '</span></div>'
-      + (s && _seqStage === 'lista' ? '<button type="button" class="em-ban__alt" onclick="LeadManagerModule.llEnrich(\'find\')">Buscar con Nova</button>' : '')
-      + '<button type="button" class="em-ban__go" onclick="LeadManagerModule.emOpen(' + (s ? s.id : 0) + ')">Completar emails</button></div>';
+    const botones = (s && _seqStage === 'lista' ? '<button type="button" class="em-ban__alt" onclick="LeadManagerModule.llEnrich(\'find\')">Buscar con Nova</button>' : '')
+      + '<button type="button" class="em-ban__go" onclick="LeadManagerModule.emOpen(' + (s ? s.id : 0) + ')">Completar emails</button>';
+    return _banHtml(' em-ban' + (suave ? ' em-ban--suave' : ''), !suave, ico, titulo, texto, botones);
   }
   // Ventana para completarlos sin salir de donde estás: usa las mismas filas de «Por corregir» (guardar reanuda la secuencia).
   let _em = null;
@@ -32340,29 +32340,39 @@ ${rhead}${foot}
   }
   const _festZonas = (z, k = 3) => `<span title="${esc(z.join(', '))}">${esc(z.slice(0, k).join(', '))}${z.length > k ? ` y ${z.length - k} ${z.length - k === 1 ? 'zona' : 'zonas'} más` : ''}</span>`;
   const _festCuando = i => (i.en === 1 ? 'Mañana' : 'El ' + _fmtDiaL(i.fecha));
-  const _festBan = (hoy, titulo, texto, extra) => (hoy
-    ? `<div class="fest-ban fest-ban--hoy" role="alert"><span class="fest-ban__ic">${_festIco(20)}</span><div class="fest-ban__t"><b>${titulo}</b><span>${texto}</span></div>${extra || ''}</div>`
-    : `<div class="fest-ban"><span class="fest-ban__ic">${_festIco(16)}</span><div class="fest-ban__t"><span><strong>${titulo}</strong> ${texto}</span></div>${extra || ''}</div>`);
+  const _banHtml = (cls, alerta, ico, titulo, texto, extra) => '<div class="fest-ban' + cls + '"' + (alerta ? ' role="alert"' : '') + '><span class="fest-ban__ic">' + ico + '</span><div class="fest-ban__t"><span class="fest-ban__l"><strong>' + titulo + '</strong> ' + texto + '</span></div>'
+    + '<button type="button" class="fest-ban__mas" onclick="const b=this.parentNode;this.textContent=b.classList.toggle(\'is-open\')?\'Ver menos\':\'Ver más\'">Ver más</button>' + (extra || '') + '</div>';
+  const _festBan = (hoy, titulo, texto, extra) => _banHtml(hoy ? ' fest-ban--hoy' : '', hoy, _festIco(16), titulo, texto, extra);
+  // Tras cada repintado o cambio de tamaño se mira qué avisos no caben en una línea.
+  let _banRaf = 0;
+  function _banMedir() {
+    _banRaf = 0;
+    document.querySelectorAll('.fest-ban:not(.is-open)').forEach(b => { const l = b.querySelector('.fest-ban__l'); if (!l) return; b.classList.remove('has-more'); if (l.scrollWidth > l.clientWidth + 1) b.classList.add('has-more'); });
+  }
+  const _banPide = () => { if (!_banRaf) _banRaf = requestAnimationFrame(_banMedir); };
+  new MutationObserver(_banPide).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('resize', _banPide);
   // Aviso dentro de la secuencia (todas sus pestañas) y en el ejecutor de tareas (con el contacto que se está trabajando).
   function _seqFestBanner(s, cid) {
     if (!s || ['completada', 'archivada'].includes(s.estado)) return '';
     if (cid) {
       const i = _festDe(_cal(s, _festLoc(cid)), 7); if (!i) return '';
       return i.hoy
-        ? _festBan(true, `Este contacto descansa hoy: festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)})`, `No le escribas ni le llames hoy. Vuelve a trabajar el <strong>${_fmtDiaL(i.reanuda)}</strong>.`)
-        : _festBan(false, `${_festCuando(i)} es festivo para este contacto (${_festZonas(i.zonas)} · ${esc(i.nombre)}).`, `Ese día no se le envía; pasa al ${_fmtDiaL(i.reanuda)}.`);
+        ? _festBan(true, `Festivo hoy para este contacto.`, `No le escribas hasta el <strong>${_fmtDiaL(i.reanuda)}</strong>. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`)
+        : _festBan(false, `${_festCuando(i)}, festivo para este contacto.`, `Pasa al ${_fmtDiaL(i.reanuda)}. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`);
     }
     const i = _festInfo(s, 7); if (!i) return '';
     const aj = `<button type="button" class="fest-ban__a" onclick="LeadManagerModule.openSequenceDrawer(${s.id})">Ajustar festivos</button>`;
     if (i.hoy) {
       const otra = _isoLocal(i.fecha) !== _isoLocal(new Date()) ? ` <em>Allí ya es ${_fmtDiaL(i.fecha)}.</em>` : '';
+      const donde = ` ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`;
       return i.todos
-        ? _festBan(true, `Hoy es festivo en ${_festZonas(i.zonas)}: ${esc(i.nombre)}`, `Hoy no deberías trabajar esta secuencia: Nova no envía nada. Se reanuda el <strong>${_fmtDiaL(i.reanuda)}</strong>.${otra}`, aj)
-        : _festBan(true, `Hoy descansan ${i.n} de ${i.total} contactos: festivo en ${_festZonas(i.zonas)}`, `${esc(i.nombre)}. A ellos no se les envía ni salen sus tareas: se mueven al siguiente día. Con los demás se trabaja normal.${otra}`, aj);
+        ? _festBan(true, `Hoy es festivo: no se envía.`, `Sigue el <strong>${_fmtDiaL(i.reanuda)}</strong>.${donde}${otra}`, aj)
+        : _festBan(true, `Hoy descansan ${i.n} de ${i.total} contactos.`, `Festivo en${donde} Se mueven al siguiente día.${otra}`, aj);
     }
     return i.todos
-      ? _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}).`, `Ese día no se envía; lo que tocaba pasa al ${_fmtDiaL(i.reanuda)}.`, aj)
-      : _festBan(false, `${_festCuando(i)} es festivo en ${_festZonas(i.zonas)} (${esc(i.nombre)}): descansan ${i.n} de ${i.total} contactos.`, 'Nova completa la tanda con los de otras zonas y a ellos los mueve al siguiente día.', aj);
+      ? _festBan(false, `${_festCuando(i)}, festivo: no se envía.`, `Pasa al ${_fmtDiaL(i.reanuda)}. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`, aj)
+      : _festBan(false, `${_festCuando(i)}, festivo: descansan ${i.n} de ${i.total}.`, `${_festZonas(i.zonas, 2)} (${esc(i.nombre)}). Se mueven al siguiente día.`, aj);
   }
   // Aviso general (Tareas y Dashboard): festivos de hoy o de los próximos 2 días laborables en las secuencias activas, uno por fecha.
   function _festAviso() {
@@ -32381,11 +32391,11 @@ ${rhead}${foot}
       const { i, seqs } = g.get(k);
       const ls = seqs.slice(0, 2).map(s => `<a href="javascript:void(0)" title="${esc(s.nombre)}" onclick="LeadManagerModule.openSequence(${s.id})">${esc(s.codigo || (/^C[0-9]{4}-[A-Z0-9]+(-S[0-9]+)?/.exec(s.nombre) || [s.nombre])[0])}</a>`).join(', ') + (seqs.length > 2 ? ` y ${seqs.length - 2} secuencias más` : '');
       if (i.hoy) return i.todos
-        ? _festBan(true, `Hoy es festivo en ${_festZonas(i.zonas, 2)}: ${esc(i.nombre)}`, `Hoy no deberías trabajar ${ls}. Nova no envía y sus tareas pasan al <strong>${_fmtDiaL(i.reanuda)}</strong>.`)
-        : _festBan(true, `Hoy descansan ${i.n} contactos: festivo en ${_festZonas(i.zonas, 2)}`, `${esc(i.nombre)} · ${ls}. Nova no les envía ni te pone sus tareas; con los demás se trabaja normal.`);
+        ? _festBan(true, `Hoy es festivo: no se envía.`, `${ls} sigue el <strong>${_fmtDiaL(i.reanuda)}</strong>. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`)
+        : _festBan(true, `Hoy descansan ${i.n} contactos.`, `${ls} · ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`);
       return i.todos
-        ? _festBan(false, `${_festCuando(i)}, festivo en ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}):`, `${ls} sigue el ${_fmtDiaL(i.reanuda)}.`)
-        : _festBan(false, `${_festCuando(i)}, festivo en ${_festZonas(i.zonas, 2)}: descansan ${i.n} contactos.`, `Las tandas de ${ls} se completan con otras zonas.`);
+        ? _festBan(false, `${_festCuando(i)}, festivo: no se envía.`, `${ls} sigue el ${_fmtDiaL(i.reanuda)}. ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`)
+        : _festBan(false, `${_festCuando(i)}, festivo: descansan ${i.n} contactos.`, `${ls} · ${_festZonas(i.zonas, 2)} (${esc(i.nombre)}).`);
     }).join('');
   }
   function _festChip(s) {
