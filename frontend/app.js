@@ -26438,7 +26438,8 @@ const LeadManagerModule = (() => {
     const ths = [...t.tHead.rows[0].cells], pins = new Set(_llPins());
     const i0 = ths.findIndex(h => h.dataset.col === _llLockK()); if (i0 < 0) return;
     const base = i0 ? ths[0].getBoundingClientRect().width : 0;
-    if (i0) [...t.rows].forEach(tr => { if (tr.cells.length === ths.length) tr.cells[i0].style.left = base + 'px'; });
+    // se monta 1 px sobre la casilla: con zoom de pantalla quedaba una rendija por la que se asomaba el resto
+    if (i0) [...t.rows].forEach(tr => { if (tr.cells.length === ths.length) tr.cells[i0].style.left = (base - 1) + 'px'; });
     if (!pins.size) return;
     let left = base + ths[i0].getBoundingClientRect().width;
     ths.forEach((h, i) => {
