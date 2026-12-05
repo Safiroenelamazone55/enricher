@@ -4885,6 +4885,7 @@ app.put('/api/lm/contacts/:id', requireAuth, async (req, res) => {
       rows[0].email_status = ''; rows[0].email_score = null; rows[0].email_verified_at = null;
       if (newE) await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='', next_action_at=COALESCE(next_action_at, NOW())
           WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason IN ('email_invalido','email_rebotado')
+            AND ${campaignCfg.reanudaSola('lm_contact_sequences')}
             AND NOT EXISTS (SELECT 1 FROM lm_contacts kx WHERE kx.id=$2 AND kx.disposition IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar'))`, [req.workspaceOwnerId, rows[0].id]);
       if (newE && b.auto_verify !== false) {
         try { const { queueVerify } = require('./services/lmVerifyService'); queueVerify(pool, req.workspaceOwnerId, [rows[0].id]); } catch (e) { console.warn('[lm-ct] re-verify:', e.message); }
@@ -4894,7 +4895,7 @@ app.put('/api/lm/contacts/:id', requireAuth, async (req, res) => {
     const di = prev && prev.data_issue;
     if (di === 'falta_email' && newE || di === 'falta_linkedin' && String(rows[0].linkedin || '').trim()) {
       await pool.query(`UPDATE lm_contacts SET data_issue='' WHERE id=$1`, [rows[0].id]);
-      await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='' WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason LIKE 'dato_%'`, [req.workspaceOwnerId, rows[0].id]);
+      await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='' WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason LIKE 'dato_%' AND ${campaignCfg.reanudaSola('lm_contact_sequences')}`, [req.workspaceOwnerId, rows[0].id]);
       rows[0].data_issue = '';
     }
     res.json(rows[0]);
@@ -6731,6 +6732,7 @@ app.post('/api/lm/contacts/:id/fix-email', requireAuth, async (req, res) => {
     const p = await pool.query(
       `UPDATE lm_contact_sequences SET estado='activo', paused_reason='', next_action_at=COALESCE(next_action_at, NOW())
         WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason IN ('sin_email','email_invalido','email_rebotado','dato_falta_email','dato_dato_incorrecto')
+          AND ${campaignCfg.reanudaSola('lm_contact_sequences')}
           AND NOT EXISTS (SELECT 1 FROM lm_contacts kx WHERE kx.id=$2 AND kx.disposition IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar'))`, [uid, cid]);   // quien ya respondió NO se reanuda al corregir su email
     const closed = await pool.query(
       `UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente' AND tipo='tarea'
@@ -6802,11 +6804,13 @@ app.post('/api/lm/contacts/:id/data-issue', requireAuth, async (req, res) => {
   const note = String((req.body || {}).note || '').slice(0, 500);
   if (!['falta_email', 'falta_linkedin', 'dato_incorrecto', ''].includes(issue)) return res.status(400).json({ error: 'Motivo no válido' });
   try {
-    const r = await pool.query(`UPDATE lm_contacts SET data_issue=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3 RETURNING outbound_client_id`, [issue, cid, uid]);
+    const r = await pool.query(`UPDATE lm_contacts SET data_issue=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3 RETURNING outbound_client_id, email, email_personal, linkedin`, [issue, cid, uid]);
     if (!r.rowCount) return res.status(404).json({ error: 'Contacto no encontrado' });
     let paused = 0, resumed = 0;
     if (issue) {
-      const p = await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$1 WHERE user_id=$2 AND contact_id=$3 AND estado='activo'`, ['dato_' + issue, uid, cid]);
+      // se guarda el valor que había: la secuencia sigue sola cuando aparezca uno distinto («dato incorrecto» no se puede adivinar)
+      const k0 = r.rows[0], antes = issue === 'falta_email' ? String(k0.email || k0.email_personal || '').trim().toLowerCase() : issue === 'falta_linkedin' ? String(k0.linkedin || '').trim() : null;
+      const p = await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$1, pausa_dato=$4, pausa_revisada=NULL WHERE user_id=$2 AND contact_id=$3 AND estado='activo'`, ['dato_' + issue, uid, cid, antes]);
       paused = p.rowCount;
     } else {
       const p = await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='' WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason LIKE 'dato_%'
@@ -9631,6 +9635,7 @@ app.post('/api/lm/import', requireAuth, upload.single('file'), async (req, res) 
                 await pool.query(
                   `UPDATE lm_contact_sequences SET estado='activo', paused_reason='', next_action_at=COALESCE(next_action_at, NOW())
                     WHERE user_id=$1 AND contact_id=$2 AND estado='pausado' AND paused_reason IN ('sin_email','email_invalido','email_rebotado','dato_falta_email','dato_dato_incorrecto')
+                      AND ${campaignCfg.reanudaSola('lm_contact_sequences')}
                       AND NOT EXISTS (SELECT 1 FROM lm_contacts kx WHERE kx.id=$2 AND kx.disposition IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar'))`, [uid, existing.id]);
                 await pool.query(`UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente' AND tipo='tarea' AND (nota LIKE 'Rebote:%' OR nota LIKE '%Contacto sin email%' OR nota LIKE '%rebotó antes%')`, [uid, existing.id]);
                 await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, nota, fecha, estado) VALUES ($1,$2,'nota',$3,NOW(),'hecha')`, [uid, existing.id, 'Email actualizado por importación' + (email ? ': ' + email : '')]);

@@ -16,6 +16,7 @@ const DEFAULTS = {
     clic: { tarea: false, progreso: 'continuar' },
     respuesta: { tarea: true, progreso: 'pausar', pausar_empresa: false, ia_puntuar: false, ia_fuera_oficina: false, ia_interesado: false, ia_no_interesado: false },
     reunion: { progreso: 'pausar', pausar_empresa: false },
+    datos: { reanudar: true },
   },
   tracking: { aperturas: true, clics: true, respuestas: true },
   remitentes: { modo: 'equilibrado' },
@@ -76,6 +77,9 @@ async function configGuardada(pool, campaignId) {
   if (!c || !isObj(c.config) || !c.config.guardada) return null;
   return sanear(merge(DEFAULTS, c.config));
 }
+
+// Condición SQL: ¿esta inscripción puede seguir sola al completarse el dato que faltaba? Solo dice que no si la campaña lo apagó expresamente.
+const reanudaSola = t => `NOT EXISTS (SELECT 1 FROM sequences sx JOIN campaigns cx ON cx.id = sx.campaign_id WHERE sx.id = ${t}.sequence_id AND cx.config #>> '{automatizacion,datos,reanudar}' = 'false')`;
 
 // Pausa / termina a los contactos de la misma empresa dentro de las secuencias de la campaña
 async function accionMismaEmpresa(pool, uid, contactId, campaignId, progreso, motivo) {
@@ -299,4 +303,4 @@ function mount(app, { pool, requireAuth }) {
   });
 }
 
-module.exports = { mount, trasRespuesta, trasReunion, trasClic, configGuardada, DEFAULTS, merge, sanear, maskDe };
+module.exports = { mount, trasRespuesta, trasReunion, trasClic, configGuardada, reanudaSola, DEFAULTS, merge, sanear, maskDe };

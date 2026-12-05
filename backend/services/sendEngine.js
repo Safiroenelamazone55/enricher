@@ -229,6 +229,15 @@ function emptyVars(str, ctx) {
   return [...new Set(out)];
 }
 
+// Qué le impide salir al mensaje de un paso para este contacto: datos que faltan o condiciones mal escritas.
+// La usan el envío y la reanudación automática, para que nunca opinen distinto.
+function _problemaMensaje(step, enr) {
+  const v = pickVariant(step, enr);
+  const asunto = (v && v.asunto) || step.asunto || '', cuerpo = (v && v.cuerpo) || step.plantilla || '';
+  const salida = renderTemplate(asunto || 'Seguimiento — {{company}}', enr) + ' ' + renderTemplate(cuerpo, enr);
+  return { faltan: emptyVars(cuerpo + ' ' + asunto, enr), mal: /\{%|%\}|\{\{/.test(salida), vacio: blankBody(renderTemplate(cuerpo, enr)) };
+}
+
 // Huecos en un mensaje YA redactado (asunto + cuerpo): un dato que faltaba (ciudad, nombre de una empresa…) deja frases como «agencias en .» o «incluyendo  y X».
 // Sirve para mensajes escritos por la IA o editados a mano, donde no hay plantilla contra la que comparar. Devuelve [{campo, motivo, texto}]; vacío = sin huecos.
 const _GAP_RULES = [
@@ -531,8 +540,8 @@ async function programarPaso(pool, userId, sequenceId, contactId) {
 
 async function _pauseEnrollment(pool, enr, reason, taskNote) {
   await pool.query(
-    `UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$1 WHERE id=$2`,
-    [reason, enr.enr_id]
+    `UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$1, pausa_dato=$3, pausa_revisada=NULL WHERE id=$2`,
+    [reason, enr.enr_id, reason === 'variables_vacias' ? '' : null]
   );
   if (taskNote) {
     await pool.query(
@@ -832,12 +841,12 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
     cuerpoTxt = renderTemplate((variant && variant.cuerpo) || step.plantilla, enr);
     variantName = multi ? String(variant.nombre || 'A') : '';
     // Nunca se envía solo un mensaje con huecos («…versus  y …»): se pausa el contacto y queda una tarea que dice qué dato falta.
-    const faltan = emptyVars(((variant && variant.cuerpo) || step.plantilla || '') + ' ' + ((variant && variant.asunto) || step.asunto || ''), enr);
+    const { faltan, mal } = _problemaMensaje(step, enr);
     if (faltan.length) {
       await _pauseEnrollment(pool, enr, 'variables_vacias', `Mensaje sin enviar: faltan datos (${faltan.join(', ')}) para ${enr.nombre || enr.email || 'este contacto'} en «${enr.seq_nombre}». Complétalos en la ficha o salta el paso.`);
       return false;
     }
-    if (/\{%|%\}|\{\{/.test(asunto + ' ' + cuerpoTxt)) {
+    if (mal) {
       await _pauseEnrollment(pool, enr, 'variables_vacias', `Mensaje sin enviar: hay una condición o variable Liquid mal escrita en «${enr.seq_nombre}» (paso ${enr.paso}). Corrígela en el mensaje.`);
       return false;
     }
@@ -1530,6 +1539,7 @@ async function _reanudarConEmail(pool) {
     `UPDATE lm_contact_sequences cs SET estado='activo', paused_reason='', next_action_at=COALESCE(cs.next_action_at, NOW())
        FROM lm_contacts k, sequences s
       WHERE k.id = cs.contact_id AND s.id = cs.sequence_id AND s.estado = 'activa' AND cs.estado = 'pausado' AND cs.paused_reason = 'sin_email'
+        AND ${require('./campaignConfig').reanudaSola('cs')}
         AND (COALESCE(k.email,'') <> '' OR (BTRIM(COALESCE(k.email_personal,'')) ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
              AND NOT EXISTS (SELECT 1 FROM lm_messages b WHERE b.user_id = cs.user_id AND b.contact_id = k.id AND b.estado = 'bounced' AND lower(b.to_email) = lower(BTRIM(k.email_personal)))))
         AND COALESCE(k.disposition,'') NOT IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar')
@@ -1540,6 +1550,62 @@ async function _reanudarConEmail(pool) {
   }
   if (rows.length) console.log(`[send-engine] ${rows.length} contacto(s) reanudados: ya tienen email`);
   return rows.length;
+}
+
+// Pausados porque al mensaje o a la acción les faltaba OTRO dato (una variable, el LinkedIn, un dato marcado «por corregir»):
+// en cuanto el dato está, siguen solos (ajuste de la campaña, encendido por defecto). Solo los que llevan la marca pausa_dato.
+const _FUERA = ['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar'];
+async function _datoCompleto(pool, enr) {
+  const li = () => require('./linkedinExt').slugDe(enr.linkedin);
+  if (enr.paused_reason === 'linkedin_sin_url') return !!li();
+  if (enr.paused_reason === 'dato_falta_linkedin') return !!li() && String(enr.linkedin).trim() !== enr.pausa_dato;
+  if (enr.paused_reason === 'dato_falta_email') { const v = String(enr.email || enr.email_personal || '').trim().toLowerCase(); return !!v && v !== enr.pausa_dato; }
+  const { rows: steps } = await pool.query(
+    `SELECT id, dia, canal, plantilla, asunto, variants, variant_mode, variant_field FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [enr.sequence_id]);
+  const step = steps[(enr.paso || 1) - 1];
+  if (!step || step.canal !== 'email') return false;
+  await _destino(pool, enr);
+  if (!enr.email) return false;
+  await attachCustom(pool, enr);
+  const p = _problemaMensaje(step, enr);
+  return !p.faltan.length && !p.mal && !p.vacio;
+}
+async function _reanudarConDatos(pool) {
+  const { rows } = await pool.query(
+    `SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, cs.next_action_at, cs.paused_reason, cs.pausa_dato,
+            k.nombre, k.apellido, k.email, k.email_personal, k.cargo, k.empresa_nombre, k.ciudad, k.pais, k.linkedin,
+            k.seniority, k.departamento, k.buyer_role, k.region, k.contact_priority, k.company_id, k.idioma, k.idiomas,
+            k.email_status, k.disposition, k.li_aceptado_at, co.nombre AS company_nombre, s.nombre AS seq_nombre, s.timezone AS seq_timezone
+       FROM lm_contact_sequences cs
+       JOIN sequences s ON s.id = cs.sequence_id AND s.estado = 'activa'
+       JOIN lm_contacts k ON k.id = cs.contact_id
+       LEFT JOIN lm_companies co ON co.id = k.company_id
+      WHERE cs.estado = 'pausado' AND cs.pausa_dato IS NOT NULL
+        AND cs.paused_reason IN ('variables_vacias','linkedin_sin_url','dato_falta_email','dato_falta_linkedin')
+        AND NOT (COALESCE(k.disposition,'') = ANY($1::text[]))
+        AND ${require('./campaignConfig').reanudaSola('cs')}
+      ORDER BY cs.pausa_revisada ASC NULLS FIRST, cs.id LIMIT 100`, [_FUERA]);
+  let n = 0;
+  for (const enr of rows) {
+    try {
+      await pool.query('UPDATE lm_contact_sequences SET pausa_revisada=NOW() WHERE id=$1', [enr.enr_id]);
+      const motivo = enr.paused_reason;
+      if (!(await _datoCompleto(pool, enr))) continue;
+      const r = await pool.query(
+        `UPDATE lm_contact_sequences SET estado='activo', paused_reason='', pausa_dato=NULL, pausa_revisada=NULL, next_action_at=COALESCE(next_action_at, NOW())
+          WHERE id=$1 AND estado='pausado' AND paused_reason=$2`, [enr.enr_id, motivo]);
+      if (!r.rowCount) continue;
+      n++;
+      if (motivo.startsWith('dato_')) await pool.query("UPDATE lm_contacts SET data_issue='' WHERE id=$1 AND user_id=$2 AND data_issue=$3", [enr.contact_id, enr.user_id, motivo.slice(5)]);
+      if (motivo === 'variables_vacias') await pool.query(
+        `UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente' AND tipo='tarea'
+            AND nota LIKE 'Mensaje sin enviar:%' AND position($3 in nota) > 0`, [enr.user_id, enr.contact_id, '«' + enr.seq_nombre + '»']);
+      await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, nota, fecha, estado) VALUES ($1,$2,'nota',$3,NOW(),'hecha')`,
+        [enr.user_id, enr.contact_id, '[' + enr.seq_nombre + '] Dato completado: la secuencia se reanudó sola']);
+    } catch (e) { console.warn('[send-engine] reanudar-con-datos', enr.enr_id, e.message); }
+  }
+  if (n) console.log(`[send-engine] ${n} contacto(s) reanudados: ya tienen el dato que faltaba`);
+  return n;
 }
 
 // Festivos: cada 15 min se recolocan las tandas sin empezar (quien descansa espera y entran los de otras zonas) y en cada pasada
@@ -1569,6 +1635,7 @@ async function tick(pool, apiBase, gmailCallback) {
   try {
     await _autoActivate(pool).catch(e => console.warn('[send-engine] auto-activar:', e.message));
     await _reanudarConEmail(pool).catch(e => console.warn('[send-engine] reanudar-con-email:', e.message));
+    await _reanudarConDatos(pool).catch(e => console.warn('[send-engine] reanudar-con-datos:', e.message));
     await _festivos(pool).catch(e => console.warn('[send-engine] festivos:', e.message));
     await _draftPreapproved(pool).catch(e => console.warn('[send-engine] draft-preaprobado:', e.message));
     await _flushScheduled(pool, apiBase).catch(e => console.warn('[send-engine] scheduled:', e.message));
@@ -1610,4 +1677,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
+module.exports = { reanudarConDatos: _reanudarConDatos, reanudarConEmail: _reanudarConEmail, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };

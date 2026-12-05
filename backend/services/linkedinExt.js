@@ -334,7 +334,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   const sendEngine = () => require('./sendEngine');
   const pausarInscripcion = async (a, motivo, nota) => {
     if (!a.contact_id || !a.sequence_id) return;
-    const r = await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$4 WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3 AND estado='activo'`, [a.user_id, a.contact_id, a.sequence_id, motivo]);
+    const r = await pool.query(`UPDATE lm_contact_sequences SET estado='pausado', paused_reason=$4, pausa_dato=$5, pausa_revisada=NULL WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3 AND estado='activo'`, [a.user_id, a.contact_id, a.sequence_id, motivo, motivo === 'linkedin_sin_url' ? '' : null]);
     if (r.rowCount) await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, nota, fecha, estado) VALUES ($1,$2,'pausa_secuencia',$3,NOW(),'hecha')`, [a.user_id, a.contact_id, nota]).catch(() => {});
   };
   // ── Reintento automático ante errores TÉCNICOS (distinto de cuando la persona responde o se pausa por decisión): hasta 3 reintentos, a las 2 h, ~20 h y ~24 h.

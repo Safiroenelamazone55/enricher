@@ -1731,6 +1731,9 @@ async function initDb() {
     // Fecha en que el paso ACTUAL quedó activo (= día en que se completó el anterior). El siguiente paso
     // se agenda desde aquí (retraso corre la cadencia, como Outreach). NULL → ancla en start_date/created_at.
     await pool.query(`ALTER TABLE lm_contact_sequences ADD COLUMN IF NOT EXISTS paso_date DATE;`);
+    // Pausado porque falta un dato: pausa_dato <> NULL = puede seguir solo al completarlo (guarda el valor que había); pausa_revisada = turno de revisión.
+    await pool.query(`ALTER TABLE lm_contact_sequences ADD COLUMN IF NOT EXISTS pausa_dato TEXT;`);
+    await pool.query(`ALTER TABLE lm_contact_sequences ADD COLUMN IF NOT EXISTS pausa_revisada TIMESTAMPTZ;`);
     await pool.query(`CREATE INDEX IF NOT EXISTS lm_cseq_next_idx ON lm_contact_sequences (estado, next_action_at);`);
     // Lista de exclusión de empresas (no contactar). scope: global | cliente | campana | secuencia. Ver services/exclusions.js.
     await pool.query(`
