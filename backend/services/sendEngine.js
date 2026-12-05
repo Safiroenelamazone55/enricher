@@ -138,7 +138,9 @@ async function attachCustom(pool, ctx, uidFallback) {
     ctx._extra = {
       personal_email: k.email_personal, phone: k.telefono, mobile: k.movil, seniority: k.seniority, department: k.departamento, departamento: k.departamento,
       buyer_role: k.buyer_role, contact_priority: k.contact_priority, linkedin: k.linkedin, region: k.region, stage: k.estado, source: k.fuente,
-      company_name: co.nombre || k.empresa_nombre, company_domain: co.dominio || _hostDe(co.website), company_website: co.website, company_industry: co.industria,
+      company_name: co.nombre || k.empresa_nombre,
+      // Sin dominio ni web en la empresa, vale el del email profesional (la misma regla con la que se revisa DKIM · DMARC · SPF).
+      company_domain: co.dominio || _hostDe(co.website) || require('./columnService').dominioDe({ email: k.email }), company_website: co.website, company_industry: co.industria,
       company_size: co.tamano, company_revenue: co.ingresos, company_city: co.ciudad, company_country: co.pais, company_target_tier: co.target_tier,
       company_segmento: co.segmento, company_linkedin: co.linkedin,
     };

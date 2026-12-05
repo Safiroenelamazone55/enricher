@@ -30430,7 +30430,7 @@ ${rhead}${foot}
       + 'Answer in Spanish. LINE 1: ONLY the email address, nothing else (no emoji, icon, label, dash or percentage), so it can be copied with a double click. LINE 2: ONLY the certainty, e.g. 85%. If you cannot recommend one: line 1 = sin recomendación, line 2 = 0%. Then: 0) Empresa verificada: sí/no y por qué; 1) Email recomendado; 2) Certeza % y por qué; 3) Dominio y estructura; 4) Ejemplos de otros empleados (nombre, cargo, correo); 5) Otros correos encontrados. If fewer than 2 examples, say certainty is low. Only if there is no email for ' + who + ', add at the end SEGUNDA OPCIÓN «Otra empresa de la persona (no es la vinculada)» with company, email and certainty (never in the first line).');
     // Operadores moderados: nombre exacto + empresa SIN comillas (los acentos/abreviaturas rompen la coincidencia exacta) + «@dominio» + palabra de contacto. Sin exclusiones que dejen la búsqueda en cero.
     const qOp = encodeURIComponent('"' + nm + '" ' + (empresa ? empresa + ' ' : '') + (dom ? '"@' + dom + '" ' : '') + '(email OR correo OR contacto)');
-    const mk = (title, ico, href, lbl) => '<a class="lm-fx-i lm-fx-i--lbl" title="' + esc(title) + '" href="' + href + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this)">' + ico + '<b>' + lbl + '</b></a>';
+    const mk = (title, ico, href, lbl) => '<a class="lm-fx-i lm-fx-i--lbl" title="' + esc(title) + '" href="' + href + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'' + (lbl === 'IA' ? 'ia' : 'buscar') + '\')">' + ico + '<b>' + lbl + '</b></a>';
     return mk('Búsqueda inteligente (Google con IA): busca su email; si no es público, deduce el formato con otros empleados de la empresa y propone uno', NI('sparkles', 14), 'https://www.google.com/search?hl=es&q=' + qAI, 'IA')
       + mk('Búsqueda con operadores: nombre exacto + empresa + «@dominio» + email/correo', NI('search', 14), 'https://www.google.com/search?q=' + qOp, 'Buscar');
   }
@@ -30464,12 +30464,12 @@ ${rhead}${foot}
       const slot = (title, inner, attrs, on, lbl) => on ? '<a class="lm-fx-i' + (lbl ? ' lm-fx-i--lbl' : '') + '" title="' + esc(title) + '" ' + attrs + (/\sonclick=/.test(' ' + attrs) ? '' : ' onclick="event.stopPropagation()"') + '>' + inner + (lbl ? '<b>' + lbl + '</b>' : '') + '</a>' : '<span class="lm-fx-i lm-fx-i--off" title="Sin dato">–</span>';
       const wa = _waDigits(c);
       const icons = [
-        slot('Abrir su LinkedIn', NI('linkedin', 14), 'href="' + esc(fx(c.linkedin)) + '" target="_blank" rel="noopener"', !!c.linkedin),
-        slot('Abrir su Sales Navigator', NI('compass', 14), 'href="' + esc(fx(c.linkedin_sales_nav)) + '" target="_blank" rel="noopener"', !!c.linkedin_sales_nav),
-        slot('Sitio de la empresa', NI('external', 14), 'href="' + esc(site) + '" target="_blank" rel="noopener"', !!site),
+        slot('Abrir su LinkedIn', NI('linkedin', 14), 'href="' + esc(fx(c.linkedin)) + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'linkedin\')"', !!c.linkedin),
+        slot('Abrir su Sales Navigator', NI('compass', 14), 'href="' + esc(fx(c.linkedin_sales_nav)) + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'nav\')"', !!c.linkedin_sales_nav),
+        slot('Sitio de la empresa', NI('external', 14), 'href="' + esc(site) + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'web\')"', !!site),
         wa ? slot('Abrir WhatsApp', NI('whatsapp', 14), 'href="javascript:void(0)" onclick="event.stopPropagation();LeadManagerModule.openWaFor(' + c.id + ')"', true) : slot('Llamar: ' + tel, NI('phone', 14), 'href="tel:' + esc(tel) + '"', !!tel),
-        slot('Búsqueda inteligente (Google con IA): busca su email; si no es público, deduce el formato con otros empleados de la empresa y propone uno', NI('sparkles', 14), 'href="https://www.google.com/search?hl=es&q=' + qAI + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this)"', true, 'IA'),
-        slot('Búsqueda con operadores: nombre exacto + empresa + «@dominio» + email/correo', NI('search', 14), 'href="https://www.google.com/search?q=' + qOp + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this)"', true, 'Buscar'),
+        slot('Búsqueda inteligente (Google con IA): busca su email; si no es público, deduce el formato con otros empleados de la empresa y propone uno', NI('sparkles', 14), 'href="https://www.google.com/search?hl=es&q=' + qAI + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'ia\')"', true, 'IA'),
+        slot('Búsqueda con operadores: nombre exacto + empresa + «@dominio» + email/correo', NI('search', 14), 'href="https://www.google.com/search?q=' + qOp + '" target="_blank" rel="noopener" onclick="return LeadManagerModule.fxPop(event,this,\'buscar\')"', true, 'Buscar'),
       ].join('');
       const tag = bad === 'rebote'
         ? '<span class="lm-fix-tag lm-fix-tag--rebote" title="' + esc((c.email || '') + (sq ? ' · ' + sq : '')) + '">Email rebotó</span>'
@@ -31572,11 +31572,13 @@ ${rhead}${foot}
     } catch (err) { showBanner('Error: ' + err.message, 'error'); }
   }
   // ── Panel de ejecución de tarea (task flow estilo Outreach) ──
+  const _domDeEmail = v => { const h = (String(v || '').split('@')[1] || '').trim().toLowerCase().replace(/^www\./, ''); return /^[a-z0-9._-]+\.[a-z]{2,}$/.test(h) && !/^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|aol|protonmail|proton|gmx|msn)\./.test(h) ? h : ''; };
   // Datos básicos de un prospecto, con todos los nombres con los que se pueden escribir.
   function _seqVarMap(s) {
     const full = [s.nombre, s.apellido].filter(Boolean).join(' ');
     const empresa = s.company_nombre || s.empresa_nombre || '';
-    const dom = s.company_dominio || s.company_domain || String(s.company_website || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').split(/[\/?#\s]/)[0].toLowerCase();
+    // Sin dominio ni web en la empresa, vale el del email profesional (igual que el motor de envío).
+    const dom = s.company_dominio || s.company_domain || String(s.company_website || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').split(/[\/?#\s]/)[0].toLowerCase() || _domDeEmail(s.email);
     return {
       first_name: s.nombre, firstname: s.nombre, name: s.nombre, nombre: s.nombre, first: s.nombre,
       last_name: s.apellido, lastname: s.apellido, apellido: s.apellido, last: s.apellido, surname: s.apellido,
@@ -31782,9 +31784,14 @@ ${rhead}${foot}
     return old();
   }
   _winExtPing();
-  function fxPop(ev, a) {
+  // Con FLOW 0.16+ todo va a UNA sola ventana normal al costado, una pestaña por tipo (así funcionan Apollo y las demás extensiones).
+  function fxPop(ev, a, tipo) {
     if (ev) ev.stopPropagation();
     const url = a && a.href; if (!url) return true;
+    if (document.documentElement.dataset.flowLado) { _flowAbrir('abrir_lado', url, tipo); return false; }
+    const esLi = tipo === 'linkedin' || tipo === 'nav';
+    if (esLi) { if (!document.documentElement.dataset.flowAbre) return true; _liAbrir(url); return false; }
+    if (tipo === 'web') return true;
     try { if (_novaWin('busqueda', url, 'nova_busqueda', 'popup=yes,')) return false; } catch (e) { /* sin ventana emergente: se abre como pestaña */ }
     return true;
   }
@@ -31801,10 +31808,13 @@ ${rhead}${foot}
   // LinkedIn se abre SIEMPRE en una ventana normal (con pestañas): en las «emergentes» Chrome no muestra ninguna extensión, ni FLOW ni otras.
   // Con FLOW 0.15+ se reutiliza una sola ventana de trabajo y su panel se abre al lado; sin él, es una pestaña nueva.
   function _liAbrir(url) {
+    if (!document.documentElement.dataset.flowAbre) { window.open(url, '_blank'); return; }
+    _flowAbrir('abrir_linkedin', url);
+  }
+  function _flowAbrir(orden, url, tipo) {
     const pestana = () => { window.open(url, '_blank'); };
-    if (!document.documentElement.dataset.flowAbre) { pestana(); return; }
     const pantalla = { w: screen.availWidth, h: screen.availHeight, x: screen.availLeft || 0, y: screen.availTop || 0 };
-    _liExt('abrir_linkedin', { url, pantalla }, 3500).then(r => { if (!r || !r.ok) pestana(); }).catch(pestana);
+    _liExt(orden, { url, tipo, pantalla }, 3500).then(r => { if (!r || !r.ok) pestana(); }).catch(pestana);
   }
   function seqOpenLinkedIn(cid, kind) {
     const c = _contacts.find(x => x.id === cid), u = _liUrls(c);

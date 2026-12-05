@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.15.1';
+const VERSION = '0.16.0';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -47,15 +47,19 @@ async function logErr(nivel, tipo, msg, ctx) {
     if (nivel !== 'info' && tipo !== 'red') api('/ext/log', { nivel, tipo, msg: it.msg, ctx: it.ctx, version: VERSION }).catch(() => {});
   } catch (_) {}
 }
-// ── Ventana de trabajo de LinkedIn ──
-// Nova pide abrir un perfil o sus publicaciones. Se usa una ventana NORMAL (con pestañas): en las ventanas «emergentes» Chrome no muestra
-// ninguna extensión. Se reutiliza siempre la misma, FLOW se abre a su lado y la página se acomoda. Recuerda el tamaño que le dejes.
+// ── Ventana de trabajo ──
+// Nova pide abrir un perfil, Sales Navigator, la web de la empresa o una búsqueda. Se usa UNA sola ventana NORMAL (con pestañas): en las ventanas
+// «emergentes» Chrome no muestra ninguna extensión (ni FLOW, ni Apollo…). Cada tipo de enlace tiene su pestaña dentro de esa ventana y se
+// reutiliza con el siguiente prospecto, así no se llena todo de ventanas ni de pestañas. Con LinkedIn, FLOW se abre a su lado. Recuerda el tamaño.
 const esLinkedIn = u => { try { const x = new URL(String(u || '')); return x.protocol === 'https:' && /(^|\.)linkedin\.com$/i.test(x.hostname); } catch (_) { return false; } };
+const esWeb = u => { try { return /^https?:$/.test(new URL(String(u || '')).protocol); } catch (_) { return false; } };
+const TIPOS = new Set(['linkedin', 'nav', 'web', 'ia', 'buscar']);
+const leerVentana = async () => (await chrome.storage.local.get({ liVentana: null })).liVentana;
 async function ventanaDeTrabajo() {
-  const { liVentana } = await chrome.storage.local.get({ liVentana: null });
-  if (!liVentana || !liVentana.id) return { win: 0, pos: (liVentana && liVentana.pos) || null };
-  try { const w = await chrome.windows.get(liVentana.id); if (w.type === 'normal') return { win: w.id, pos: liVentana.pos || null }; } catch (_) {}
-  return { win: 0, pos: liVentana.pos || null };
+  const v = await leerVentana();
+  if (!v || !v.id) return { win: 0, pos: (v && v.pos) || null };
+  try { const w = await chrome.windows.get(v.id); if (w.type === 'normal') return { win: w.id, pos: v.pos || null }; } catch (_) {}
+  return { win: 0, pos: v.pos || null };
 }
 function medidas(pantalla, pos) {
   const p = pantalla || {}, W = Number(p.w) || 1366, H = Number(p.h) || 768, x = Number(p.x) || 0, y = Number(p.y) || 0;
@@ -67,51 +71,72 @@ function medidas(pantalla, pos) {
   const width = Math.round(Math.min(W, Math.max(1100, W * 0.66)));   // sitio para LinkedIn y el panel de FLOW
   return { width, height: Math.round(H), left: Math.round(x + W - width), top: Math.round(y) };
 }
+let turno = Promise.resolve(), enCurso = 0;   // en fila: dos clics seguidos no abren dos ventanas
 // El panel solo se puede abrir dentro del mismo clic: por eso se pide ANTES de cualquier espera, y en la ventana nueva desde la propia respuesta de Chrome.
-function abrirLinkedIn(datos, send) {
-  const d = datos || {};
-  if (!esLinkedIn(d.url)) { send({ ok: false, error: 'sitio_no_permitido' }); return; }
+function abrirLado(datos, send, desde) {
+  const d = datos || {}, url = String(d.url || '');
+  if (!esWeb(url)) { send({ ok: false, error: 'sitio_no_permitido' }); return; }
+  const li = esLinkedIn(url);
+  const tipo = TIPOS.has(d.tipo) ? d.tipo : !li ? 'web' : /linkedin\.com\/sales\//i.test(url) ? 'nav' : 'linkedin';
   const panel = windowId => chrome.sidePanel.open({ windowId }).then(() => true, () => false);
-  const guardar = async id => { const { liVentana } = await chrome.storage.local.get({ liVentana: null }); await chrome.storage.local.set({ liVentana: { ...(liVentana || {}), id } }); };
-  const terminar = async (id, abierto, nueva) => {
-    if (!abierto) await chrome.storage.local.set({ invitarPanel: { t: Date.now() } });   // LinkedIn mostrará «pulsa aquí» junto al botón de FLOW
-    await guardar(id);
-    send({ ok: true, win: id, panel: abierto, nueva });
+  const libre = !enCurso, pedida = Number(d.win) || 0;
+  const antes = li && libre && pedida && pedida !== desde ? panel(pedida) : null;
+  let pos = d.pos || null;
+  const terminar = async (id, tabId, abierto, nueva) => {
+    if (li && !abierto) await chrome.storage.local.set({ invitarPanel: { t: Date.now() } });   // LinkedIn mostrará «pulsa aquí» junto al botón de FLOW
+    const v = (await leerVentana()) || {};
+    const tabs = nueva || v.id !== id ? {} : { ...(v.tabs || {}) };
+    if (tabId) tabs[tipo] = tabId;
+    await chrome.storage.local.set({ liVentana: { ...v, id, tabs } });
+    send({ ok: true, win: id, panel: !!abierto, nueva });
   };
-  const crear = () => {
-    const base = { url: d.url, type: 'normal', focused: true };
-    const hecha = w => { panel(w.id).then(ok => terminar(w.id, ok, true)); };
-    chrome.windows.create({ ...base, ...medidas(d.pantalla, d.pos) }, w => {
+  const crear = () => new Promise((listo, falla) => {
+    const base = { url, type: 'normal', focused: true };
+    const hecha = w => { (li ? panel(w.id) : Promise.resolve(false)).then(ok => terminar(w.id, w.tabs && w.tabs[0] && w.tabs[0].id, ok, true)).then(listo, falla); };
+    chrome.windows.create({ ...base, ...medidas(d.pantalla, pos) }, w => {
       if (!chrome.runtime.lastError && w) return hecha(w);
       // posición guardada fuera de la pantalla actual (cambiaste de monitor): se abre con la medida normal
-      chrome.windows.create(base, w2 => { if (chrome.runtime.lastError || !w2) return send({ ok: false, error: 'no_pude_abrir' }); hecha(w2); });
+      chrome.windows.create(base, w2 => { if (chrome.runtime.lastError || !w2) return falla(new Error('no_pude_abrir')); hecha(w2); });
     });
+  });
+  const usar = async id => {
+    let win, tabs;
+    try { win = await chrome.windows.get(id); if (win.type !== 'normal') return false; tabs = await chrome.tabs.query({ windowId: id }); } catch (_) { return false; }
+    if (!tabs.length) return false;
+    const v = await leerVentana(), mias = (v && v.id === id && v.tabs) || {};
+    const deOtro = new Set(Object.keys(mias).filter(k => k !== tipo).map(k => mias[k]));
+    // La pestaña de este tipo; en LinkedIn, si aún no tiene, vale una de LinkedIn que no sea de otro tipo; y si no, una pestaña nueva
+    const libreLi = x => !deOtro.has(x.id) && esLinkedIn(x.url || x.pendingUrl);
+    let tab = tabs.find(x => x.id === mias[tipo]) || (li ? tabs.find(x => x.active && libreLi(x)) || tabs.find(libreLi) : null);
+    if (tab) await chrome.tabs.update(tab.id, { url, active: true }); else tab = await chrome.tabs.create({ windowId: id, url, active: true });
+    await chrome.windows.update(id, win.state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
+    await terminar(id, tab.id, antes ? await antes : li ? await panel(id) : false, false);
+    return true;
   };
-  const id = Number(d.win) || 0;
-  if (!id) { crear(); return; }
-  const p = panel(id);
-  chrome.tabs.query({ windowId: id }).then(async tabs => {
-    if (!tabs.length) { crear(); return; }
-    // Se reutiliza la pestaña de LinkedIn que estás mirando; si estás en otra cosa, la que ya tenía LinkedIn; y si no hay, una pestaña nueva
-    const t = tabs.find(x => x.active && esLinkedIn(x.url || x.pendingUrl)) || tabs.find(x => esLinkedIn(x.url || x.pendingUrl));
-    if (t) await chrome.tabs.update(t.id, { url: d.url, active: true }); else await chrome.tabs.create({ windowId: id, url: d.url, active: true });
-    const w = await chrome.windows.get(id);
-    await chrome.windows.update(id, w.state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
-    await terminar(id, await p, false);
-  }).catch(() => crear());
+  const paso = async () => {
+    let id = pedida;
+    // LinkedIn con la fila libre no puede esperar (se perdería el clic): usa la ventana que le pasa la página. El resto lee la guardada.
+    if (!(li && libre)) { const v = await ventanaDeTrabajo(); id = v.win; pos = pos || v.pos; }
+    if (id === desde) id = 0;   // nunca encima de la propia ventana de Nova
+    if (id && await usar(id)) return;
+    await crear();
+  };
+  enCurso++;
+  turno = (libre ? paso() : turno.then(paso)).catch(() => send({ ok: false, error: 'no_pude_abrir' })).finally(() => { enCurso--; });
 }
 chrome.windows.onBoundsChanged && chrome.windows.onBoundsChanged.addListener(async w => {
-  const { liVentana } = await chrome.storage.local.get({ liVentana: null });
-  if (!liVentana || liVentana.id !== w.id || w.state !== 'normal') return;
-  await chrome.storage.local.set({ liVentana: { id: w.id, pos: { width: w.width, height: w.height, left: w.left, top: w.top } } });
+  const v = await leerVentana();
+  if (!v || v.id !== w.id || w.state !== 'normal') return;
+  await chrome.storage.local.set({ liVentana: { ...v, pos: { width: w.width, height: w.height, left: w.left, top: w.top } } });
 });
 
 chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (!m) return false;
-  if (m.cmd === 'li_ventana' || m.cmd === 'abrir_linkedin') {
+  if (m.cmd === 'li_ventana' || m.cmd === 'abrir_linkedin' || m.cmd === 'abrir_lado') {
     if (!/^https:\/\/app\.novacentrax\.com\//i.test((_s && _s.url) || '')) { send({ ok: false, error: 'origen' }); return false; }
     if (m.cmd === 'li_ventana') { ventanaDeTrabajo().then(send).catch(() => send({ win: 0, pos: null })); return true; }
-    abrirLinkedIn(m.datos, send); return true;
+    if (m.cmd === 'abrir_linkedin' && !esLinkedIn(m.datos && m.datos.url)) { send({ ok: false, error: 'sitio_no_permitido' }); return false; }
+    abrirLado(m.datos, send, (_s && _s.tab && _s.tab.windowId) || 0); return true;
   }
   // Muñeco flotante: Chrome solo deja abrir el panel dentro del mismo clic, así que va primero y sin esperas
   if (m.cmd === 'abrirPanel') {
