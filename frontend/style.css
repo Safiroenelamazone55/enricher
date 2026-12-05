@@ -22986,3 +22986,4 @@ button.nv-chip:hover{filter:brightness(.96)}
 .cs-prog{padding:10px 18px 0;border-top:1px solid #E7EBF0}.cs-prog div{height:6px;border-radius:4px;background:#E7EBF0;overflow:hidden}.cs-prog i{display:block;height:100%;background:#00804C;transition:width .25s}.cs-prog span{display:block;margin-top:5px;font-size:11.5px;color:#6B7A90}
 .cs-ft{display:flex;align-items:center;gap:8px;padding:11px 18px;border-top:1px solid #E7EBF0}.cs-ft .sp{flex:1}
 .cs-ft .btn--primary{background:#00804C;border-color:#00804C;color:#fff}.cs-ft .btn--primary:hover{background:#006B40;border-color:#006B40}
+.ll-t:has(th.ll-ck:first-child) td:nth-child(2),.ll-t:has(th.ll-ck:first-child) th:nth-child(2){box-shadow:-4px 0 0 #fff}

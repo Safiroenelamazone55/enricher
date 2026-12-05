@@ -26669,7 +26669,7 @@ const LeadManagerModule = (() => {
     const cabeza = nvo ? '' : `<label class="cs-l" for="cs-tit">Etiqueta del campo</label>
       <input id="cs-tit" class="form-input" maxlength="60" value="${esc(s.titulo)}" oninput="LeadManagerModule.csSet('titulo',this.value)">
       <label class="cs-l" for="cs-var">Variable asignada</label>
-      ${s.kind === 'var' ? `<div class="cs-var"><i>{{</i><input id="cs-var" maxlength="60" style="width:${Math.max(3, _varTok(s.varName).length)}ch" value="${esc(_varTok(s.varName))}" oninput="this.style.width=Math.max(3,this.value.length)+'ch';LeadManagerModule.csSet('varName',this.value)"><i>}}</i><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>
+      ${s.kind === 'var' ? `<div class="cs-var"><i>{{</i><input id="cs-var" maxlength="60" value="${esc(_varTok(s.varName))}" oninput="LeadManagerModule.csAncho(this);LeadManagerModule.csSet('varName',this.value)"><i>}}</i><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>
       <label class="cs-chk"><input type="checkbox" ${s.actualizar ? 'checked' : ''} onchange="LeadManagerModule.csSet('actualizar',this.checked)"> Si la cambio, actualizar también los mensajes que la usan</label>`
       : tok ? `<div class="cs-var is-ro"><code class="nv-chip">{{${esc(tok)}}}</code><button type="button" onclick="LeadManagerModule.llVarCopy('${tok}')">Copiar</button></div>` : ''}
       <p class="cs-h">${_usoTxt(usa)}</p>
@@ -26687,7 +26687,10 @@ const LeadManagerModule = (() => {
         ${nvo ? '' : `<button type="button" class="btn ${puede ? 'btn--ghost' : 'btn--primary'} btn--sm" ${oc} onclick="LeadManagerModule.csGuardar(false)">Guardar</button>`}
         ${puede ? `<button type="button" class="btn btn--primary btn--sm" ${oc} onclick="LeadManagerModule.csGuardar(true)">${s.ocupado === 'run' ? 'Revisando…' : regla ? 'Recalcular' : nvo ? 'Crear y revisar' : 'Generar'}</button>` : ''}</footer></aside>`;
     const nb = w.querySelector('.cs-body'); if (nb) nb.scrollTop = top;
+    csAncho(w.querySelector('#cs-var'));
   }
+  // el campo de la variable mide lo que su texto, para que las llaves queden pegadas
+  function csAncho(i) { if (!i) return; i.style.width = '1px'; i.style.width = Math.max(24, i.scrollWidth + 2) + 'px'; }
   function csUsar(n) { if (!_cs) return; _cs.varName = n; _cs.actualizar = false; _csPaint(); }
   function csPrompt(t) { if (!_cs) return; _cs.ia.prompt = t.value; const v = document.getElementById('cs-vars'); if (v) v.hidden = !t.value.slice(0, t.selectionStart).endsWith('/'); }
   function csVars() { const v = document.getElementById('cs-vars'); if (v) v.hidden = !v.hidden; }
@@ -47669,7 +47672,7 @@ ${rhead}${foot}
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, cpSetStage,
-    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, cmDo, cmRun, cmSub, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColInfo, llColHide, cmDo, cmRun, cmSub, csAncho, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,
