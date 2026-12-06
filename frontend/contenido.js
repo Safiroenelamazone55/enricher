@@ -188,16 +188,19 @@ const ContenidoModule = (() => {
     return `<div class="ct-ev ct-ev--${_e(p.estado)}" draggable="true" ondragstart="ContenidoModule.dragStart(event,${p.id})" onclick="event.stopPropagation();ContenidoModule.abrir(${p.id})" style="${col ? '--pc:' + _e(col) : ''}" title="${_e(p.titulo)}">${p.hora_plan ? `<b>${_e(p.hora_plan)}</b> ` : ''}${_e(p.titulo)}</div>`;
   }
   function _celda(d, items, extra) {
-    const k = _iso(d), hoy = _hoy();
+    const k = _iso(d), hoy = _hoy(), hu = _huecosDia(k), maxH = _cal.modo === 'semana' ? 12 : Math.max(0, 3 - items.length);
     return `<div class="ct-day${extra || ''}${k === hoy ? ' is-today' : ''}${k === _cal.sel ? ' is-sel' : ''}" ondragover="event.preventDefault()" ondrop="ContenidoModule.soltarDia(event,'${k}')" onclick="ContenidoModule.dia('${k}')">
       <div class="ct-day__n"><span>${d.getDate()}</span><button type="button" class="ct-day__add" title="Nueva pieza este día" onclick="event.stopPropagation();ContenidoModule.nueva('${k}')">＋</button></div>
       ${items.slice(0, _cal.modo === 'semana' ? 30 : 3).map(_evHtml).join('')}${_cal.modo === 'mes' && items.length > 3 ? `<div class="ct-more">+${items.length - 3} más</div>` : ''}
+      ${hu.slice(0, maxH).map(h => `<button type="button" class="ct-slot" title="Horario libre: escribir un post para esta hora" onclick="event.stopPropagation();ContenidoModule.escribirEn('${k}','${h}')">${_e(h)}</button>`).join('')}
       ${items.length ? `<div class="ct-dots">${items.slice(0, 5).map(p => `<i class="ct-dot ct-dot--${_e(p.estado)}"></i>`).join('')}</div>` : ''}</div>`;
   }
   function _vCal() {
     const now = new Date(); if (!_cal.y) { _cal.y = now.getFullYear(); _cal.m = now.getMonth(); }
     if (!_cal.ref) { const r = new Date(now); r.setDate(r.getDate() - ((r.getDay() + 6) % 7)); _cal.ref = _iso(r); }
-    const v = _visibles().filter(p => p.fecha_plan), byDay = {};
+    if (!(_slotCid() in _slots)) { _slots[_slotCid()] = null; _slotsCarga(true).then(() => { if (_sec === 'contenido-cal') _pintar(); }); }
+    if (_cal.modo === 'dia') return _vAgenda();
+    const v = _visibles().filter(p => p.fecha_plan && _verOk(p)), byDay = {};
     v.forEach(p => { const k = _d10(p.fecha_plan); (byDay[k] = byDay[k] || []).push(p); });
     Object.values(byDay).forEach(a => a.sort((x, y) => (x.hora_plan || '99').localeCompare(y.hora_plan || '99')));
     let cells = '', titulo = '';
@@ -213,12 +216,134 @@ const ContenidoModule = (() => {
     const sinFecha = _visibles().filter(p => !p.fecha_plan && p.estado !== 'idea' && p.estado !== 'publicado');
     const selList = _cal.sel ? (byDay[_cal.sel] || []) : [];
     const camps = (_D.campaigns || []).filter(c => !_f.client || String(c.client_id) === _f.client);
-    return `${_filtros()}<div class="ct-calh"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(-1)">‹</button><b>${_e(titulo)}</b><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(1)">›</button><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(0)">Hoy</button>
-        <span class="ct-seg"><button type="button" class="${_cal.modo === 'mes' ? 'on' : ''}" onclick="ContenidoModule.modo('mes')">Mes</button><button type="button" class="${_cal.modo === 'semana' ? 'on' : ''}" onclick="ContenidoModule.modo('semana')">Semana</button></span></div>
+    return `${_filtros()}${_calBarra(titulo)}
       ${camps.length ? `<div class="ct-legend">${camps.map(c => `<span><i style="background:${_e(c.color)}"></i>${_e(c.nombre)}</span>`).join('')}</div>` : ''}
       <div class="ct-cal"><div class="ct-wd">${DIAS.map(x => `<span>${x}</span>`).join('')}</div><div class="ct-grid${_cal.modo === 'semana' ? ' is-week' : ''}">${cells}</div></div>
       ${_cal.sel ? `<div class="ct-agenda"><h4>${_e(_fechaL(_cal.sel))} <button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.nueva('${_cal.sel}')">＋ Nueva pieza</button></h4>${selList.map(_card).join('') || '<div class="ct-empty">Nada planificado este día.</div>'}</div>` : ''}
       ${sinFecha.length ? `<div class="ct-agenda"><h4>Sin fecha asignada (${sinFecha.length})</h4><div class="ct-wrapcards">${sinFecha.map(_card).join('')}</div></div>` : ''}`;
+  }
+
+  // ══ AGENDA POR HORARIOS (la cola de Taplio: tus horarios por cliente, huecos libres, rellenar y mezclar) ══
+  let _slots = {}, _cver = 'todo';
+  const _slotCid = () => Number(_f.client) || 0;
+  async function _slotsCarga(force, cid) {
+    const c = cid == null ? _slotCid() : cid;
+    if (_slots[c] && !force) return _slots[c];
+    try { _slots[c] = await _j('/content/slots?client_id=' + c + '&n=20'); } catch (_) { _slots[c] = null; }
+    return _slots[c];
+  }
+  const _esError = p => Object.values(p.publicaciones || {}).some(x => x && x.ok === false);
+  function _verOk(p) { return _cver === 'programado' ? p.estado === 'programado' : _cver === 'publicado' ? p.estado === 'publicado' : _cver === 'error' ? _esError(p) : true; }
+  const _horaYa = () => { const d = new Date(); return _pad(d.getHours()) + ':' + _pad(d.getMinutes()); };
+  // Horarios libres de un día para el cliente elegido (o la cuenta personal): solo a futuro y si nada ocupa esa hora.
+  function _huecosDia(k) {
+    const s = _slots[_slotCid()], hoy = _hoy();
+    if (!s || k < hoy || _cver === 'publicado' || _cver === 'error') return [];
+    const dw = (new Date(k + 'T00:00:00').getDay() + 6) % 7, cid = _slotCid();
+    const ocup = new Set((_D.pieces || []).filter(p => (p.client_id || 0) === cid && _d10(p.fecha_plan) === k && ['programado', 'publicado'].includes(p.estado)).map(p => (p.hora_plan || '09:00').slice(0, 5)));
+    return s.horarios.filter(x => x.dias[dw] === '1' && !ocup.has(x.h) && !(k === hoy && x.h <= _horaYa())).map(x => x.h);
+  }
+  function _calBarra(titulo) {
+    const vers = [['todo', 'Todo'], ['programado', 'Programados'], ['publicado', 'Publicados'], ['error', 'Con errores']];
+    const nErr = (_D.pieces || []).filter(_esError).length;
+    return `<div class="ct-calh"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(-1)" aria-label="Anterior">‹</button><b>${_e(titulo)}</b><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(1)" aria-label="Siguiente">›</button><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(0)">Hoy</button>
+      <span class="ct-seg"><button type="button" class="${_cal.modo === 'mes' ? 'on' : ''}" onclick="ContenidoModule.modo('mes')">Mes</button><button type="button" class="${_cal.modo === 'semana' ? 'on' : ''}" onclick="ContenidoModule.modo('semana')">Semana</button><button type="button" class="${_cal.modo === 'dia' ? 'on' : ''}" onclick="ContenidoModule.modo('dia')">Por día</button></span>
+      <span class="ct-seg">${vers.map(([k, l]) => `<button type="button" class="${_cver === k ? 'on' : ''}" onclick="ContenidoModule.calVer('${k}')">${l}${k === 'error' && nErr ? ` <i class="ct-nerr">${nErr}</i>` : ''}</button>`).join('')}</span>
+      <span class="ct-grow"></span><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.calAcciones(this)">Acciones ▾</button></div>`;
+  }
+  // Vista «Por día»: 14 días desde la fecha elegida, cada uno con lo programado y sus horarios libres.
+  function _vAgenda() {
+    if (!_cal.d0) _cal.d0 = _hoy();
+    const ini = new Date(_cal.d0 + 'T00:00:00'), fin = new Date(ini); fin.setDate(ini.getDate() + 13);
+    const titulo = ini.getDate() + ' ' + MESES[ini.getMonth()].slice(0, 3) + ' – ' + fin.getDate() + ' ' + MESES[fin.getMonth()].slice(0, 3) + ' ' + fin.getFullYear();
+    const v = _visibles().filter(p => p.fecha_plan && _verOk(p)), s = _slots[_slotCid()], hoy = _hoy();
+    const manana = _iso(new Date(Date.now() + 864e5));
+    let dias = '', alguno = false;
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(ini); d.setDate(ini.getDate() + i); const k = _iso(d);
+      const items = v.filter(p => _d10(p.fecha_plan) === k).map(p => ({ h: (p.hora_plan || '').slice(0, 5) || '—', p }));
+      const filas = items.concat(_huecosDia(k).map(h => ({ h, libre: true }))).sort((a, b) => a.h.localeCompare(b.h));
+      if (items.length) alguno = true;
+      const nombre = (k === hoy ? 'Hoy' : k === manana ? 'Mañana' : DIAS[(d.getDay() + 6) % 7]) + ' | ' + d.getDate() + ' de ' + MESES[d.getMonth()].toLowerCase();
+      dias += `<section class="ct-ag__d"><h4>${_e(nombre)}</h4>${filas.map(x => x.libre
+        ? `<button type="button" class="ct-ag__r is-free" onclick="ContenidoModule.escribirEn('${k}','${x.h}')"><b>${_e(x.h)}</b><span>Horario libre</span><em>＋ Escribir para esta hora</em></button>`
+        : `<div class="ct-ag__r" onclick="ContenidoModule.abrir(${x.p.id})"><b>${_e(x.h)}</b><span class="ct-ag__t">${_e(x.p.titulo)}<small>${_e(_cliName(x.p.client_id))} · ${_e(_lbl(ETAPAS, x.p.estado))}${_esError(x.p) ? ' · <i class="is-bad">falló al publicar</i>' : ''}</small></span>${_redesHtml(x.p)}</div>`).join('') || '<div class="ct-ag__none">' + (k === hoy && s && s.horarios.length ? 'Ya pasaron los horarios de hoy.' : 'Sin horarios ese día.') + '</div>'}</section>`;
+    }
+    const aviso = !alguno && _cver !== 'publicado' && _cver !== 'error' ? `<div class="ct-ag__warn">No hay nada programado en estos 14 días${s && s.horarios.length ? '' : ' y no tienes horarios: créalos en Acciones → Editar horarios'}.</div>` : '';
+    return `${_filtros()}${_calBarra(titulo)}<p class="ct-hint">Horarios de <b>${_e(_slotCid() ? _cliName(_slotCid()) : 'tu cuenta personal')}</b>${_slotCid() ? '' : ' (elige un cliente arriba para ver los suyos)'} · hora de Lima.</p>${aviso}<div class="ct-ag">${dias}</div>`;
+  }
+  function calVer(k) { _cver = k; _pintar(); }
+  function calAcciones(btn) {
+    _pop(btn, `<div class="cw-mh">Acciones de la agenda</div>
+      <button type="button" class="cw-mi" onclick="ContenidoModule.horariosEditar()"><span class="cw-mi__ic">⏱</span><span><b>Editar horarios</b><small>Tus horas de publicación por día de la semana</small></span></button>
+      <button type="button" class="cw-mi" onclick="ContenidoModule.colaConfirmar('fill')"><span class="cw-mi__ic">⇤</span><span><b>Rellenar huecos</b><small>Lo programado pasa a los primeros horarios libres, en el mismo orden</small></span></button>
+      <button type="button" class="cw-mi" onclick="ContenidoModule.colaConfirmar('shuffle')"><span class="cw-mi__ic">⤨</span><span><b>Mezclar</b><small>Reparte al azar lo programado entre los mismos horarios</small></span></button>`, 'cw-pop--w cw-pop--dn');
+  }
+  function colaConfirmar(tipo) {
+    document.getElementById('cw-pop')?.remove(); document.getElementById('ct-mini')?.remove();
+    const quien = _slotCid() ? _cliName(_slotCid()) : 'tu cuenta personal';
+    const txt = tipo === 'fill' ? `Lo programado de <b>${_e(quien)}</b> se moverá a los primeros horarios libres, sin cambiar el orden.` : `Lo programado de <b>${_e(quien)}</b> se repartirá al azar entre los mismos horarios que ya ocupa.`;
+    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.onclick = e => { if (e.target === m) m.remove(); };
+    m.innerHTML = `<div class="fin-pi-box ct-mbox"><div class="fin-pi-box__hd"><h3>${tipo === 'fill' ? 'Rellenar huecos' : 'Mezclar'}</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div><div class="flt-body ct-form"><p>${txt}</p><p class="ct-hint">Solo afecta a lo que aún no ha salido.</p></div>
+      <div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--ghost btn--sm" onclick="document.getElementById('ct-mini').remove()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="ContenidoModule.colaHacer('${tipo}',this)">Confirmar</button></div></div></div>`;
+    document.body.appendChild(m);
+  }
+  async function colaHacer(tipo, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await _post('/content/queue/' + tipo, { client_id: _slotCid() });
+      (r.piezas || []).forEach(x => { const p = _D.pieces.find(y => y.id === x.id); if (p) Object.assign(p, x); });
+      document.getElementById('ct-mini')?.remove(); await _slotsCarga(true); _pintar();
+      _toast(r.cambiadas ? (r.cambiadas === 1 ? '1 post cambió de horario' : r.cambiadas + ' posts cambiaron de horario') : 'No hacía falta mover nada');
+    } catch (e) { _toast(e.message, 'error'); if (btn) btn.disabled = false; }
+  }
+  // Editor de horarios: horas × días, como «Edit your post schedule».
+  let _hEd = null;
+  async function horariosEditar() {
+    document.getElementById('cw-pop')?.remove();
+    const s = await _slotsCarga(true); if (!s) { _toast('No se pudieron cargar los horarios', 'error'); return; }
+    _hEd = { cid: _slotCid(), horarios: s.horarios.map(x => ({ ...x })), rend: s.rendimiento, tz: s.tz, verRend: false };
+    _hPintar();
+  }
+  function _hPintar() {
+    const e = _hEd; document.getElementById('ct-mini')?.remove();
+    const DS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'], FR = ['0–3 h', '3–6 h', '6–9 h', '9–12 h', '12–15 h', '15–18 h', '18–21 h', '21–24 h'];
+    const r = e.rend || { posts: 0, porHora: [], porDia: [] };
+    const barras = (rows, lbl) => { const mx = Math.max(1, ...rows.map(x => x.inter)); return rows.map(x => `<div class="ct-hr__b"><span>${lbl(x.k)}</span><i style="width:${Math.round(x.inter / mx * 100)}%"></i><b>${x.inter.toFixed(1)}</b><small>${x.n} ${x.n === 1 ? 'post' : 'posts'}</small></div>`).join(''); };
+    const rend = r.posts >= 3 ? `<p class="ct-hint">Media de interacciones de tus ${r.posts} publicaciones con resultados.</p><h5>Por franja horaria</h5>${barras(r.porHora, k => FR[k / 3])}<h5>Por día</h5>${barras(r.porDia, k => DIAS[k])}`
+      : `<p class="ct-hint">${r.posts ? 'Solo hay ' + r.posts + (r.posts === 1 ? ' publicación' : ' publicaciones') + ' con resultados' : 'Todavía no hay publicaciones con resultados'}${r.total ? ' (de ' + r.total + ' publicadas)' : ''}. Con 3 o más verás aquí a qué hora y qué día te va mejor; los resultados se anotan en Analítica.</p>`;
+    const m = document.createElement('div'); m.id = 'ct-mini'; m.className = 'fin-pi-backdrop'; m.onclick = ev => { if (ev.target === m) m.remove(); };
+    m.innerHTML = `<div class="fin-pi-box ct-mbox ct-hbox"><div class="fin-pi-box__hd"><h3>Editar horarios · ${_e(e.cid ? _cliName(e.cid) : 'cuenta personal')}</h3><button class="fin-pi-x" onclick="document.getElementById('ct-mini').remove()">✕</button></div>
+      <div class="flt-body ct-form"><table class="ct-htab"><thead><tr><th>Hora</th>${DS.map(d => `<th>${d}</th>`).join('')}<th></th></tr></thead><tbody>
+        ${e.horarios.map((x, i) => `<tr><td><input type="time" class="ct-in ct-htab__h" value="${_e(x.h)}" onchange="ContenidoModule.hEd(${i},'h',this.value)"></td>${DS.map((_, d) => `<td><input type="checkbox" ${x.dias[d] === '1' ? 'checked' : ''} onchange="ContenidoModule.hEd(${i},${d},this.checked)" aria-label="${DS[d]} ${_e(x.h)}"></td>`).join('')}<td><button type="button" class="cw-x" onclick="ContenidoModule.hEd(${i},'del')" aria-label="Quitar horario">×</button></td></tr>`).join('') || `<tr><td colspan="9" class="ct-empty ct-empty--s">Sin horarios: añade el primero.</td></tr>`}
+      </tbody></table>
+      <div class="ct-actions"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.hEd(-1,'add')">＋ Añadir horario</button><button type="button" class="cw-lk" onclick="ContenidoModule.hEd(-1,'rend')">${e.verRend ? '▾' : '▸'} Cuándo te va mejor</button></div>
+      ${e.verRend ? `<div class="ct-hr">${rend}</div>` : ''}<p class="ct-hint">Zona horaria: ${_e(e.tz === 'America/Lima' ? 'Lima (GMT−5)' : e.tz)}. Es la hora a la que se publica.</p></div>
+      <div class="fin-pi-box__ft"><span></span><div class="fin-pi-ft-btns"><button class="btn btn--ghost btn--sm" onclick="document.getElementById('ct-mini').remove()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="ContenidoModule.horariosGuardar(this)">Guardar</button></div></div></div>`;
+    document.body.appendChild(m);
+  }
+  function hEd(i, k, v) {
+    const e = _hEd; if (!e) return;
+    if (k === 'add') { const usados = new Set(e.horarios.map(x => x.h)); let h = 9; while (usados.has(_pad(h) + ':00') && h < 23) h++; e.horarios.push({ h: _pad(h) + ':00', dias: '1111100' }); }
+    else if (k === 'del') e.horarios.splice(i, 1);
+    else if (k === 'rend') e.verRend = !e.verRend;
+    else if (k === 'h') { if (/^\d\d:\d\d$/.test(v)) e.horarios[i].h = v; return; }
+    else { const d = e.horarios[i].dias.split(''); d[k] = v ? '1' : '0'; e.horarios[i].dias = d.join(''); return; }
+    _hPintar();
+  }
+  async function horariosGuardar(btn) {
+    const e = _hEd; if (!e) return;
+    const hs = e.horarios.filter(x => x.dias.includes('1')), dup = hs.map(x => x.h).filter((h, i, a) => a.indexOf(h) !== i);
+    if (dup.length) { _toast('Hay dos horarios a las ' + dup[0], 'error'); return; }
+    if (btn) btn.disabled = true;
+    try { _slots[e.cid] = Object.assign(_slots[e.cid] || {}, await _post('/content/slots', { client_id: e.cid, horarios: hs }, 'PUT')); document.getElementById('ct-mini')?.remove(); _pintar(); _toast('Horarios guardados'); }
+    catch (err) { _toast(err.message, 'error'); if (btn) btn.disabled = false; }
+  }
+  // Clic en un horario libre: abre «Escribir» con esa fecha y hora ya puestas.
+  function escribirEn(f, h) {
+    _w = _wNuevo(); if (_slotCid()) _w.base.client_id = _slotCid(); _w.fecha = f; _w.hora = h;
+    if (typeof window._novaSwitchTab === 'function') window._novaSwitchTab('contenido-escribir'); else { _sec = 'contenido-escribir'; _pintar(); }
+    _toast('Escribe el post: al pulsar «Programar» ya tendrá el ' + _fechaL(f) + ' a las ' + h, 'info');
   }
 
   // ══ CAMPAÑAS ══
@@ -538,6 +663,7 @@ const ContenidoModule = (() => {
   function filtrar(k, v) { _f[k] = v; const was = k === 'q'; _pintar(); if (was) { const i = _host.querySelector('.ct-search'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } } }
   function mes(d) {
     const sem = _cal.modo === 'semana';
+    if (_cal.modo === 'dia') { if (d === 0) _cal.d0 = _hoy(); else { const r = new Date((_cal.d0 || _hoy()) + 'T00:00:00'); r.setDate(r.getDate() + 14 * d); _cal.d0 = _iso(r); } _pintar(); return; }
     if (d === 0) { const n = new Date(); _cal.y = n.getFullYear(); _cal.m = n.getMonth(); _cal.sel = _hoy(); const r = new Date(n); r.setDate(r.getDate() - ((r.getDay() + 6) % 7)); _cal.ref = _iso(r); }
     else if (sem) { const r = new Date(_cal.ref + 'T00:00:00'); r.setDate(r.getDate() + 7 * d); _cal.ref = _iso(r); }
     else { _cal.m += d; if (_cal.m < 0) { _cal.m = 11; _cal.y--; } if (_cal.m > 11) { _cal.m = 0; _cal.y++; } }
@@ -1061,14 +1187,31 @@ const ContenidoModule = (() => {
   const _wFechaTxt = () => (_w.fecha ? _fechaL(_w.fecha) + (_w.hora ? ' · ' + _w.hora : '') : '');
   const _wLista = rs => rs.map(_rn).join(', ').replace(/, ([^,]*)$/, ' y $1');
   const _wManuales = () => _w.redes.filter(r => !_wOk(r) && !_wTargets().includes(r));
-  function wProgramar(btn) {
+  async function wProgramar(btn) {
     const manana = new Date(Date.now() + 864e5), lun = new Date(); lun.setDate(lun.getDate() + ((8 - lun.getDay()) % 7 || 7));
-    const solas = _wTargets(), mano = _wManuales();
-    _pop(btn, `<div class="cw-mh">Programar</div><div class="cw-prog"><div class="cw-prog__r"><input id="cw-pf" type="date" class="ct-in" min="${_hoy()}" value="${_e(_w.fecha || _iso(manana))}"><input id="cw-ph" type="time" class="ct-in" value="${_e(_w.hora || '09:00')}"></div>
-      <div class="cw-chips"><button type="button" onclick="ContenidoModule.wRapido('${_iso(manana)}','09:00')">Mañana 9:00</button><button type="button" onclick="ContenidoModule.wRapido('${_iso(lun)}','09:00')">Próximo lunes 9:00</button></div>
+    const solas = _wTargets(), mano = _wManuales(), cid = _wCid() || 0;
+    // «Tus horarios»: los siguientes huecos libres de la agenda de este cliente (o de la cuenta personal).
+    const s = await _slotsCarga(true, cid), libres = (s && s.libres || []).filter(x => !(_w.id && (_D.pieces.find(p => p.id === _w.id) || {}).fecha_plan && _d10(_D.pieces.find(p => p.id === _w.id).fecha_plan) === x.f && (_D.pieces.find(p => p.id === _w.id).hora_plan || '') === x.h)).slice(0, 6);
+    const chip = x => `<button type="button" onclick="ContenidoModule.wRapido('${x.f}','${x.h}')">${_e(_fechaL(x.f).replace(/ de \S+$/, ''))} · ${_e(x.h)}</button>`;
+    _pop(btn, `<div class="cw-mh">Programar</div><div class="cw-prog"><div class="cw-prog__r"><input id="cw-pf" type="date" class="ct-in" min="${_hoy()}" value="${_e(_w.fecha || (libres[0] || {}).f || _iso(manana))}"><input id="cw-ph" type="time" class="ct-in" value="${_e(_w.hora || (libres[0] || {}).h || '09:00')}"></div>
+      ${libres.length ? `<div class="cw-sl">Tus horarios libres</div><div class="cw-chips">${libres.map(chip).join('')}</div>` : `<div class="cw-chips"><button type="button" onclick="ContenidoModule.wRapido('${_iso(manana)}','09:00')">Mañana 9:00</button><button type="button" onclick="ContenidoModule.wRapido('${_iso(lun)}','09:00')">Próximo lunes 9:00</button></div>`}
       <small>Hora de Lima. ${solas.length ? 'Se publica solo en ' + _wLista(solas) + '.' : ''} ${mano.length ? 'En ' + _wLista(mano) + ' queda como recordatorio para publicar a mano.' : ''}</small>
-      <button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wProgramarOk()">Programar</button></div>`, 'cw-pop--w');
+      <div class="cw-prog__b">${libres.length ? '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCola()" title="Al siguiente horario libre de tu agenda">Añadir a la cola</button>' : '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.horariosDesde()">Crear mis horarios</button>'}<button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wProgramarOk()">Programar</button></div></div>`, 'cw-pop--w');
   }
+  // «Añadir a la cola»: guarda y lo pone en el siguiente horario libre (lo decide el servidor, para no chocar con otro post).
+  async function wCola() {
+    if (!_wTieneContenido()) { _toast('Escribe primero el post', 'error'); return; }
+    const err = _wValida(); if (err) { document.getElementById('cw-pop')?.remove(); _wFalla(err); return; }
+    document.getElementById('cw-pop')?.remove();
+    const id = await _wGuardar(false); if (!id) return;
+    try {
+      const r = await _post('/content/pieces/' + id + '/queue', {});
+      const p = _D.pieces.find(x => x.id === id); if (p) Object.assign(p, r);
+      _w.fecha = _d10(r.fecha_plan); _w.hora = r.hora_plan; _w.estado = 'programado'; _w.auto = r.auto_publicar; _w.base = JSON.parse(JSON.stringify(p || r));
+      delete _slots[_wCid() || 0]; _wRepintar(); _toast('En la cola: ' + _wFechaTxt());
+    } catch (e) { _toast(e.message, 'error'); }
+  }
+  function horariosDesde() { document.getElementById('cw-pop')?.remove(); _f.client = _wCid() ? String(_wCid()) : ''; horariosEditar(); }
   function wRapido(f, h) { const a = document.getElementById('cw-pf'), b = document.getElementById('cw-ph'); if (a) a.value = f; if (b) b.value = h; }
   // Devuelve [red, problema] o null. Solo exige las reglas de la red en las que Nova publica solo.
   function _wValida() {
@@ -1321,6 +1464,6 @@ const ContenidoModule = (() => {
 
   return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
-    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
+    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, wCola, horariosDesde, calVer, calAcciones, colaConfirmar, colaHacer, horariosEditar, hEd, horariosGuardar, escribirEn, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
     vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
 })();

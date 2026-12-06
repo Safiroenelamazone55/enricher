@@ -15297,6 +15297,7 @@ require('./services/proposalRoutes').mount(app, { pool, requireAuth });
 require('./services/watchdog').mount(app, { pool, requireAuth });
 require('./services/contentRoutes').mount(app, { pool, requireAuth, express });
 require('./services/contentSocial').mount(app, { pool, requireAuth });
+require('./services/contentQueue').mount(app, { pool, requireAuth });   // cola por horarios: añadir a la cola, rellenar huecos, mezclar
 require('./services/signalsService').mount(app, { pool, express, requireAuth });   // agentes de señales + columnas de IA + buscar emails con confianza mínima (Outreach)
 require('./services/columnService').mount(app, { pool, requireAuth, customKeys: LM_CUSTOM_KEYS, refreshDrafts: _refreshDrafts });   // columnas de la lista: título, revisión del dominio (DKIM/DMARC/SPF) y menú del título
 const _contentInsp = require('./services/contentInsp'); _contentInsp.mount(app, { pool, requireAuth });   // «Mi voz», biblioteca de inspiración y ganchos
