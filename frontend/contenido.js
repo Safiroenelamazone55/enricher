@@ -190,7 +190,7 @@ const ContenidoModule = (() => {
   function _celda(d, items, extra) {
     const k = _iso(d), hoy = _hoy(), hu = _huecosDia(k), maxH = _cal.modo === 'semana' ? 12 : Math.max(0, 3 - items.length);
     return `<div class="ct-day${extra || ''}${k === hoy ? ' is-today' : ''}${k === _cal.sel ? ' is-sel' : ''}" ondragover="event.preventDefault()" ondrop="ContenidoModule.soltarDia(event,'${k}')" onclick="ContenidoModule.dia('${k}')">
-      <div class="ct-day__n"><span>${d.getDate()}</span><button type="button" class="ct-day__add" title="Nueva pieza este día" onclick="event.stopPropagation();ContenidoModule.nueva('${k}')">＋</button></div>
+      <div class="ct-day__n"><span>${_pad(d.getDate())}</span><small>${MESES[d.getMonth()].slice(0, 3).toLowerCase()}</small><button type="button" class="ct-day__add" title="Nueva pieza este día" onclick="event.stopPropagation();ContenidoModule.nueva('${k}')">＋</button></div>
       ${items.slice(0, _cal.modo === 'semana' ? 30 : 3).map(_evHtml).join('')}${_cal.modo === 'mes' && items.length > 3 ? `<div class="ct-more">+${items.length - 3} más</div>` : ''}
       ${hu.slice(0, maxH).map(h => `<button type="button" class="ct-slot" title="Horario libre: escribir un post para esta hora" onclick="event.stopPropagation();ContenidoModule.escribirEn('${k}','${h}')">${_e(h)}</button>`).join('')}
       ${items.length ? `<div class="ct-dots">${items.slice(0, 5).map(p => `<i class="ct-dot ct-dot--${_e(p.estado)}"></i>`).join('')}</div>` : ''}</div>`;
@@ -216,7 +216,7 @@ const ContenidoModule = (() => {
     const sinFecha = _visibles().filter(p => !p.fecha_plan && p.estado !== 'idea' && p.estado !== 'publicado');
     const selList = _cal.sel ? (byDay[_cal.sel] || []) : [];
     const camps = (_D.campaigns || []).filter(c => !_f.client || String(c.client_id) === _f.client);
-    return `${_filtros()}${_calBarra(titulo)}
+    return `${_calBarra(titulo)}
       ${camps.length ? `<div class="ct-legend">${camps.map(c => `<span><i style="background:${_e(c.color)}"></i>${_e(c.nombre)}</span>`).join('')}</div>` : ''}
       <div class="ct-cal"><div class="ct-wd">${DIAS.map(x => `<span>${x}</span>`).join('')}</div><div class="ct-grid${_cal.modo === 'semana' ? ' is-week' : ''}">${cells}</div></div>
       ${_cal.sel ? `<div class="ct-agenda"><h4>${_e(_fechaL(_cal.sel))} <button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.nueva('${_cal.sel}')">＋ Nueva pieza</button></h4>${selList.map(_card).join('') || '<div class="ct-empty">Nada planificado este día.</div>'}</div>` : ''}
@@ -243,13 +243,25 @@ const ContenidoModule = (() => {
     const ocup = new Set((_D.pieces || []).filter(p => (p.client_id || 0) === cid && _d10(p.fecha_plan) === k && ['programado', 'publicado'].includes(p.estado)).map(p => (p.hora_plan || '09:00').slice(0, 5)));
     return s.horarios.filter(x => x.dias[dw] === '1' && !ocup.has(x.h) && !(k === hoy && x.h <= _horaYa())).map(x => x.h);
   }
+  const _IC_CAL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+  const _IC_REL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>';
+  const _CAL_VER = [['todo', 'Todo'], ['programado', 'Programados'], ['publicado', 'Publicados'], ['error', 'Con errores']];
+  const _CAL_VISTA = [['mes', 'Ver por mes'], ['semana', 'Ver por semana'], ['dia', 'Ver por día']];
+  // Controles de la cabecera: cliente, qué se ve, vista y acciones (como «Scheduled posts ▾ · View by day ▾ · Actions ▾»).
+  function _calCab() {
+    const nErr = (_D.pieces || []).filter(_esError).length, resp = (_D.team || []).map(n => `<option${n === _f.resp ? ' selected' : ''}>${_e(n)}</option>`).join('');
+    return `<select class="ct-sel ct-sel--hd" onchange="ContenidoModule.filtrar('client',this.value)" aria-label="Cliente"><option value="">Todos los clientes</option>${_clienteOpts(_f.client)}</select>
+      ${resp ? `<select class="ct-sel ct-sel--hd" onchange="ContenidoModule.filtrar('resp',this.value)" aria-label="Responsable"><option value="">Todo el equipo</option>${resp}</select>` : ''}
+      <button type="button" class="ct-dd" onclick="ContenidoModule.calMenu(this,'ver')">${_IC_REL}<span>${_e(_lbl(_CAL_VER, _cver))}</span>${nErr && _cver !== 'error' ? `<i class="ct-dot-err" title="${nErr} con errores"></i>` : ''}<em>▾</em></button>
+      <button type="button" class="ct-dd" onclick="ContenidoModule.calMenu(this,'vista')">${_IC_CAL}<span>${_e(_lbl(_CAL_VISTA, _cal.modo))}</span><em>▾</em></button>
+      <button type="button" class="ct-dd" onclick="ContenidoModule.calAcciones(this)"><span>Acciones</span><em>▾</em></button>`;
+  }
+  function calMenu(btn, k) {
+    const ops = k === 'ver' ? _CAL_VER : _CAL_VISTA, cur = k === 'ver' ? _cver : _cal.modo, nErr = (_D.pieces || []).filter(_esError).length;
+    _pop(btn, ops.map(([v, l]) => `<button type="button" class="cw-mi cw-mi--opt${v === cur ? ' is-on' : ''}" onclick="document.getElementById('cw-pop')?.remove();ContenidoModule.${k === 'ver' ? 'calVer' : 'modo'}('${v}')"><span><b>${l}</b></span>${v === 'error' && nErr ? `<i class="ct-nerr">${nErr}</i>` : ''}${v === cur ? '<span class="cw-mi__ok">✓</span>' : ''}</button>`).join(''), 'cw-pop--dn');
+  }
   function _calBarra(titulo) {
-    const vers = [['todo', 'Todo'], ['programado', 'Programados'], ['publicado', 'Publicados'], ['error', 'Con errores']];
-    const nErr = (_D.pieces || []).filter(_esError).length;
-    return `<div class="ct-calh"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(-1)" aria-label="Anterior">‹</button><b>${_e(titulo)}</b><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(1)" aria-label="Siguiente">›</button><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(0)">Hoy</button>
-      <span class="ct-seg"><button type="button" class="${_cal.modo === 'mes' ? 'on' : ''}" onclick="ContenidoModule.modo('mes')">Mes</button><button type="button" class="${_cal.modo === 'semana' ? 'on' : ''}" onclick="ContenidoModule.modo('semana')">Semana</button><button type="button" class="${_cal.modo === 'dia' ? 'on' : ''}" onclick="ContenidoModule.modo('dia')">Por día</button></span>
-      <span class="ct-seg">${vers.map(([k, l]) => `<button type="button" class="${_cver === k ? 'on' : ''}" onclick="ContenidoModule.calVer('${k}')">${l}${k === 'error' && nErr ? ` <i class="ct-nerr">${nErr}</i>` : ''}</button>`).join('')}</span>
-      <span class="ct-grow"></span><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.calAcciones(this)">Acciones ▾</button></div>`;
+    return `<div class="ct-calh"><button type="button" class="btn btn--ghost btn--sm ct-calh__nav" onclick="ContenidoModule.mes(-1)" aria-label="Anterior">‹</button><button type="button" class="btn btn--ghost btn--sm ct-calh__nav" onclick="ContenidoModule.mes(1)" aria-label="Siguiente">›</button><b>${_e(titulo)}</b><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.mes(0)">Hoy</button></div>`;
   }
   // Vista «Por día»: 14 días desde la fecha elegida, cada uno con lo programado y sus horarios libres.
   function _vAgenda() {
@@ -270,7 +282,7 @@ const ContenidoModule = (() => {
         : `<div class="ct-ag__r" onclick="ContenidoModule.abrir(${x.p.id})"><b>${_e(x.h)}</b><span class="ct-ag__t">${_e(x.p.titulo)}<small>${_e(_cliName(x.p.client_id))} · ${_e(_lbl(ETAPAS, x.p.estado))}${_esError(x.p) ? ' · <i class="is-bad">falló al publicar</i>' : ''}</small></span>${_redesHtml(x.p)}</div>`).join('') || '<div class="ct-ag__none">' + (k === hoy && s && s.horarios.length ? 'Ya pasaron los horarios de hoy.' : 'Sin horarios ese día.') + '</div>'}</section>`;
     }
     const aviso = !alguno && _cver !== 'publicado' && _cver !== 'error' ? `<div class="ct-ag__warn">No hay nada programado en estos 14 días${s && s.horarios.length ? '' : ' y no tienes horarios: créalos en Acciones → Editar horarios'}.</div>` : '';
-    return `${_filtros()}${_calBarra(titulo)}<p class="ct-hint">Horarios de <b>${_e(_slotCid() ? _cliName(_slotCid()) : 'tu cuenta personal')}</b>${_slotCid() ? '' : ' (elige un cliente arriba para ver los suyos)'} · hora de Lima.</p>${aviso}<div class="ct-ag">${dias}</div>`;
+    return `${_calBarra(titulo)}<p class="ct-hint">Horarios de <b>${_e(_slotCid() ? _cliName(_slotCid()) : 'tu cuenta personal')}</b>${_slotCid() ? '' : ' (elige un cliente arriba para ver los suyos)'} · hora de Lima.</p>${aviso}<div class="ct-ag">${dias}</div>`;
   }
   function calVer(k) { _cver = k; _pintar(); }
   function calAcciones(btn) {
@@ -581,7 +593,7 @@ const ContenidoModule = (() => {
       <div class="ct-clients">${so.redes.map(r => {
         const cs = so.conexiones.filter(c => c.red === r.red);
         if (r.manual) return _cardManual(r, cs);
-        return `<article class="ct-cl"><header><b>${_e(r.nombre)}</b><span class="ct-badge ${r.configurada ? 'is-ok' : ''}">${r.configurada ? 'App configurada' : 'Sin configurar'}</span></header>
+        return `<article class="ct-cl"><header>${_logoRed(r.red)}<b>${_e(r.nombre)}</b><span class="ct-badge ${r.configurada ? 'is-ok' : ''}">${r.configurada ? 'App configurada' : 'Sin configurar'}</span></header>
           <h5>1. Claves de la app (${_e(r.claves)})</h5>
           <div class="ct-add"><input id="ct-sa-${r.red}" class="ct-in" placeholder="ID de la app" value="${_e(r.app_id)}"></div><div class="ct-add"><input id="ct-ss-${r.red}" type="password" class="ct-in" placeholder="${r.configurada ? 'Secreto guardado (escribe para cambiarlo)' : 'Secreto de la app'}" autocomplete="new-password"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.guardarApp('${r.red}')">Guardar</button>${r.configurada ? `<button type="button" class="btn btn--ghost btn--sm ct-del" onclick="ContenidoModule.quitarApp('${r.red}')">Quitar</button>` : ''}</div>
           <div class="ct-hint">Dirección de retorno que debes pegar en la app:</div><div class="ct-add"><input class="ct-in" readonly value="${_e(r.redirect)}" onfocus="this.select()"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.copiarTxt('${_e(r.redirect)}')">Copiar</button></div>
@@ -596,7 +608,7 @@ const ContenidoModule = (() => {
   // Bluesky y Telegram: sin app de desarrollador, se conectan con sus propias claves.
   function _cardManual(r, cs) {
     const bs = r.red === 'bluesky';
-    return `<article class="ct-cl"><header><b>${_e(r.nombre)}</b><span class="ct-badge is-ok">Sin app de desarrollador</span></header>
+    return `<article class="ct-cl"><header>${_logoRed(r.red)}<b>${_e(r.nombre)}</b><span class="ct-badge is-ok">Sin app de desarrollador</span></header>
       <h5>Conectar con ${_e(r.claves.toLowerCase())}</h5>
       <div class="ct-add"><input id="ct-mu-${r.red}" class="ct-in" placeholder="${bs ? 'Usuario (ej. nombre.bsky.social)' : 'Canal (@micanal) o ID del grupo'}" autocomplete="off"></div>
       <div class="ct-add"><input id="ct-mk-${r.red}" type="password" class="ct-in" placeholder="${bs ? 'Contraseña de aplicación' : 'Token del bot'}" autocomplete="new-password"></div>
@@ -604,6 +616,7 @@ const ContenidoModule = (() => {
       <h5>Cuentas conectadas</h5><div class="ct-tags">${cs.map(_tagConexion).join('') || '<em>Ninguna todavía</em>'}</div>
       <div class="ct-add"><select id="ct-sc-${r.red}" class="ct-sel"><option value="">Cuenta personal (sin cliente)</option>${_clienteOpts('')}</select><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.conectarManual('${r.red}',this)">Conectar</button></div></article>`;
   }
+  const _logoRed = red => { const k = (window.ContentKit && window.ContentKit.REDES[red]) || {}; return `<i class="ct-cl__logo" style="--c:${k.color || '#101828'}">${_e(k.corto || red.slice(0, 2))}</i>`; };
   async function conectarManual(red, btn) {
     const v = id => ((document.getElementById(id) || {}).value || '').trim();
     if (btn) btn.disabled = true;
@@ -657,7 +670,8 @@ const ContenidoModule = (() => {
     const [t, s] = SECC[_sec] || SECC.contenido;
     const vistas = { 'contenido-voz': _vVoz, 'contenido-inspiracion': _vInsp, 'contenido-claude': _vClaude, 'contenido-escribir': _vEscribir, 'contenido-hoy': _vHoy, 'contenido-estrategia': _vEstrategia, 'contenido-ideas': _vIdeas, contenido: _vTablero, 'contenido-cal': _vCal, 'contenido-campanas': _vCampanas, 'contenido-biblioteca': _vBiblioteca, 'contenido-aprobaciones': _vAprobaciones, 'contenido-publicar': _vPublicar, 'contenido-analitica': _vAnalitica, 'contenido-informes': _vInformes, 'contenido-conexiones': _vConexiones, 'contenido-clientes': _vClientes };
     const sx = _host.querySelector('.ct-board') ? _host.querySelector('.ct-board').scrollLeft : 0, sy = _host.closest('.app-main') ? _host.closest('.app-main').scrollTop : 0;
-    _host.innerHTML = `<div class="ct"><div class="ct-hd"><h2>${_e(t)}</h2><p>${_e(s)}</p></div>${(vistas[_sec] || _vTablero)()}</div>`;
+    const hdA = { 'contenido-cal': _calCab }[_sec];
+    _host.innerHTML = `<div class="ct"><div class="ct-hd"><h2>${_e(t)}</h2><p>${_e(s)}</p>${hdA ? `<div class="ct-hd__a">${hdA()}</div>` : ''}</div>${(vistas[_sec] || _vTablero)()}</div>`;
     const b = _host.querySelector('.ct-board'); if (b) b.scrollLeft = sx; const am = _host.closest('.app-main'); if (am) am.scrollTop = sy;
   }
   function filtrar(k, v) { _f[k] = v; const was = k === 'q'; _pintar(); if (was) { const i = _host.querySelector('.ct-search'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } } }
@@ -1196,7 +1210,8 @@ const ContenidoModule = (() => {
     _pop(btn, `<div class="cw-mh">Programar</div><div class="cw-prog"><div class="cw-prog__r"><input id="cw-pf" type="date" class="ct-in" min="${_hoy()}" value="${_e(_w.fecha || (libres[0] || {}).f || _iso(manana))}"><input id="cw-ph" type="time" class="ct-in" value="${_e(_w.hora || (libres[0] || {}).h || '09:00')}"></div>
       ${libres.length ? `<div class="cw-sl">Tus horarios libres</div><div class="cw-chips">${libres.map(chip).join('')}</div>` : `<div class="cw-chips"><button type="button" onclick="ContenidoModule.wRapido('${_iso(manana)}','09:00')">Mañana 9:00</button><button type="button" onclick="ContenidoModule.wRapido('${_iso(lun)}','09:00')">Próximo lunes 9:00</button></div>`}
       <small>Hora de Lima. ${solas.length ? 'Se publica solo en ' + _wLista(solas) + '.' : ''} ${mano.length ? 'En ' + _wLista(mano) + ' queda como recordatorio para publicar a mano.' : ''}</small>
-      <div class="cw-prog__b">${libres.length ? '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCola()" title="Al siguiente horario libre de tu agenda">Añadir a la cola</button>' : '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.horariosDesde()">Crear mis horarios</button>'}<button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wProgramarOk()">Programar</button></div></div>`, 'cw-pop--w');
+      <div class="cw-prog__b">${libres.length ? '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCola()" title="Al siguiente horario libre de tu agenda">Añadir a la cola</button>' : '<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.horariosDesde()">Crear mis horarios</button>'}<button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.wProgramarOk()">Programar</button></div>
+      <div class="cw-prog__o">${solas.length ? `<button type="button" class="cw-lk" onclick="document.getElementById('cw-pop')?.remove();ContenidoModule.wPublicar(this)">Publicar ahora${solas.length > 1 ? ' en ' + solas.length + ' redes' : ''}</button>` : '<span title="Conecta una cuenta en Conexiones">Publicar ahora: sin cuenta conectada</span>'}${_wOk(_w.red) ? '' : `<button type="button" class="cw-lk" onclick="document.getElementById('cw-pop')?.remove();ContenidoModule.wCopiarAbrir()">Copiar y abrir</button>`}</div></div>`, 'cw-pop--w');
   }
   // «Añadir a la cola»: guarda y lo pone en el siguiente horario libre (lo decide el servidor, para no chocar con otro post).
   async function wCola() {
@@ -1337,8 +1352,7 @@ const ContenidoModule = (() => {
         ${_wIAHtml()}<div id="cw-hookw">${_wGanchoHtml()}</div>${_wEncHtml()}${_wAdjHtml()}<div id="cw-extra">${_wExtraHtml()}</div>${_wAvisosHtml()}</section>
       <div class="cw-bar"><button type="button" class="cw-bb" onclick="ContenidoModule.wMenu('media',this)" ${_wTodoPub() ? 'disabled' : ''}>${_ic(IC.img)}Archivo</button><button type="button" class="cw-bb" id="cw-b-ins" onclick="ContenidoModule.wMenu('insert',this)" ${ro ? 'disabled' : ''}>${_ic('<path d="M12 5v14M5 12h14"/>')}Insertar</button><i class="cw-sep"></i>
         <button type="button" class="cw-bb" onclick="ContenidoModule.wPreview()">${_ic('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>')}Vista previa</button><button type="button" class="cw-bb" onclick="ContenidoModule.wBorradores()">${_ic(IC.doc)}Posts</button><button type="button" class="cw-bb cw-bb--ic" title="Nuevo post" aria-label="Nuevo post" onclick="ContenidoModule.wNuevo()">${_ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>')}</button><span class="cw-grow"></span>
-        ${!ro && !targets.includes(r) ? `<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wCopiarAbrir()">Copiar y abrir</button>` : ''}
-        <button type="button" class="btn btn--ghost btn--sm" ${_wTodoPub() ? 'disabled' : ''} onclick="ContenidoModule.wProgramar(this)">Programar</button><button type="button" class="btn btn--primary btn--sm" ${!targets.length ? 'disabled title="Conecta una cuenta para publicar desde aquí"' : ''} onclick="ContenidoModule.wPublicar(this)">${targets.length > 1 ? 'Publicar en ' + targets.length + ' redes' : 'Publicar ahora'}</button></div></div>${_wSideHtml()}`;
+        <button type="button" class="btn btn--primary btn--sm cw-sched" ${_wTodoPub() ? 'disabled' : ''} onclick="ContenidoModule.wProgramar(this)">Programar <span aria-hidden="true">→</span></button></div></div>${_wSideHtml()}`;
   }
   function _wRepintar() {
     const h = document.getElementById('cw'); if (!h) return;
@@ -1464,6 +1478,6 @@ const ContenidoModule = (() => {
 
   return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
-    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, wCola, horariosDesde, calVer, calAcciones, colaConfirmar, colaHacer, horariosEditar, hEd, horariosGuardar, escribirEn, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
+    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, wCola, horariosDesde, calVer, calMenu, calAcciones, colaConfirmar, colaHacer, horariosEditar, hEd, horariosGuardar, escribirEn, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
     vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
 })();
