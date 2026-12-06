@@ -24,6 +24,12 @@ function vozFields(b) {
   d.pilares = arr(b.pilares, 8, 80);
   d.ejemplos = arr(b.ejemplos, 6, 3000);   // tus mejores posts, para imitar el estilo
   d.temas = arr(b.temas, 12, 60);          // palabras clave de tu nicho para buscar inspiración
+  // Perfil en 4 pasos (como «My Profile» de Taplio): sobre ti, tono, pilares con descripción y audiencias con su dolor.
+  for (const k of ['cargo', 'empresa', 'industria', 'about', 'contexto', 'largo_frase', 'largo_post', 'emojis', 'estilo']) d[k] = S(b[k], k === 'contexto' ? 2000 : 800);
+  const objs = (v, n, a, bb) => (Array.isArray(v) ? v : []).map(x => ({ [a]: S(x && x[a], 80), [bb]: S(x && x[bb], 250) })).filter(x => x[a]).slice(0, n);
+  d.pilares_det = objs(b.pilares_det, 8, 'nombre', 'descripcion');
+  d.audiencias_det = objs(b.audiencias_det, 8, 'rol', 'dolor');
+  if (d.pilares_det.length) d.pilares = d.pilares_det.map(p => p.nombre);
   return d;
 }
 async function getVoz(pool, uid) { const { rows: [r] } = await pool.query('SELECT data FROM content_voice WHERE user_id=$1', [uid]); return vozFields(r && r.data); }
@@ -33,7 +39,8 @@ async function setVoz(pool, uid, patch) {
   return nuevo;
 }
 // Pasos completos de 4: nicho y audiencia, pilares, tono, ejemplos.
-const vozPasos = v => [!!(v.nicho && v.audiencia), v.pilares.length > 0, !!v.tono, v.ejemplos.length > 0];
+// Pasos completos de 4 (como Taplio): sobre ti, tono de voz, pilares y audiencia.
+const vozPasos = v => [!!(v.nicho || v.cargo || v.about), !!(v.tono || v.estilo || v.largo_post), v.pilares.length > 0, !!(v.audiencia || (v.audiencias_det || []).length)];
 
 // ── Inspiración ──
 const hookDe = t => { const l = String(t || '').split('\n').map(x => x.trim()).filter(Boolean); return S(l.slice(0, 2).join(' '), 220); };

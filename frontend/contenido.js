@@ -36,7 +36,13 @@ const ContenidoModule = (() => {
     'contenido-informes': ['Informes', 'El resumen mensual para entregar al cliente, listo para imprimir o guardar en PDF.'],
     'contenido-conexiones': ['Conexiones', 'Conecta LinkedIn, Instagram, Facebook, TikTok, X, Threads, YouTube, Pinterest, Bluesky y Telegram para publicar y programar desde aquí.'],
     'contenido-clientes': ['Clientes y pilares', 'Las cuentas de cada cliente y sus líneas de contenido.'],
+    'contenido-borradores': ['Borradores', 'Organiza tus ideas y borradores en columnas.'],
+    'contenido-generar': ['Generar posts', 'De una idea, un artículo o un video a varios posts listos para editar.'],
+    'contenido-carruseles': ['Carruseles', 'Crea carruseles de láminas con tu marca y descárgalos en PDF.'],
+    'contenido-media': ['Media', 'Infografías con tu marca, listas para publicar.'],
   };
+  // Pantallas que viven en contenido-tp.js: se registran aquí (vista, acciones de cabecera y carga previa).
+  const _ext = { vistas: {}, cab: {}, carga: {} };
   let _D = null, _host = null, _sec = 'contenido-hoy', _f = { client: '', resp: '', q: '' }, _cal = { y: 0, m: 0, sel: '', modo: 'mes', ref: '' }, _p = null, _drag = null, _comments = [];
   let _bib = { client: '', carpeta: '', q: '' }, _an = { client: '', rango: '90' }, _str = { client: 0 }, _pvRed = '', _pick = null, _ap = { client: '', sel: {} }, _inf = { client: '', mes: '' };
   const _e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -663,6 +669,7 @@ const ContenidoModule = (() => {
     if (_sec === 'contenido-voz') { try { _vz = await _j('/content/voice'); } catch (e) { _toast(e.message, 'error'); } }
     if (_sec === 'contenido-inspiracion') { try { await _inspCarga(); } catch (e) { _toast(e.message, 'error'); } }
     if (_sec === 'contenido-claude') { try { _cl = await _j('/content/mcp'); } catch (e) { _toast(e.message, 'error'); } }
+    if (_ext.carga[_sec]) { try { await _ext.carga[_sec](); } catch (e) { _toast(e.message, 'error'); } }
     _pintar();
   }
   function _pintar() {
@@ -670,8 +677,8 @@ const ContenidoModule = (() => {
     const [t, s] = SECC[_sec] || SECC.contenido;
     const vistas = { 'contenido-voz': _vVoz, 'contenido-inspiracion': _vInsp, 'contenido-claude': _vClaude, 'contenido-escribir': _vEscribir, 'contenido-hoy': _vHoy, 'contenido-estrategia': _vEstrategia, 'contenido-ideas': _vIdeas, contenido: _vTablero, 'contenido-cal': _vCal, 'contenido-campanas': _vCampanas, 'contenido-biblioteca': _vBiblioteca, 'contenido-aprobaciones': _vAprobaciones, 'contenido-publicar': _vPublicar, 'contenido-analitica': _vAnalitica, 'contenido-informes': _vInformes, 'contenido-conexiones': _vConexiones, 'contenido-clientes': _vClientes };
     const sx = _host.querySelector('.ct-board') ? _host.querySelector('.ct-board').scrollLeft : 0, sy = _host.closest('.app-main') ? _host.closest('.app-main').scrollTop : 0;
-    const hdA = { 'contenido-cal': _calCab }[_sec];
-    _host.innerHTML = `<div class="ct"><div class="ct-hd"><h2>${_e(t)}</h2><p>${_e(s)}</p>${hdA ? `<div class="ct-hd__a">${hdA()}</div>` : ''}</div>${(vistas[_sec] || _vTablero)()}</div>`;
+    const hdA = _ext.cab[_sec] || { 'contenido-cal': _calCab }[_sec], vista = _ext.vistas[_sec] || vistas[_sec] || _vTablero;
+    _host.innerHTML = `<div class="ct"><div class="ct-hd"><h2>${_e(t)}</h2><p>${_e(s)}</p>${hdA ? `<div class="ct-hd__a">${hdA()}</div>` : ''}</div>${vista()}</div>`;
     const b = _host.querySelector('.ct-board'); if (b) b.scrollLeft = sx; const am = _host.closest('.app-main'); if (am) am.scrollTop = sy;
   }
   function filtrar(k, v) { _f[k] = v; const was = k === 'q'; _pintar(); if (was) { const i = _host.querySelector('.ct-search'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } } }
@@ -881,7 +888,8 @@ const ContenidoModule = (() => {
     if (['post', 'carrusel'].includes(b.formato)) b.formato = _wCtx().documento ? 'carrusel' : 'post';
     b.media = w.media; b.primer_comentario = w.primerOn && w.redes.includes('linkedin') ? w.primer : ''; b.fecha_plan = w.fecha; b.hora_plan = w.hora; b.estado = w.estado;
     b.client_id = _wCid();
-    b.extra = { etiquetas: w.etiquetas, ocultar_gancho: w.oculto };
+    // Se conserva lo que otras pantallas guardan en extra (columna del tablero, etc.); el compositor solo pisa lo suyo.
+    b.extra = Object.assign({}, (w.base && w.base.extra) || {}, { etiquetas: w.etiquetas, ocultar_gancho: w.oculto }); delete b.extra.opciones; delete b.extra.encuesta;
     const op = {}; w.redes.forEach(r => { if (w.opciones && w.opciones[r] && Object.keys(w.opciones[r]).length) op[r] = w.opciones[r]; }); if (Object.keys(op).length) b.extra.opciones = op;
     if (enc && ((enc.pregunta || '').trim() || enc.opciones.some(o => (o || '').trim()))) b.extra.encuesta = enc;
     return b;
@@ -1350,7 +1358,7 @@ const ContenidoModule = (() => {
         <textarea id="cw-ta" class="cw-ta" rows="10" ${ro ? 'readonly' : ''} placeholder="${_e(_wPh[r])}" oninput="ContenidoModule.wTexto(this)" onkeydown="ContenidoModule.wTecla(event)">${_e(_w.texto)}</textarea>
         ${ro ? '' : `<div class="cw-fmt">${fb('Negrita (Ctrl+B)', '<b>B</b>', "ContenidoModule.wFmt('negrita')")}${fb('Cursiva (Ctrl+I)', '<em>I</em>', "ContenidoModule.wFmt('cursiva')")}${fb('Lista con viñetas', _ic('<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>'), "ContenidoModule.wFmt('lista')")}${fb('Lista numerada', _ic('<path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>'), "ContenidoModule.wFmt('num')")}${fb('Separar en párrafos cortos', _ic('<path d="M4 6h16M4 10h10M4 16h16M4 20h8"/>'), "ContenidoModule.wFmt('airear')")}${fb('Emojis', '☺', 'ContenidoModule.wEmojis(this)')}<span class="cw-grow"></span><button type="button" class="cw-iab" id="cw-b-ia" onclick="ContenidoModule.wIA(this)">✨ IA con mi voz</button></div>`}
         ${_wIAHtml()}<div id="cw-hookw">${_wGanchoHtml()}</div>${_wEncHtml()}${_wAdjHtml()}<div id="cw-extra">${_wExtraHtml()}</div>${_wAvisosHtml()}</section>
-      <div class="cw-bar"><button type="button" class="cw-bb" onclick="ContenidoModule.wMenu('media',this)" ${_wTodoPub() ? 'disabled' : ''}>${_ic(IC.img)}Archivo</button><button type="button" class="cw-bb" id="cw-b-ins" onclick="ContenidoModule.wMenu('insert',this)" ${ro ? 'disabled' : ''}>${_ic('<path d="M12 5v14M5 12h14"/>')}Insertar</button><i class="cw-sep"></i>
+      <div class="cw-bar"><button type="button" class="cw-bb" onclick="ContenidoModule.wMenu('media',this)" ${_wTodoPub() ? 'disabled' : ''}>${_ic(IC.img)}Archivo</button><button type="button" class="cw-bb" id="cw-b-ins" onclick="ContenidoModule.wMenu('insert',this)" ${ro ? 'disabled' : ''}>${_ic('<path d="M12 5v14M5 12h14"/>')}Insertar</button><button type="button" class="cw-bb" onclick="ContenidoTP.iaMenu(this)" ${ro ? 'disabled' : ''}>✨ IA</button><i class="cw-sep"></i>
         <button type="button" class="cw-bb" onclick="ContenidoModule.wPreview()">${_ic('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>')}Vista previa</button><button type="button" class="cw-bb" onclick="ContenidoModule.wBorradores()">${_ic(IC.doc)}Posts</button><button type="button" class="cw-bb cw-bb--ic" title="Nuevo post" aria-label="Nuevo post" onclick="ContenidoModule.wNuevo()">${_ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>')}</button><span class="cw-grow"></span>
         <button type="button" class="btn btn--primary btn--sm cw-sched" ${_wTodoPub() ? 'disabled' : ''} onclick="ContenidoModule.wProgramar(this)">Programar <span aria-hidden="true">→</span></button></div></div>${_wSideHtml()}`;
   }
@@ -1476,7 +1484,15 @@ const ContenidoModule = (() => {
   function clEj(i) { _copiaPrompt(EJEMPLOS[i][1], 'Pedido copiado: pégalo en tu chat con Claude'); }
   async function clQuitar(id) { if (!confirm('¿Quitar el acceso de esta app? Tendrá que volver a conectarse.')) return; try { await _j('/content/mcp/' + id, { method: 'DELETE' }); _cl = await _j('/content/mcp'); _pintar(); _toast('Acceso quitado'); } catch (e) { _toast(e.message, 'error'); } }
 
-  return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
+  // Acceso interno para contenido-tp.js (mismo módulo, otro archivo).
+  const _int = {
+    get D() { return _D; }, get sec() { return _sec; }, get f() { return _f; }, get w() { return _w; }, set w(v) { _w = v; },
+    ext: _ext, pintar: () => _pintar(), j: _j, post: _post, e: _e, toast: _toast, pop: _pop, copiar: _copiar, lbl: _lbl, cliName: _cliName, clienteOpts: _clienteOpts,
+    med: _med, hue: _hue, ini: _ini, iso: _iso, hoy: _hoy, d10: _d10, fechaL: _fechaL, pad: _pad, card: _card, redesHtml: _redesHtml, ETAPAS, FORMATOS, MESES, DIAS,
+    wNuevo: () => _wNuevo(), wRepintar: () => _wRepintar(), wDirty: () => _wDirty(), wGuardar: s => _wGuardar(s), wCid: () => _wCid(), abrir: id => abrir(id),
+    ir: sec => { if (typeof window._novaSwitchTab === 'function') window._novaSwitchTab(sec); else { _sec = sec; _pintar(); } },
+  };
+  return { _int, render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
     wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, wCola, horariosDesde, calVer, calMenu, calAcciones, colaConfirmar, colaHacer, horariosEditar, hEd, horariosGuardar, escribirEn, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
     vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
