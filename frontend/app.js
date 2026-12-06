@@ -32912,8 +32912,8 @@ ${rhead}${foot}
       return x;
     };
     const desdeInicio = (base, gap) => (conteo === 'naturales' ? sumar(base, gap) : sumar(rodar(base), gap));
-    // Si algo ya toca pero HOY es festivo allí, pasa al siguiente día de envío (como una campaña pausada por festivo).
-    const sinHoyFestivo = due => { if (!paises.length) return due; const h = _hoyEn(tz); if (!feriado(h)) return due; const lim = Math.max(h.getTime(), _masDias(new Date(), 0).getTime()); return due.getTime() > lim ? due : rodar(_masDias(h, 1)); };
+    // Lo atrasado NO se mueve: sigue saliendo como vencido aunque hoy sea festivo allí. Solo se corre lo que caería justo hoy, siendo festivo.
+    const sinHoyFestivo = due => { if (!paises.length) return due; const h = _hoyEn(tz); return due.getTime() === h.getTime() && feriado(h) ? rodar(_masDias(h, 1)) : due; };
     const cal = { mask, tz, paises, conteo, feriado, permitido, rodar, sumar, desdeInicio, sinHoyFestivo };
     if (s) { if (!m) _calMemo.set(s, m = { key, l: new Map() }); m.l.set(loc, cal); }
     return cal;
