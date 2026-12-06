@@ -134,14 +134,16 @@ function mount(app, { pool, requireAuth, customKeys, refreshDrafts }) {
     const res = { hechos: 0, falta: 0, ok: 0, probable: 0, dudoso: 0, error: 0, sin_dominio: 0, manual: 0, cambiados: 0 };
     const doms = [...new Set(filas.map(f => f.dom).filter(Boolean))];
     for (let i = 0; i < doms.length; i += 8) await Promise.all(doms.slice(i, i + 8).map(async d => porDom.set(d, await revisar(d, src.check, R))));
-    const { rows: prev } = await pool.query('SELECT contact_id, escrito FROM lm_column_checks WHERE user_id=$1 AND col_key=$2 AND contact_id = ANY($3::int[])', [uid, key, ids]);
-    const antes = new Map(prev.map(p => [p.contact_id, p.escrito])), cambiados = [];
+    const { rows: prev } = await pool.query('SELECT contact_id, escrito, dominio FROM lm_column_checks WHERE user_id=$1 AND col_key=$2 AND contact_id = ANY($3::int[])', [uid, key, ids]);
+    const antes = new Map(prev.map(p => [p.contact_id, p])), cambiados = [];
     for (const f of filas) {
       const x = f.dom ? porDom.get(f.dom) : await revisar('', src.check, R);
-      const actual = String((campo ? f.r[campo] : (f.r.raw || {})[nombre]) || '').trim(), mio = antes.get(f.r.id) || '';
+      const p0 = antes.get(f.r.id), actual = String((campo ? f.r[campo] : (f.r.raw || {})[nombre]) || '').trim(), mio = (p0 && p0.escrito) || '';
+      // Si el dominio cambió, lo que escribimos era del anterior: se quita aunque la revisión nueva no llegue a un resultado.
+      const otroDominio = !!p0 && p0.dominio !== f.dom;
       let escrito = mio;
       res.hechos++; res[x.estado]++;
-      if (x.estado !== 'error' && x.estado !== 'sin_dominio') {
+      if (otroDominio || (x.estado !== 'error' && x.estado !== 'sin_dominio')) {
         const quiere = x.estado === 'falta' || (x.estado === 'probable' && src.dkim_probable) ? src.texto : '';
         if (actual && actual !== mio) { res.manual++; escrito = ''; }
         else {
@@ -159,6 +161,22 @@ function mount(app, { pool, requireAuth, customKeys, refreshDrafts }) {
     if (cambiados.length && refreshDrafts) await refreshDrafts(uid, cambiados);
     return res;
   }
+  // Prospectos ya revisados cuyo dominio ya no es el de la revisión (se corrigió la empresa o el email): se revisan otra vez,
+  // para que el mensaje nunca acuse al dominio nuevo con el resultado del viejo. ids = null → todos los del usuario.
+  async function alDia(uid, ids) {
+    const { rows } = await pool.query(`SELECT c.contact_id, c.col_key, c.dominio FROM lm_column_checks c
+        JOIN lm_column_meta m ON m.user_id=c.user_id AND m.col_key=c.col_key AND m.source->>'tipo'='dns'
+       WHERE c.user_id=$1 AND ($2::int[] IS NULL OR c.contact_id = ANY($2::int[]))`, [uid, ids]);
+    if (!rows.length) return 0;
+    const ahora = new Map((await datos(uid, [...new Set(rows.map(r => r.contact_id))])).map(f => [f.r.id, f.dom]));
+    const porCol = new Map();
+    for (const r of rows) if (ahora.has(r.contact_id) && ahora.get(r.contact_id) !== r.dominio) porCol.set(r.col_key, [...(porCol.get(r.col_key) || []), r.contact_id]);
+    let n = 0;
+    for (const [key, lista] of porCol) for (let i = 0; i < lista.length; i += 40) n += (await correr(uid, key, lista.slice(i, i + 40))).hechos;
+    return n;
+  }
+  _alDia = async (uid, ids) => { await listo; return alDia(uid, ids); };
+
   // Contactos de una secuencia que faltan por revisar (o todos).
   async function pendientes(uid, key, seq, todas) {
     const { rows } = await pool.query(`SELECT DISTINCT cs.contact_id AS id FROM lm_contact_sequences cs WHERE cs.user_id=$1 AND cs.sequence_id=$2
@@ -283,6 +301,8 @@ function mount(app, { pool, requireAuth, customKeys, refreshDrafts }) {
     if (ocupado) return; ocupado = true;
     try {
       await listo;
+      const { rows: us } = await pool.query("SELECT DISTINCT user_id FROM lm_column_meta WHERE source->>'tipo'='dns'");
+      for (const u of us) await alDia(u.user_id, null);
       const { rows } = await pool.query("SELECT user_id, col_key, source FROM lm_column_meta WHERE source->>'tipo'='dns' AND source->>'auto'='true'");
       for (const r of rows) for (const seq of (r.source.secuencias || [])) {
         const ids = (await pendientes(r.user_id, r.col_key, seq, false)).slice(0, 40);
@@ -294,4 +314,8 @@ function mount(app, { pool, requireAuth, customKeys, refreshDrafts }) {
   const t = setInterval(tick, 10 * 60e3); if (t.unref) t.unref();
 }
 
-module.exports = { mount, revisar, dominioDe, renombrarEnTexto, CHECKS };
+// Disponible una vez montado: lo llama server.js cuando se edita un contacto o su empresa.
+let _alDia = null;
+const dominiosAlDia = (uid, ids) => (_alDia ? _alDia(uid, ids) : Promise.resolve(0));
+
+module.exports = { mount, revisar, dominioDe, renombrarEnTexto, dominiosAlDia, CHECKS };

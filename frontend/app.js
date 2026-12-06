@@ -33383,8 +33383,11 @@ ${rhead}${foot}
     if (!_tk.q && !rows.some(r => r.estado === 'venc')) {
       const eod = new Date(_dayOf(new Date()).getTime() + 864e5 - 1), fut = _allSeqTasks().filter(t => t.due > eod);
       if (fut.length) {
-        const d = _dayOf(fut.reduce((m, t) => (t.due < m ? t.due : m), fut[0].due)), n = fut.filter(t => _dayOf(t.due).getTime() === d.getTime()).length;
-        return `<b>No tienes tareas para hoy</b><br>${n === 1 ? 'La siguiente de tus secuencias es' : `Las siguientes ${n} de tus secuencias son`} el ${_fmtDiaL(d)}. Aparecerán aquí ese día.`;
+        const d = _dayOf(fut.reduce((m, t) => (t.due < m ? t.due : m), fut[0].due)), lst = fut.filter(t => _dayOf(t.due).getTime() === d.getTime()), n = lst.length;
+        const por = {}; lst.forEach(t => { const nm = String(((_sequences || []).find(s => s.id === t.sq.id) || {}).nombre || 'Secuencia').split(' - ')[0]; por[nm] = (por[nm] || 0) + 1; });
+        const det = Object.entries(por).sort((a, b) => b[1] - a[1]);
+        const cuantas = n + ' tarea' + (n === 1 ? '' : 's') + (det.length === 1 ? ' de <b>' + esc(det[0][0]) + '</b>' : ': ' + det.map(([nm, k]) => k + ' de <b>' + esc(nm) + '</b>').join(' · '));
+        return `<b>No tienes tareas para hoy</b><br>El ${_fmtDiaL(d)} tendrás ${cuantas}. Aparecerán aquí ese día.`;
       }
     }
     return rows.length ? 'No tienes ninguna tarea con este estado.' : '<b>No tienes tareas pendientes</b><br>Las tareas de tus secuencias y las que crees aparecerán aquí.';

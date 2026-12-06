@@ -4313,6 +4313,8 @@ async function _refreshDrafts(uid, contactIds, rename) {
   try {
     contactIds = [...new Set((contactIds || []).map(Number).filter(Boolean))];
     if (!contactIds.length) return 0;
+    // Si cambió el dominio, se rehacen las revisiones DKIM · DMARC · SPF (sin hacer esperar a quien guarda; si algo cambia, vuelve a pasar por aquí).
+    require('./services/columnService').dominiosAlDia(uid, contactIds).catch(e => console.warn('[columnas] dominio', e.message));
     if (rename && rename.old && rename.new && rename.old !== rename.new) {
       await pool.query(`UPDATE lm_messages SET asunto = replace(asunto, $3, $4), cuerpo = replace(cuerpo, $3, $4)
           WHERE user_id=$1 AND estado='awaiting' AND editado AND contact_id = ANY($2::int[]) AND (position($3 in asunto) > 0 OR position($3 in cuerpo) > 0)`, [uid, contactIds, String(rename.old), String(rename.new)]);
