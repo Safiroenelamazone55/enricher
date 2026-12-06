@@ -3,7 +3,7 @@
 const ContenidoModule = (() => {
   const ETAPAS = [['idea', 'Idea'], ['desarrollo', 'Desarrollo'], ['texto', 'Texto'], ['diseno', 'Diseño'], ['revision', 'Revisión interna'], ['aprobacion', 'Aprobación cliente'], ['programado', 'Programado'], ['publicado', 'Publicado']];
   const FORMATOS = [['post', 'Post'], ['carrusel', 'Carrusel'], ['reel', 'Reel'], ['story', 'Story'], ['video', 'Video'], ['articulo', 'Artículo'], ['hilo', 'Hilo'], ['otro', 'Otro']];
-  const REDES = [['instagram', 'Instagram', 'IG'], ['tiktok', 'TikTok', 'TT'], ['linkedin', 'LinkedIn', 'in'], ['facebook', 'Facebook', 'FB'], ['x', 'X', 'X'], ['youtube', 'YouTube', 'YT'], ['pinterest', 'Pinterest', 'Pin'], ['threads', 'Threads', 'Th'], ['blog', 'Blog', 'Blog'], ['otra', 'Otra', '…']];
+  const REDES = [['instagram', 'Instagram', 'IG'], ['tiktok', 'TikTok', 'TT'], ['linkedin', 'LinkedIn', 'in'], ['facebook', 'Facebook', 'FB'], ['x', 'X', 'X'], ['youtube', 'YouTube', 'YT'], ['pinterest', 'Pinterest', 'Pin'], ['threads', 'Threads', 'Th'], ['bluesky', 'Bluesky', 'Bs'], ['telegram', 'Telegram', 'Tg'], ['blog', 'Blog', 'Blog'], ['otra', 'Otra', '…']];
   const URL_RED = { instagram: 'https://www.instagram.com/', tiktok: 'https://www.tiktok.com/upload', linkedin: 'https://www.linkedin.com/feed/', facebook: 'https://business.facebook.com/', x: 'https://x.com/compose/post', youtube: 'https://studio.youtube.com/', pinterest: 'https://www.pinterest.com/pin-builder/', threads: 'https://www.threads.net/' };
   const LIMITE = { x: 280, instagram: 2200, tiktok: 2200, linkedin: 3000, facebook: 63000, threads: 500, youtube: 5000, pinterest: 500 };
   const LISTAS = {
@@ -34,7 +34,7 @@ const ContenidoModule = (() => {
     'contenido-publicar': ['Publicar', 'Cola de salida: texto y archivos listos para publicar, y marcar lo que ya salió.'],
     'contenido-analitica': ['Analítica', 'Qué funciona: resultados por red, formato, pilar y pieza.'],
     'contenido-informes': ['Informes', 'El resumen mensual para entregar al cliente, listo para imprimir o guardar en PDF.'],
-    'contenido-conexiones': ['Conexiones', 'Conecta LinkedIn, Instagram, Facebook y TikTok para publicar desde aquí, sin salir de Nova.'],
+    'contenido-conexiones': ['Conexiones', 'Conecta LinkedIn, Instagram, Facebook, TikTok, X, Threads, YouTube, Pinterest, Bluesky y Telegram para publicar y programar desde aquí.'],
     'contenido-clientes': ['Clientes y pilares', 'Las cuentas de cada cliente y sus líneas de contenido.'],
   };
   let _D = null, _host = null, _sec = 'contenido-hoy', _f = { client: '', resp: '', q: '' }, _cal = { y: 0, m: 0, sel: '', modo: 'mes', ref: '' }, _p = null, _drag = null, _comments = [];
@@ -341,7 +341,9 @@ const ContenidoModule = (() => {
       ${Object.entries(g).filter(([, a]) => a.length).map(([t, a]) => `<h4 class="ct-h4${t === 'Atrasadas' ? ' is-late' : ''}">${t} (${a.length})</h4>${a.map(fila).join('')}`).join('') || '<div class="ct-empty">No hay nada listo para publicar. Cuando una pieza pase a «Programado» o el cliente la apruebe, aparecerá aquí.</div>'}
       ${recientes.length ? `<h4 class="ct-h4">Publicadas recientemente</h4><div class="ct-wrapcards">${recientes.map(_card).join('')}</div>` : ''}`;
   }
-  const _SOC = ['linkedin', 'instagram', 'facebook', 'tiktok'];
+  // Redes en las que Nova publica sola: las que el servidor sabe conectar (si aún no cargó, la lista conocida).
+  const _SOC_BASE = ['linkedin', 'instagram', 'facebook', 'tiktok', 'x', 'threads', 'youtube', 'pinterest', 'bluesky', 'telegram'];
+  const _SOC = { includes: r => { const rs = (_D.social || {}).redes; return rs && rs.length ? rs.some(x => x.red === r) : _SOC_BASE.includes(r); } };
   function _estadoPub(p) {
     const pb = p.publicaciones || {}, items = Object.entries(pb).map(([r, x]) => x.ok ? `<span class="ct-badge is-ok">${_e(_lbl(REDES, r))}: ${x.borrador ? 'enviado como borrador' : 'publicado'}${x.url ? ` · <a class="ct-link" href="${_e(x.url)}" target="_blank" rel="noopener">ver</a>` : ''}</span>` : `<span class="ct-badge is-bad" title="${_e(x.error)}">${_e(_lbl(REDES, r))}: error · ${_e((x.error || '').slice(0, 90))}</span>`);
     return items.length ? `<div class="ct-apr__s" style="margin:4px 0">${items.join('')}</div>` : '';
@@ -441,20 +443,50 @@ const ContenidoModule = (() => {
   }
 
   // ══ CONEXIONES ══
-  const AYUDA = { linkedin: 'developers.linkedin.com → tu app → Auth → copia Client ID y Client Secret. En «Products» activa «Share on LinkedIn» y «Sign In with LinkedIn using OpenID Connect».', facebook: 'developers.facebook.com → tu app → Configuración → Básica → ID de la app y Clave secreta. Añade el producto «Inicio de sesión con Facebook» y pega abajo la dirección de retorno.', instagram: 'developers.facebook.com → tu app → Instagram → «Inicio de sesión de Instagram»: copia el ID y el secreto de la app de Instagram y pega la dirección de retorno.', tiktok: 'developers.tiktok.com → tu app → copia Client Key y Client Secret. Añade el producto «Content Posting API» y la dirección de retorno.' };
+  const AYUDA = { linkedin: 'developers.linkedin.com → tu app → Auth → copia Client ID y Client Secret. En «Products» activa «Share on LinkedIn» y «Sign In with LinkedIn using OpenID Connect».', facebook: 'developers.facebook.com → tu app → Configuración → Básica → ID de la app y Clave secreta. Añade el producto «Inicio de sesión con Facebook» y pega abajo la dirección de retorno.', instagram: 'developers.facebook.com → tu app → Instagram → «Inicio de sesión de Instagram»: copia el ID y el secreto de la app de Instagram y pega la dirección de retorno.', tiktok: 'developers.tiktok.com → tu app → copia Client Key y Client Secret. Añade el producto «Content Posting API» y la dirección de retorno.',
+    x: 'developer.x.com → Projects & Apps → tu app → «User authentication settings»: tipo «Web App», permisos «Read and write», pega la dirección de retorno. Luego en «Keys and tokens» copia el Client ID y el Client Secret de OAuth 2.0. Publicar por API necesita un plan con escritura (el gratuito permite pocas publicaciones al mes).',
+    threads: 'developers.facebook.com → crea una app con el caso de uso «Acceder a la API de Threads» → Configuración: copia el ID y la clave secreta de la app de Threads, activa threads_basic y threads_content_publish y pega la dirección de retorno. Mientras la app no esté revisada, añade tu cuenta como probadora.',
+    youtube: 'console.cloud.google.com → crea un proyecto → activa «YouTube Data API v3» → Pantalla de consentimiento (externa, añádete como usuaria de prueba) → Credenciales → ID de cliente OAuth tipo «Aplicación web» con la dirección de retorno. Copia el ID de cliente y el secreto.',
+    pinterest: 'developers.pinterest.com → My apps → crea la app → copia App ID y App secret key y añade la dirección de retorno en «Redirect URIs». Al principio Pinterest da acceso de prueba (solo tus pines visibles para ti) hasta que aprueba la app.',
+    bluesky: 'En Bluesky: Ajustes → Privacidad y seguridad → Contraseñas de aplicación → Añadir. Usa esa contraseña (no la tuya) y tu usuario, por ejemplo nombre.bsky.social.',
+    telegram: 'En Telegram habla con @BotFather → /newbot y copia el token. Añade el bot como administrador de tu canal o grupo con permiso para publicar, y escribe abajo el @ del canal (o el ID numérico del grupo).' };
   function _vConexiones() {
     const so = _D.social || { redes: [], conexiones: [] };
-    return `<p class="ct-hint">Cada red necesita una <b>app de desarrollador</b> que crees tú en su sitio (guía en cada tarjeta). Aquí pegas sus claves, que se guardan cifradas, y después conectas la cuenta de cada cliente. TikTok envía el video como borrador a la cuenta para que lo termines de publicar en la app.</p>
+    return `<p class="ct-hint">Cada red necesita una <b>app de desarrollador</b> que crees tú en su sitio (guía en cada tarjeta). Aquí pegas sus claves, que se guardan cifradas, y después conectas la cuenta de cada cliente. Bluesky y Telegram no necesitan app: se conectan con su contraseña de aplicación o el token del bot. TikTok envía el video como borrador a tu buzón, salvo que actives «Publicar directo».</p>
       <div class="ct-clients">${so.redes.map(r => {
         const cs = so.conexiones.filter(c => c.red === r.red);
+        if (r.manual) return _cardManual(r, cs);
         return `<article class="ct-cl"><header><b>${_e(r.nombre)}</b><span class="ct-badge ${r.configurada ? 'is-ok' : ''}">${r.configurada ? 'App configurada' : 'Sin configurar'}</span></header>
           <h5>1. Claves de la app (${_e(r.claves)})</h5>
           <div class="ct-add"><input id="ct-sa-${r.red}" class="ct-in" placeholder="ID de la app" value="${_e(r.app_id)}"></div><div class="ct-add"><input id="ct-ss-${r.red}" type="password" class="ct-in" placeholder="${r.configurada ? 'Secreto guardado (escribe para cambiarlo)' : 'Secreto de la app'}" autocomplete="new-password"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.guardarApp('${r.red}')">Guardar</button>${r.configurada ? `<button type="button" class="btn btn--ghost btn--sm ct-del" onclick="ContenidoModule.quitarApp('${r.red}')">Quitar</button>` : ''}</div>
           <div class="ct-hint">Dirección de retorno que debes pegar en la app:</div><div class="ct-add"><input class="ct-in" readonly value="${_e(r.redirect)}" onfocus="this.select()"><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.copiarTxt('${_e(r.redirect)}')">Copiar</button></div>
           <details class="ct-det"><summary>Dónde conseguir las claves</summary><p>${_e(AYUDA[r.red] || '')}</p></details>
-          <h5>2. Cuentas conectadas</h5><div class="ct-tags">${cs.map(c => `<span class="ct-tag"><i class="ct-pdot" style="background:${c.estado === 'ok' ? '#16A34A' : '#DC2626'}"></i>${_e(c.cuenta)} · ${_e(c.client_id ? _cliName(c.client_id) : 'sin cliente')}${c.estado !== 'ok' ? ' · ' + _e(c.estado) : ''}<button type="button" onclick="ContenidoModule.quitarConexion(${c.id})" aria-label="Desconectar">×</button></span>`).join('') || '<em>Ninguna todavía</em>'}</div>
+          <h5>2. Cuentas conectadas</h5><div class="ct-tags">${cs.map(c => _tagConexion(c)).join('') || '<em>Ninguna todavía</em>'}</div>${_tablerosHtml(cs)}
           <div class="ct-add"><select id="ct-sc-${r.red}" class="ct-sel"><option value="">Cuenta personal (sin cliente)</option>${_clienteOpts('')}</select><button type="button" class="btn btn--primary btn--sm" ${r.configurada ? '' : 'disabled title="Guarda primero las claves"'} onclick="ContenidoModule.conectar('${r.red}')">Conectar cuenta</button></div></article>`;
       }).join('')}</div>`;
+  }
+  const _tagConexion = c => `<span class="ct-tag"><i class="ct-pdot" style="background:${c.estado === 'ok' ? '#16A34A' : '#DC2626'}"></i>${_e(c.cuenta)} · ${_e(c.client_id ? _cliName(c.client_id) : 'sin cliente')}${c.estado !== 'ok' ? ' · ' + _e(c.estado) : ''}<button type="button" onclick="ContenidoModule.quitarConexion(${c.id})" aria-label="Desconectar">×</button></span>`;
+  // Pinterest: en qué tablero se publica por defecto (en cada post se puede cambiar).
+  const _tablerosHtml = cs => cs.filter(c => c.red === 'pinterest').map(c => `<div class="ct-add"><span class="ct-hint" style="margin:0">Tablero de ${_e(c.cuenta)}:</span><select class="ct-sel" onchange="ContenidoModule.elegirTablero(${c.id},this.value)">${(c.tableros || []).map(t => `<option value="${_e(t.id)}"${t.id === c.tablero ? ' selected' : ''}>${_e(t.nombre)}</option>`).join('') || '<option value="">Sin tableros</option>'}</select><button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.elegirTablero(${c.id},'')">Actualizar</button></div>`).join('');
+  // Bluesky y Telegram: sin app de desarrollador, se conectan con sus propias claves.
+  function _cardManual(r, cs) {
+    const bs = r.red === 'bluesky';
+    return `<article class="ct-cl"><header><b>${_e(r.nombre)}</b><span class="ct-badge is-ok">Sin app de desarrollador</span></header>
+      <h5>Conectar con ${_e(r.claves.toLowerCase())}</h5>
+      <div class="ct-add"><input id="ct-mu-${r.red}" class="ct-in" placeholder="${bs ? 'Usuario (ej. nombre.bsky.social)' : 'Canal (@micanal) o ID del grupo'}" autocomplete="off"></div>
+      <div class="ct-add"><input id="ct-mk-${r.red}" type="password" class="ct-in" placeholder="${bs ? 'Contraseña de aplicación' : 'Token del bot'}" autocomplete="new-password"></div>
+      <details class="ct-det"><summary>Dónde conseguirlo</summary><p>${_e(AYUDA[r.red] || '')}</p></details>
+      <h5>Cuentas conectadas</h5><div class="ct-tags">${cs.map(_tagConexion).join('') || '<em>Ninguna todavía</em>'}</div>
+      <div class="ct-add"><select id="ct-sc-${r.red}" class="ct-sel"><option value="">Cuenta personal (sin cliente)</option>${_clienteOpts('')}</select><button type="button" class="btn btn--primary btn--sm" onclick="ContenidoModule.conectarManual('${r.red}',this)">Conectar</button></div></article>`;
+  }
+  async function conectarManual(red, btn) {
+    const v = id => ((document.getElementById(id) || {}).value || '').trim();
+    if (btn) btn.disabled = true;
+    try { const r = await _post('/content/social/manual/' + red, { usuario: v('ct-mu-' + red), clave: v('ct-mk-' + red), client_id: v('ct-sc-' + red) }); _D.social = await _j('/content/social'); _pintar(); _toast('Conectado: ' + r.cuenta, 'success'); }
+    catch (e) { _toast(e.message, 'error'); if (btn) btn.disabled = false; }
+  }
+  async function elegirTablero(id, tablero) {
+    try { await _post('/content/social/connections/' + id + '/tableros', { tablero }); _D.social = await _j('/content/social'); _pintar(); _toast(tablero ? 'Tablero guardado' : 'Tableros actualizados'); } catch (e) { _toast(e.message, 'error'); }
   }
   async function guardarApp(red) {
     const id = (document.getElementById('ct-sa-' + red) || {}).value || '', secret = (document.getElementById('ct-ss-' + red) || {}).value || '';
@@ -658,7 +690,7 @@ const ContenidoModule = (() => {
   const CW_EMOJI = ['👇', '👉', '✅', '❌', '🚀', '🔥', '💡', '📌', '📈', '📉', '🎯', '🧠', '⚠️', '⏱️', '💬', '🤝', '👀', '🙌', '💪', '✨', '📊', '💰', '🧩', '🔑', '📣', '🛠️', '🗓️', '📎', '🔁', '➡️', '1️⃣', '2️⃣', '3️⃣', '😅', '🙂', '🤔'];
   let _w = null, _wT = null, _wBusy = false, _snips = null, _wVista = 'desktop';
   const _wBase = o => Object.defineProperty(o, 'texto', { get() { return this.textos[this.red] || ''; }, set(v) { this.textos[this.red] = v; }, enumerable: false, configurable: true });
-  const _wNuevo = () => { const b = _vacia(); b.client_id = null; b.formato = 'post'; b.redes = ['linkedin']; b.estado = 'desarrollo'; return _wBase({ base: b, id: 0, redes: ['linkedin'], red: 'linkedin', textos: { linkedin: '' }, conns: {}, tituloAuto: true, encuesta: null, media: [], primer: '', primerOn: false, etiquetas: [], oculto: false, fecha: '', hora: '', estado: 'desarrollo', auto: false, pubs: {}, ia: null }); };
+  const _wNuevo = () => { const b = _vacia(); b.client_id = null; b.formato = 'post'; b.redes = ['linkedin']; b.estado = 'desarrollo'; return _wBase({ base: b, id: 0, redes: ['linkedin'], red: 'linkedin', textos: { linkedin: '' }, conns: {}, tituloAuto: true, encuesta: null, media: [], primer: '', primerOn: false, etiquetas: [], oculto: false, opciones: {}, fecha: '', hora: '', estado: 'desarrollo', auto: false, pubs: {}, ia: null }); };
   const _wTitulo = (textos, redes, encuesta) => { const t = redes.map(r => (textos[r] || '').trim()).find(Boolean) || ''; const l = CK.plano((t.split('\n').find(x => x.trim()) || '').trim()); return (l || (encuesta && encuesta.pregunta) || 'Post sin título').slice(0, 80); };
   function _wDesde(p) {
     const x = p.extra || {}, copia = p.copy || {};
@@ -667,7 +699,7 @@ const ContenidoModule = (() => {
     const enc = x.encuesta ? { pregunta: x.encuesta.pregunta || '', opciones: (x.encuesta.opciones || []).slice(), dias: x.encuesta.dias || 3 } : null;
     const auto = !p.titulo || ['Post de LinkedIn', 'Post sin título'].includes(p.titulo) || p.titulo === _wTitulo(textos, redes, enc);
     return _wBase({ base: JSON.parse(JSON.stringify(p)), id: p.id, redes, red: redes[0], textos, conns: {}, tituloAuto: auto, encuesta: enc,
-      media: (p.media || []).slice(), primer: p.primer_comentario || '', primerOn: !!p.primer_comentario, etiquetas: (x.etiquetas || []).slice(), oculto: !!x.ocultar_gancho,
+      media: (p.media || []).slice(), primer: p.primer_comentario || '', primerOn: !!p.primer_comentario, etiquetas: (x.etiquetas || []).slice(), oculto: !!x.ocultar_gancho, opciones: JSON.parse(JSON.stringify(x.opciones || {})),
       fecha: p.fecha_plan ? _d10(p.fecha_plan) : '', hora: p.hora_plan || '', estado: p.estado, auto: !!p.auto_publicar, pubs: Object.assign({}, p.publicaciones || {}), ia: null });
   }
 
@@ -710,6 +742,7 @@ const ContenidoModule = (() => {
     b.media = w.media; b.primer_comentario = w.primerOn && w.redes.includes('linkedin') ? w.primer : ''; b.fecha_plan = w.fecha; b.hora_plan = w.hora; b.estado = w.estado;
     b.client_id = _wCid();
     b.extra = { etiquetas: w.etiquetas, ocultar_gancho: w.oculto };
+    const op = {}; w.redes.forEach(r => { if (w.opciones && w.opciones[r] && Object.keys(w.opciones[r]).length) op[r] = w.opciones[r]; }); if (Object.keys(op).length) b.extra.opciones = op;
     if (enc && ((enc.pregunta || '').trim() || enc.opciones.some(o => (o || '').trim()))) b.extra.encuesta = enc;
     return b;
   }
@@ -762,7 +795,7 @@ const ContenidoModule = (() => {
   }
   function _wExtraHtml() {
     const r = _w.red, out = [], n = _wLargo(r), max = CK.REDES[r].max, firma = _wFirma(), tags = _w.base.hashtags;
-    if (n > max && (r === 'x' || r === 'threads')) out.push(`<div class="cw-note cw-note--warn">Se pasa por ${n - max} caracteres.<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wHilo()">Ver como hilo (${CK.partirHilo(_wFinal(r), max).length})</button></div>`);
+    if (n > max && (r === 'x' || r === 'threads')) out.push(`<div class="cw-note cw-note--warn">Se pasa por ${n - max} caracteres: se publicará como hilo.<button type="button" class="btn btn--ghost btn--sm" onclick="ContenidoModule.wHilo()">Ver como hilo (${CK.partirHilo(_wFinal(r), max).length})</button></div>`);
     if (tags || firma) out.push(`<div class="cw-add"><b>Al publicar se añade al final:</b> <span>${_e([tags, firma].filter(Boolean).join(' · ').replace(/\s+/g, ' ').slice(0, 140))}</span>${tags ? '<button type="button" class="cw-lk" onclick="ContenidoModule.wSinTags()">Quitar hashtags</button>' : ''}</div>`);
     if (_w.encuesta && r !== 'linkedin' && _w.redes.includes('linkedin')) out.push('<div class="cw-add">La encuesta sale solo en LinkedIn.</div>');
     return out.join('');
@@ -1043,9 +1076,12 @@ const ContenidoModule = (() => {
     for (const r of _w.redes.filter(x => !_wOk(x))) {
       if (!(_w.textos[r] || '').trim()) return [r, 'Falta el texto de ' + _rn(r)];
       if (!solas.includes(r)) continue;
-      if (_wLargo(r) > CK.REDES[r].max) return [r, 'El texto de ' + _rn(r) + ' supera los ' + CK.REDES[r].max + ' caracteres' + (_wFinal(r) !== (_w.textos[r] || '').trim() ? ' (contando hashtags y firma)' : '')];
+      if (_wLargo(r) > CK.REDES[r].max && r !== 'x' && r !== 'threads') return [r, 'El texto de ' + _rn(r) + ' supera los ' + CK.REDES[r].max + ' caracteres' + (_wFinal(r) !== (_w.textos[r] || '').trim() ? ' (contando hashtags y firma)' : '')];
       if (r === 'instagram' && !ctx.imagenes && !ctx.video) return [r, 'Instagram necesita una imagen o un video'];
-      if (r === 'tiktok' && !ctx.video) return [r, 'TikTok necesita un video'];
+      if (r === 'tiktok' && !ctx.video && !ctx.imagenes) return [r, 'TikTok necesita un video o fotos'];
+      if (r === 'youtube' && !ctx.video) return [r, 'YouTube necesita un video'];
+      if (r === 'pinterest' && !ctx.video && !ctx.imagenes) return [r, 'Pinterest necesita una imagen o un video'];
+      if (r === 'pinterest' && !_wOpcTablero()) return [r, 'Elige el tablero de Pinterest'];
       if (ctx.documento && r !== 'linkedin') return [r, _rn(r) + ' no admite PDF: usa imágenes o quita esa red'];
     }
     if (_w.encuesta && _w.redes.includes('linkedin') && !_wOk('linkedin')) { const e = _w.encuesta; if (!(e.pregunta || '').trim()) return ['linkedin', 'Escribe la pregunta de la encuesta']; if (e.opciones.filter(o => (o || '').trim()).length < 2) return ['linkedin', 'La encuesta necesita al menos 2 opciones']; }
@@ -1120,10 +1156,31 @@ const ContenidoModule = (() => {
     return `<aside class="cw-side"><div id="cw-rev">${_wRevHtml()}</div>
       ${li && r === 'linkedin' ? `<div class="cw-sec">Primer comentario</div><div class="cw-au"><span class="cw-au__t"><b>Publicarlo con el post</b><small>Ideal para el enlace</small></span><label class="cw-sw"><input type="checkbox" ${_w.primerOn ? 'checked' : ''} ${_wOk('linkedin') ? 'disabled' : ''} onchange="ContenidoModule.wPrimerOn(this.checked)"><i></i></label></div>
       ${_w.primerOn ? `<textarea id="cw-prim" class="ct-ta" rows="3" maxlength="2000" oninput="ContenidoModule.wPrimer(this)" placeholder="Ej. el enlace al recurso">${_e(_w.primer)}</textarea><small class="cw-cc" id="cw-prim-c">${_w.primer.length} / 2000</small>` : ''}` : ''}
-      <div class="cw-sec">Etiquetas</div><div class="cw-tags">${_w.etiquetas.map((t, i) => `<span class="cw-tag">${_e(t)}<button type="button" onclick="ContenidoModule.wEtiquetaDel(${i})" aria-label="Quitar">×</button></span>`).join('')}<input id="cw-tag" class="cw-tagin" placeholder="${_w.etiquetas.length ? '' : 'Añadir etiqueta y Enter'}" onkeydown="ContenidoModule.wEtiqueta(event,this)" maxlength="30"></div>
+      ${_wOpcHtml(r)}<div class="cw-sec">Etiquetas</div><div class="cw-tags">${_w.etiquetas.map((t, i) => `<span class="cw-tag">${_e(t)}<button type="button" onclick="ContenidoModule.wEtiquetaDel(${i})" aria-label="Quitar">×</button></span>`).join('')}<input id="cw-tag" class="cw-tagin" placeholder="${_w.etiquetas.length ? '' : 'Añadir etiqueta y Enter'}" onkeydown="ContenidoModule.wEtiqueta(event,this)" maxlength="30"></div>
       ${sinCuenta ? `<div class="cw-conn"><b>${_e(_rn(r))} sin conectar</b><p>Para publicar desde aquí hace falta conectar la cuenta. Mientras tanto usa «Copiar y abrir».</p><button type="button" class="btn btn--ghost btn--sm" onclick="window._novaSwitchTab('contenido-conexiones')">Ir a Conexiones</button></div>` : !_SOC.includes(r) ? `<div class="cw-conn cw-conn--info"><b>${_e(_rn(r))} se publica a mano</b><p>«Copiar y abrir» deja el texto listo; si lo programas, te queda como recordatorio.</p></div>` : ''}</aside>`;
   }
-  const _wPh = { linkedin: '¿De qué quieres hablar? La primera línea es tu gancho: es lo único que se ve antes de «ver más».', instagram: 'Escribe el pie de foto. Lo primero que se ve son unas 125 letras.', facebook: 'Cuéntalo como se lo contarías a tu comunidad.', x: 'Una idea, clara y corta. Si te pasas, lo convertimos en hilo.', threads: 'Escribe en tono de conversación.', tiktok: 'El texto que acompaña tu video.' };
+  // ── Opciones propias de cada red (se guardan en piece.extra.opciones[red] y el servidor las aplica al publicar) ──
+  const _wOp = r => (_w.opciones[r] = _w.opciones[r] || {});
+  function _wOpcTablero() { const c = _wConn('pinterest'); return _wOp('pinterest').tablero || (c && c.tablero) || ''; }
+  function _wOpcHtml(r) {
+    if (!['youtube', 'pinterest', 'tiktok'].includes(r)) return '';
+    const o = _wOp(r), ro = _wOk(r) ? 'disabled' : '', inp = (k, ph, max, tipo) => `<input class="ct-in cw-op__in" type="${tipo || 'text'}" ${ro} maxlength="${max}" value="${_e(o[k] || '')}" placeholder="${_e(ph)}" oninput="ContenidoModule.wOpc('${r}','${k}',this.value)">`;
+    const seg = (k, ops, def) => `<span class="cw-seg cw-op__seg">${ops.map(([v, l]) => `<button type="button" ${ro} class="${(o[k] || def) === v ? 'on' : ''}" onclick="ContenidoModule.wOpc('${r}','${k}','${v}',1)">${l}</button>`).join('')}</span>`;
+    const sw = (k, t, d, def) => `<div class="cw-au"><span class="cw-au__t"><b>${t}</b>${d ? `<small>${d}</small>` : ''}</span><label class="cw-sw"><input type="checkbox" ${ro} ${(o[k] === undefined ? def : o[k]) ? 'checked' : ''} onchange="ContenidoModule.wOpc('${r}','${k}',this.checked,1)"><i></i></label></div>`;
+    let h = '';
+    if (r === 'youtube') h = `<label class="cw-op__l">Título del video</label>${inp('titulo', 'Si lo dejas vacío, el de la pieza', 100)}<label class="cw-op__l">Visibilidad</label>${seg('privacidad', [['public', 'Público'], ['unlisted', 'Oculto'], ['private', 'Privado']], 'public')}${sw('para_ninos', 'Hecho para niños', 'Obligatorio decirlo si lo es', false)}`;
+    else if (r === 'pinterest') {
+      const c = _wConn('pinterest'), tbs = (c && c.tableros) || [], cur = _wOpcTablero();
+      h = `<label class="cw-op__l">Tablero</label>${tbs.length ? `<select class="ct-sel cw-op__in" ${ro} onchange="ContenidoModule.wOpc('pinterest','tablero',this.value)">${tbs.map(t => `<option value="${_e(t.id)}"${t.id === cur ? ' selected' : ''}>${_e(t.nombre)}</option>`).join('')}</select>` : '<div class="cw-none">Conecta Pinterest para elegir el tablero.</div>'}
+        <label class="cw-op__l">Título del pin</label>${inp('titulo', 'Hasta 100 letras', 100)}<label class="cw-op__l">Enlace al que lleva</label>${inp('enlace', 'https://…', 500, 'url')}<label class="cw-op__l">Texto alternativo de la imagen</label>${inp('alt', 'Qué se ve en la imagen', 500)}`;
+    } else {
+      h = `<label class="cw-op__l">Quién puede verlo</label>${seg('privacidad', [['PUBLIC_TO_EVERYONE', 'Todos'], ['FOLLOWER_OF_CREATOR', 'Seguidores'], ['MUTUAL_FOLLOW_FRIENDS', 'Amigos'], ['SELF_ONLY', 'Solo yo']], 'PUBLIC_TO_EVERYONE')}
+        ${sw('allowComment', 'Permitir comentarios', '', true)}${sw('allowDuet', 'Permitir dúos', '', true)}${sw('allowStitch', 'Permitir stitch', '', true)}${sw('musica', 'Música automática', 'Solo en carrusel de fotos: TikTok elige una canción', false)}${sw('directo', 'Publicar directo', 'Si no, llega a tu buzón de TikTok para terminarlo en la app (directo exige app auditada)', false)}`;
+    }
+    return `<div class="cw-sec">Opciones de ${_e(_rn(r))}</div><div class="cw-op">${h}</div>`;
+  }
+  function wOpc(r, k, v, repintar) { if (!_w || _wOk(r)) return; _wOp(r)[k] = v; _wDirty(); if (repintar) _wRepintar(); }
+  const _wPh = { linkedin: '¿De qué quieres hablar? La primera línea es tu gancho: es lo único que se ve antes de «ver más».', instagram: 'Escribe el pie de foto. Lo primero que se ve son unas 125 letras.', facebook: 'Cuéntalo como se lo contarías a tu comunidad.', x: 'Una idea, clara y corta. Si te pasas, lo convertimos en hilo.', threads: 'Escribe en tono de conversación.', tiktok: 'El texto que acompaña tu video o tus fotos.', youtube: 'La descripción del video. El título va en las opciones de la derecha.', pinterest: 'La descripción del pin: qué va a encontrar quien lo guarde.', bluesky: 'Hasta 300 letras, en tono de conversación.', telegram: 'El mensaje para tu canal.' };
   function _wHtml() {
     const r = _w.red, c = _wConn(r), nombre = c ? c.cuenta : 'Tu cuenta de ' + _rn(r), ro = _wOk(r), k = _wCuentaTxt(), targets = _wTargets();
     const varias = _wAll(r).length > 1;
@@ -1264,6 +1321,6 @@ const ContenidoModule = (() => {
 
   return { render, filtrar, mes, modo, dia, irDia, capturar, mover, dragStart, soltar, soltarDia, addCuenta, borrarCuenta, addPilar, borrarPilar, nueva, nuevaPara, nuevaCamp, abrir, cerrar, guardar, pedirAprob, borrar, duplicar, red, copia, copiarATodas, hashBase, chk, chkDel, chkAdd, chkSugerida, enlDel, enlAdd, comentar, recargar, pv, pvRed, _s,
     estrCliente, guardarEstrategia, campania, guardarCamp, borrarCamp, bibFiltro, subir, subirAqui, verMedia, borrarMedia, copiarTxt, desadjuntar, elegirMedia, pickMedia, pickOk, apCliente, apSel, apCrear, apRevocar, copiarPub, copiarPrimer, marcarPub, guardarApp, quitarApp, conectar, quitarConexion, publicarYa, autoPub, confirmarPub, anFiltro, anotar, guardarRes, infFiltro, generarInforme,
-    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
+    wTexto, wGancho, wRed, wRedMenu, wRedAdd, wRedDel, wIgualar, wSinTags, wFmt, wTecla, wEmojis, wEmoji, wIA, wIAAdaptar, wIAPide, wIAClaude, wIAPegar, wIADeshacer, wIACerrar, wRecargar, wHilo, wHiloCopiar, wMover, wSoltar, wSobre, wPvRed, wEncuesta, wEnc, wEncOp, wEncAdd, wEncDel, wEncDias, wEncQuitar, wQuitarMedia, wSubir, wBiblio, wBiblioOk, wMenu, wSnipUsar, wSnipGuardar, wSnipBorrar, wCuentas, wCuenta, wEtiqueta, wEtiquetaDel, wPrimerOn, wPrimer, wOpc, conectarManual, elegirTablero, wPreview, wVista, wPvMas, wBorradores, wAbrir, wNuevo, wBorrar, wProgramar, wRapido, wProgramarOk, wCancelarProg, wPublicar, wCopiarAbrir, wMarcarPub,
     vzSet, vzChip, vzChipDel, vzEj, vzEjAdd, vzEjDel, vzGuardar, inBuscar, inOrden, inSolo, inTab, inMas, inGuardar, inBorrar, inRemix, hkUsar, inNuevo, inGuardarNuevo, clTab, clEj, clQuitar };
 })();

@@ -15,8 +15,12 @@
     x: { n: 'X', corto: 'X', max: 280, corte: 280, corteMovil: 280, lineas: 40, tags: [0, 2], color: '#111111', url: 'https://x.com/compose/post' },
     threads: { n: 'Threads', corto: 'Th', max: 500, corte: 500, corteMovil: 500, lineas: 40, tags: [0, 1], color: '#111111', url: 'https://www.threads.net/' },
     tiktok: { n: 'TikTok', corto: 'TT', max: 2200, corte: 100, corteMovil: 80, lineas: 2, tags: [1, 5], color: '#111111', url: 'https://www.tiktok.com/upload' },
+    youtube: { n: 'YouTube', corto: 'YT', max: 5000, corte: 100, corteMovil: 100, lineas: 2, tags: [0, 15], color: '#FF0000', url: 'https://studio.youtube.com/' },
+    pinterest: { n: 'Pinterest', corto: 'Pin', max: 500, corte: 60, corteMovil: 60, lineas: 2, tags: [0, 5], color: '#E60023', url: 'https://www.pinterest.com/pin-builder/' },
+    bluesky: { n: 'Bluesky', corto: 'Bs', max: 300, corte: 300, corteMovil: 300, lineas: 40, tags: [0, 2], color: '#1185FE', url: 'https://bsky.app/' },
+    telegram: { n: 'Telegram', corto: 'Tg', max: 4096, corte: 4096, corteMovil: 4096, lineas: 80, tags: [0, 3], color: '#229ED9', url: 'https://web.telegram.org/' },
   };
-  const ORDEN = ['linkedin', 'instagram', 'facebook', 'x', 'threads', 'tiktok'];
+  const ORDEN = ['linkedin', 'instagram', 'facebook', 'x', 'threads', 'tiktok', 'youtube', 'pinterest', 'bluesky', 'telegram'];
 
   const RE_URL = /\bhttps?:\/\/[^\s]+|\bwww\.[^\s]+/gi;
   const RE_TAG = /(^|\s)#[\p{L}\p{N}_]+/gu;
@@ -123,7 +127,9 @@
       add(!enlaces.length ? 'ok' : 'ojo', 1, 'Sin enlaces en el pie', 'En Instagram no se puede hacer clic en ellos: escribe «enlace en la bio».');
       if (c.documento) add('mal', 2, 'Sin PDF', 'Instagram no admite PDF: exporta el carrusel como imágenes.');
     }
-    if (red === 'tiktok') add(c.video ? 'ok' : 'mal', 3, 'Lleva video', 'TikTok necesita un video.');
+    if (red === 'tiktok') add(c.video || c.imagenes ? 'ok' : 'mal', 3, 'Lleva video o fotos', 'TikTok necesita un video o un carrusel de fotos.');
+    if (red === 'youtube') add(c.video ? 'ok' : 'mal', 3, 'Lleva video', 'YouTube solo publica videos.');
+    if (red === 'pinterest') add(c.imagenes || c.video ? 'ok' : 'mal', 3, 'Lleva imagen o video', 'Un pin necesita una imagen o un video.');
     const total = items.reduce((s, i) => s + i.peso, 0), logrado = items.reduce((s, i) => s + (i.estado === 'ok' ? i.peso : i.estado === 'ojo' ? i.peso * 0.35 : 0), 0);
     let puntos = total ? Math.round(logrado / total * 100) : 0;
     if (items.some(i => i.estado === 'mal')) puntos = Math.min(puntos, 49);

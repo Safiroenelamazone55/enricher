@@ -370,3 +370,11 @@
 .cl-app { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid #F1F4F2; } .cl-app:first-of-type { border-top: 0; } .cl-app b { display: block; font-size: 14px; line-height: 20px; } .cl-app small { display: block; font-size: 12px; line-height: 16px; color: #6B7770; }
 .cl-tool { display: flex; gap: 10px; padding: 5px 0; font-size: 12px; line-height: 16px; border-top: 1px solid #F7F8F6; } .cl-tool code { flex: 0 0 170px; font-size: 12px; color: #0B5C38; } .cl-tool span { color: #4B5A52; }
 @media (max-width: 700px) { .vz-grid { grid-template-columns: 1fr; } .cl-tool { flex-direction: column; gap: 2px; } .cl-tool code { flex: none; } }
+
+/* Opciones propias de cada red (YouTube, Pinterest, TikTok) en la columna derecha del compositor */
+.cw-op { display: flex; flex-direction: column; gap: 6px; }
+.cw-op__l { font-size: 12px; font-weight: 600; color: #4B5A52; margin-top: 4px; }
+.cw-op__in { width: 100%; box-sizing: border-box; }
+.cw-op__seg { display: flex; flex-wrap: wrap; }
+.cw-op__seg button { flex: 1 1 auto; }
+.cw-op .cw-au:first-of-type { margin-top: 4px; }
