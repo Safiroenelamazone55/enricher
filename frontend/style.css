@@ -23006,14 +23006,15 @@ button.nv-chip:hover{filter:brightness(.96)}
 .fin-pi-box.cc-box > .cc-side { flex: 0 0 248px; padding: 16px 10px; }
 .cc-side h3 { padding: 0 10px; }
 .cc-nav { gap: 0; }
-.cc-navg { display: flex; flex-direction: column; margin-top: 8px; }
 .fin-pi-box.cc-box { height: min(92vh, 760px); }
 .fin-pi-box.cc-box > .cc-side { padding-top: 12px; padding-bottom: 12px; }
 .cc-side h3 { margin-bottom: 0; }
-.cc-navh { padding: 0 10px; font-size: 11px; font-weight: 600; line-height: 16px; color: #8C97A3; }
-.cc-navs { display: block; padding: 0 10px 2px; font-size: 12px; line-height: 16px; color: #45586A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cc-seqsel.form-input { margin: 2px 6px 4px; width: calc(100% - 12px); height: 30px; min-height: 0; padding: 0 24px 0 6px; font-size: 12px; }
-.cc-nav .cc-navg button { padding: 3px 10px; font-size: 13px; line-height: 18px; }
+/* Menú en tres bloques iguales: título del bloque, a qué se aplica y sus apartados, todo con la misma medida */
+.cc-navg { display: flex; flex-direction: column; margin-top: 8px; padding-top: 8px; border-top: 1px solid #E2E5D8; }
+.cc-navh { height: 18px; padding: 0 10px; font-size: 12px; font-weight: 600; line-height: 18px; color: #0A2540; }
+.cc-navs { display: block; height: 22px; padding: 0 10px; margin-bottom: 2px; font-size: 12px; line-height: 22px; color: #7A8794; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-seqsel.form-input { display: block; width: calc(100% - 12px); height: 22px; min-height: 0; margin: 0 6px 2px; padding: 0 20px 0 3px; border: 1px solid #DCE0D3; border-radius: 6px; background-color: #fff; font-size: 12px; line-height: 20px; color: #45586A; text-overflow: ellipsis; }
+.cc-nav .cc-navg button { display: flex; align-items: center; height: 28px; flex: 0 0 28px; padding: 0 10px 0 20px; border-radius: 6px; font-size: 13px; line-height: 18px; white-space: nowrap; }
 .cc-navn { margin: 2px 10px 0; font-size: 12px; line-height: 16px; color: #8C97A3; }
 .cc-ph { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 36px 14px 0; }
 .cc-ph h3 { margin: 0; font-size: 18px; line-height: 24px; color: var(--text, #0A2540); }
