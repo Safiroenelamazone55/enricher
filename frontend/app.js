@@ -24397,7 +24397,7 @@ const LeadManagerModule = (() => {
   function cmRowMenu(ev, id) {
     const r = _cmRows().find(x => x.c.id === id); if (!r) return;
     const arch = r.der === 'archived', it = (ic, l, fn, dis) => `<button type="button" class="cm-mi${dis ? ' is-dis' : ''}"${dis ? ' disabled' : ` onclick="LeadManagerModule._cmPopClose();${fn}"`}>${_cmI(ic)}<span>${l}</span></button>`;
-    _cmPopOpen(ev, it('open', 'Abrir en una pestaña nueva', `LeadManagerModule.cmOpenNew(${id})`) + it('users', 'Lista de prospectos', `LeadManagerModule.cmGoSeq(${id},'lista')`) + it('gear', 'Configuración', `LeadManagerModule.openCampaignConfig(${id})`) + it('rocket', 'Prospectos lanzados', `LeadManagerModule.cmGoSeq(${id},'lanzar')`, !r.st.contactados) + '<div class="cm-pop__sep"></div>' + it('link', 'Compartir enlace', `LeadManagerModule.cmShare(${id})`) + it('doc', 'Guardar campaña como template', `LeadManagerModule.cmSaveTpl(${id})`) + it('copy', 'Duplicar', `LeadManagerModule.cmDup(${id})`) + it('folder', 'Mover a carpeta…', `LeadManagerModule.cmMoveMenu([${id}])`) + it('archive', arch ? 'Restaurar campaña' : 'Archivar campaña', `LeadManagerModule.cmArchiveOne(${id},${arch ? 'false' : 'true'})`), 270);
+    _cmPopOpen(ev, it('open', 'Abrir en una pestaña nueva', `LeadManagerModule.cmOpenNew(${id})`) + it('users', 'Lista de prospectos', `LeadManagerModule.cmGoSeq(${id},'lista')`) + it('gear', 'Configuración', `LeadManagerModule.openCampaignConfig(${id})`) + it('rocket', 'Prospectos lanzados', `LeadManagerModule.cmGoSeq(${id},'lanzar')`, !r.st.contactados) + it('doc', 'Descargar mercado y público', `LeadManagerModule.cmpMarketOpen(${id})`) + '<div class="cm-pop__sep"></div>' + it('link', 'Compartir enlace', `LeadManagerModule.cmShare(${id})`) + it('doc', 'Guardar campaña como template', `LeadManagerModule.cmSaveTpl(${id})`) + it('copy', 'Duplicar', `LeadManagerModule.cmDup(${id})`) + it('folder', 'Mover a carpeta…', `LeadManagerModule.cmMoveMenu([${id}])`) + it('archive', arch ? 'Restaurar campaña' : 'Archivar campaña', `LeadManagerModule.cmArchiveOne(${id},${arch ? 'false' : 'true'})`), 270);
   }
   const _cmLink = id => location.origin + '/?tab=lead-manager&campaign=' + id;
   function cmOpenNew(id) { window.open(_cmLink(id), '_blank', 'noopener'); }
@@ -25670,6 +25670,7 @@ const LeadManagerModule = (() => {
       + it(pausada ? 'play' : 'pause', pausada ? 'Reactivar todo' : 'Pausar todo', pausada ? `LeadManagerModule.seqResumeAll(${seqId})` : `LeadManagerModule.seqPauseAll(${seqId})`)
       + it('pdf', 'Informe PDF', `LeadManagerModule.seqReportOpen(${seqId})`)
       + it('dl', 'Descargar plantillas (Word / PDF)', `LeadManagerModule.seqCopyDocOpen(${seqId})`)
+      + it('dl', 'Descargar mercado y público', `LeadManagerModule.seqMarketOpen(${seqId})`)
       + '<div class="cm-pop__sep"></div>'
       + it('copy', 'Duplicar…', `LeadManagerModule.seqDuplicateOpen(${seqId})`)
       + it('trash', 'Eliminar', `LeadManagerModule.confirmDeleteSequence(${seqId})`, 'is-danger'), 290);
@@ -28930,6 +28931,88 @@ ${rhead}${foot}
       w.document.open(); w.document.write(html); w.document.close();
       setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 500);   // en el diálogo de impresión elige «Guardar como PDF»
     }
+  }
+  // ── Mercado y público de una secuencia o campaña: a quién se apuntó y qué hay en la lista, para armar las listas nuevas ──
+  function seqMarketOpen(id) { _marketOpen('seq', id, ((_sequences || []).find(x => x.id === id) || {}).nombre); }
+  function cmpMarketOpen(id) { _marketOpen('cmp', id, ((_campaigns || []).find(x => x.id === id) || {}).nombre); }
+  function _marketOpen(tipo, id, nombre) {
+    document.getElementById('lm-copydoc-modal')?.remove();
+    const m = document.createElement('div'); m.id = 'lm-copydoc-modal'; m.className = 'fin-pi-backdrop';
+    m.onclick = e => { if (e.target === m) m.remove(); };
+    m.innerHTML = `<div class="fin-pi-box" style="max-width:480px">
+      <div class="fin-pi-box__hd"><h3>Mercado y público ${tipo === 'seq' ? 'de la secuencia' : 'de la campaña'}</h3><button class="fin-pi-x" onclick="document.getElementById('lm-copydoc-modal').remove()">✕</button></div>
+      <div class="fin-pi-form" style="display:block;padding:4px 22px 6px">
+        <p style="margin:0 0 12px;font-size:14px">Mercado, ICP, cargos, criterios de cada tier y cómo quedó la lista (zonas y cargos reales) de <b>${esc(nombre || '')}</b>.</p>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="mk-emp" checked style="width:auto"> Incluir las empresas ya trabajadas (para no repetirlas)</label>
+      </div>
+      <div class="fin-pi-box__ft"><span><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.marketGen('${tipo}',${id},'csv')">Empresas en Excel (CSV)</button></span><div class="fin-pi-ft-btns">
+        <button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.marketGen('${tipo}',${id},'pdf')">PDF</button>
+        <button class="btn btn--primary btn--sm" onclick="LeadManagerModule.marketGen('${tipo}',${id},'word')">Word</button>
+      </div></div></div>`;
+    document.body.appendChild(m);
+  }
+  function _marketHtml(d, conEmpresas) {
+    const txt = t => esc(t).split(String.fromCharCode(10)).join('<br>');
+    const lista = t => { const ls = String(t || '').split(String.fromCharCode(10)).map(x => x.replace(/^[-•]/, '').trim()).filter(Boolean); return ls.length ? '<ul>' + ls.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : ''; };
+    const dato = (k, v) => v ? '<p class="lbl">' + esc(k) + '</p><p class="txt">' + txt(v) + '</p>' : '';
+    const seqs = d.campos.secuencias || [], cmp = d.campos.campana || {};
+    // Lo que es igual en todas las secuencias se dice una sola vez.
+    const campo = (k, titulo) => {
+      const vals = [...new Set(seqs.map(x => x[k]).filter(Boolean))];
+      if (cmp[k]) vals.unshift(cmp[k]);
+      const unicos = [...new Set(vals)];
+      if (unicos.length <= 1) return dato(titulo, unicos[0] || '');
+      return '<p class="lbl">' + esc(titulo) + '</p>' + (cmp[k] ? '<p class="txt"><b>Campaña:</b> ' + txt(cmp[k]) + '</p>' : '') + seqs.filter(x => x[k] && x[k] !== cmp[k]).map(x => '<p class="txt"><b>' + esc(x.nombre) + ':</b> ' + txt(x[k]) + '</p>').join('');
+    };
+    const tiersDe = t => t.map(x => 'Tier ' + x.v + ' (' + x.n + ')').join(', ');
+    const resumen = '<table><tr><th>Secuencia</th><th>Empresas</th><th>Contactos</th><th>Tier</th></tr>' + d.porSecuencia.map(x => '<tr><td>' + esc(x.nombre) + '</td><td>' + x.empresas + '</td><td>' + x.contactos + '</td><td>' + esc(tiersDe(x.tiers) || '—') + '</td></tr>').join('') + '</table>';
+    const c = d.cantera;
+    const descartes = c ? [...new Set(c.tiers.map(t => t.descarte).filter(Boolean))] : [];
+    const criterios = c && c.tiers.length ? '<h2>Qué debe cumplir una empresa</h2>' + c.tiers.map(t => '<h3>Tier ' + esc(t.clave) + (t.nombre ? ' · ' + esc(t.nombre) : '') + '</h3>' + lista(t.criterio) + (descartes.length > 1 && t.descarte ? '<p class="lbl">Se descarta si</p>' + lista(t.descarte) : '')).join('') + (descartes.length === 1 ? '<h3>Se descarta si</h3>' + lista(descartes[0]) : '') : '';
+    const tam = r => (r.hasta ? r.desde + ' a ' + r.hasta + ' empleados' : r.desde + ' empleados o más');
+    const cargos = c && c.cargos.length ? '<h2>A quién buscar según el tamaño</h2><table><tr><th>Empresa</th><th>Cargos</th></tr>' + c.cargos.map(r => '<tr><td>' + esc(tam(r)) + '</td><td>' + txt(r.cargos) + '</td></tr>').join('') + '</table>' : '';
+    const chips = (titulo, arr) => arr && arr.length ? '<p class="lbl">' + esc(titulo) + '</p><p class="txt">' + arr.map(x => esc(x.v) + ' <span class="n">' + x.n + '</span>').join(' · ') + '</p>' : '';
+    const R = d.real;
+    const real = '<h2>Cómo quedó la lista de verdad</h2>' + chips('País', R.paises) + chips('Región', R.regiones) + chips('Ciudades', R.ciudades) + chips('Cargos de los contactos', R.cargos) + chips('Idioma', R.idiomas) + chips('Sector', R.sectores) + chips('Tamaño', R.tamanos);
+    const empresas = conEmpresas && d.empresas.length ? '<h2>Empresas ya trabajadas (' + d.empresas.length + ')</h2><table><tr><th>Empresa</th><th>Ciudad</th><th>Web</th><th>Tier</th></tr>' + d.empresas.map(e => '<tr><td>' + esc(e.nombre) + '</td><td>' + esc(e.ciudad) + '</td><td>' + esc(e.web) + '</td><td>' + esc(e.tier) + '</td></tr>').join('') + '</table>' : '';
+    const hoy = new Date().toLocaleDateString('es-PE', { day: 'numeric', month: 'long', year: 'numeric' });
+    return '<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="es"><head><meta charset="utf-8"><title>Mercado y público · ' + esc(d.nombre) + '</title>'
+      + '<style>body{font-family:Calibri,Segoe UI,Arial,sans-serif;color:#1F1D1B;font-size:11pt;line-height:1.45;margin:28px}'
+      + 'h1{font-size:19pt;margin:0 0 4px;color:#0F172A}.sub{color:#6B6760;margin:0 0 14px}h2{font-size:13pt;margin:22px 0 8px;color:#00804C;border-bottom:2px solid #00804C;padding-bottom:3px}'
+      + 'h3{font-size:11.5pt;margin:12px 0 4px;color:#0F172A}ul{margin:0 0 6px;padding-left:18px}li{margin:0 0 2px}'
+      + '.lbl{margin:10px 0 2px;font-size:9pt;font-weight:bold;color:#6B6760}.txt{margin:0 0 6px}.n{color:#8A8680;font-size:9pt}'
+      + 'table{border-collapse:collapse;width:100%;margin:4px 0 8px}th,td{border:1px solid #D9DEDB;padding:5px 8px;text-align:left;vertical-align:top;font-size:10pt}th{background:#F1F5F3}tr{page-break-inside:avoid}'
+      + '@media print{body{margin:0}}</style></head><body>'
+      + '<h1>Mercado y público</h1><p class="sub">' + esc(d.nombre) + (d.cliente ? ' · Cliente: ' + esc(d.cliente) : '') + (d.tipo === 'secuencia' && d.campana ? ' · Campaña: ' + esc(d.campana) : '') + ' · ' + esc(hoy) + '</p>'
+      + '<p class="txt"><b>' + d.totales.empresas + '</b> empresas y <b>' + d.totales.contactos + '</b> contactos.</p>' + resumen
+      + '<h2>A quién se apunta</h2>' + campo('mercado', 'Mercado') + campo('icp', 'Cliente ideal (ICP)') + campo('cargos', 'Cargos objetivo') + campo('objetivo', 'Objetivo') + campo('notas', 'Notas')
+      + criterios + cargos + real + empresas + '</body></html>';
+  }
+  async function marketGen(tipo, id, fmt) {
+    const conEmpresas = !!document.getElementById('mk-emp')?.checked;
+    // la pestaña del PDF se abre YA (dentro del clic) para que el navegador no la bloquee
+    const w = fmt === 'pdf' ? window.open('', '_blank') : null;
+    if (fmt === 'pdf' && !w) { showBanner('Permite las ventanas emergentes para generar el PDF.', 'error'); return; }
+    let d;
+    try {
+      const r = await apiFetch(tipo === 'seq' ? `${API}/lm/sequences/${id}/market` : `${API}/campaigns/${id}/market`);
+      d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    } catch (e) { if (w) w.close(); showBanner('No se pudo preparar: ' + e.message, 'error'); return; }
+    const base = ('Mercado y público - ' + (d.nombre || '')).replace(/[<>:"/|?*]+/g, ' ').replace(/ +/g, ' ').trim();
+    const bajar = (partes, tipoMime, nombre) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(partes, { type: tipoMime })); a.download = nombre; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); showBanner('✓ Descargando ' + nombre, 'success'); };
+    document.getElementById('lm-copydoc-modal')?.remove();
+    const BOM = String.fromCharCode(65279);
+    if (fmt === 'csv') {
+      // una celda que empiece por = + - @ se escribiría como fórmula en Excel: se le antepone un apóstrofo
+      const celda = v => { let t = String(v == null ? '' : v); if (/^[=+@-]/.test(t)) t = String.fromCharCode(39) + t; return '"' + t.split('"').join('""') + '"'; };
+      const filas = [['Empresa', 'Ciudad', 'País', 'Web', 'Tier']].concat(d.empresas.map(e => [e.nombre, e.ciudad, e.pais, e.web, e.tier]));
+      bajar([BOM, filas.map(f => f.map(celda).join(';')).join(String.fromCharCode(13, 10))], 'text/csv;charset=utf-8', base.replace('Mercado y público', 'Empresas') + '.csv');
+      return;
+    }
+    const html = _marketHtml(d, conEmpresas);
+    if (fmt === 'word') { bajar([BOM, html], 'application/msword', base + '.doc'); return; }
+    w.document.open(); w.document.write(html); w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 500);
   }
   function seqReportOpen(id) {
     _rptModal('Informe PDF de la secuencia', `LeadManagerModule.seqReportGen(${id})`,
@@ -47883,7 +47966,7 @@ ${rhead}${foot}
     cmtGenerate, cmtCopy, cmtCopyPrompt, cmtUsar, cmtEstilo, cmtKeep, cmtResp, cmtManual, cmtSaveVoz, cpSaveLiPub, seqDoNoActivity,
     stepTagInput, stepTagKey, stepTagPick, stepTagAddTyped, stepTagRemove, stepTagBlur,
     stepCanalChange, stepPickCanal, stepVarUseTpl, stepVarEdit, stepAutoLink,
-    seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,
+    seqDayToggle, seqDaysPreset, stepUseSuggestedHour, seqReportOpen, seqCopyDocOpen, seqCopyDocGen, seqMarketOpen, cmpMarketOpen, marketGen, seqReportGen, cmpReportOpen, cmpReportGen, clientCmpReport, clientSeqReport, seqRedistribute,
     openTemplate, closeTemplate, saveTemplate, deleteTemplate, tplInsertVar, tplInsertVarAsunto, tplSetFilter, tplSetTag, tplSetSeq, tplCanalChange,
     tplTagInput, tplTagKey, tplTagPick, tplTagAddTyped, tplTagRemove, tplTagBlur,
     tplSeqInput, tplSeqKey, tplSeqPick, tplSeqRemove, tplSeqBlur,
