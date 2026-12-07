@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.16.0';
+const VERSION = '0.16.1';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -432,8 +432,10 @@ async function ejecutarInner(a, modo, est) {
         setTimeout(() => { quitarEscucha(); res(null); }, 25000);
       });
     }
-    for (let i = 0; i < 3; i++) {
-      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' && !!(await chrome.storage.local.get({ conexPendiente: false })).conexPendiente }); break; } catch (e) { await sleep(2000); }
+    // Si la página no contesta (pestaña restaurada tras dormir el equipo, extensión recargada…), se vuelve a cargar FLOW en ella y se reintenta.
+    for (let i = 0; i < 4; i++) {
+      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' && !!(await chrome.storage.local.get({ conexPendiente: false })).conexPendiente }); break; }
+      catch (e) { if (i < 2) await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js', 'launcher.js'] }).catch(() => {}); await sleep(2500); }
     }
     if (a.tipo === 'inmail' && r && r.codigo === 'abierto') {
       const t2 = await nuevaTab; quitarEscucha();
@@ -441,7 +443,7 @@ async function ejecutarInner(a, modo, est) {
       try {
         await esperarCarga(t2.id, 45000); await sleep(2500 + Math.random() * 3500);
         let r2;
-        for (let i = 0; i < 3; i++) { try { r2 = await chrome.tabs.sendMessage(t2.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg() }); break; } catch (e) { await sleep(2000); } }
+        for (let i = 0; i < 4; i++) { try { r2 = await chrome.tabs.sendMessage(t2.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg() }); break; } catch (e) { if (i < 2) await chrome.scripting.executeScript({ target: { tabId: t2.id }, files: ['content.js', 'launcher.js'] }).catch(() => {}); await sleep(2500); } }
         return r2 || { codigo: 'fallo', error: 'sin_content_script', detalle: 'La pestaña de Sales Navigator no respondió' };
       } finally { if (!asistido) setTimeout(() => chrome.tabs.remove(t2.id).catch(() => {}), 3000); }
     }
