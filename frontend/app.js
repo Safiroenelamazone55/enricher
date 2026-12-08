@@ -23440,6 +23440,7 @@ const LeadManagerModule = (() => {
     const a = document.activeElement;
     if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return true;     // escribiendo
     if (document.querySelector('.nvc-back, .kdr, [id$="-modal"], .cp-mark-menu, .kpi-pop, .modal-overlay.open, .lm-modal-back')) return true;   // modal / menú abierto
+    if (_cpTaskCtx && (_cpBusy || Date.now() - _cpLastDoneAt < 20000)) return true;   // encadenando tareas: la recarga completa espera para no frenarte
     return false;
   }
   async function _pulsePoll() {
@@ -29451,9 +29452,9 @@ ${rhead}${foot}
     </tr>`;
   }
   async function _seqLoadContacts(id) {
-    try { const r = await apiFetch(`${API}/lm/sequences/${id}/contacts`); _seqContacts = (r && r.ok) ? await r.json() : []; } catch { _seqContacts = []; }
-    if (!Array.isArray(_seqContacts)) _seqContacts = [];
-    try { const r2 = await apiFetch(`${API}/lm/sequences/${id}/signals`); _seqSignals = (r2 && r2.ok) ? await r2.json() : {}; } catch { _seqSignals = {}; }
+    const leer = async (p, vacio) => { try { const r = await apiFetch(`${API}/lm/sequences/${id}/${p}`); return (r && r.ok) ? await r.json() : vacio; } catch { return vacio; } };
+    const [lista, senales] = await Promise.all([leer('contacts', []), leer('signals', {})]);
+    _seqContacts = Array.isArray(lista) ? lista : []; _seqSignals = senales;
     if (_section === 'sequence' && _activeSeq === id) _renderBody();
   }
 
@@ -30058,7 +30059,7 @@ ${rhead}${foot}
       await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       _lastDone = { seqId, cid }; _cpDone++;
-      await _cpRefresh(seqId);
+      await _cpRefreshOne(seqId, cid);
       _cpBusyOff();
       _cpAdvance(seqId, cid, st, 'Paso omitido — sin actividad reciente');
     } catch (err) { _cpBusyOff(); showBanner('Error: ' + err.message, 'error'); if (btn) btn.disabled = false; }
@@ -32474,6 +32475,23 @@ ${rhead}${foot}
   }
   // Después de guardar: las listas se piden a la vez, no una detrás de otra.
   async function _cpRefresh(seqId) { _seqContacts = null; await Promise.all([_seqLoadContacts(seqId), _reloadContacts()]); }
+  // Tras «Hecha» solo cambia esa persona: se refresca su ficha y no la lista entera (pesa varios MB).
+  // El resto se pone al día solo (sistema en vivo) cuando dejas de encadenar tareas.
+  let _cpLastDoneAt = 0;
+  async function _cpRefreshOne(seqId, cid) {
+    _cpLastDoneAt = Date.now();
+    const ficha = async () => {
+      try {
+        const r = await apiFetch(`${API}/lm/contacts?ids=${cid}`); if (!r || !r.ok) return false;
+        const d = await r.json(), n = Array.isArray(d) ? d.find(x => x.id === cid) : null, i = _contacts.findIndex(x => x.id === cid);
+        if (!n || i < 0) return false;
+        _contacts[i] = n; _refreshNav(); return true;
+      } catch (_) { return false; }
+    };
+    _seqContacts = null;
+    const [, ok] = await Promise.all([_seqLoadContacts(seqId), ficha()]);
+    if (!ok) await _reloadContacts();
+  }
   function _cpTaskBar(cid) {
     if (!_cpTaskCtx) return '';
     if (_cpTaskCtx.approve) return _cpApproveBar(cid);
@@ -32863,7 +32881,7 @@ ${rhead}${foot}
       const prev = _cpCurStep(seqId, cid);
       await _seqCompleteStep(seqId, cid); _lastDone = { seqId, cid }; _cpDone++;
       _cpBusyOn('Cargando la siguiente…');
-      await _cpRefresh(seqId);
+      await _cpRefreshOne(seqId, cid);
       _cpBusyOff();
       if (!_cpTaskCtx) { showBanner('✓ Hecha', 'success'); return; }
       _cpAdvance(seqId, cid, prev, '✓ Hecha');

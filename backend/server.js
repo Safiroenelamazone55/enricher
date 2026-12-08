@@ -4802,6 +4802,8 @@ app.post('/api/lm/company-sequences/:id/select-primary', requireAuth, async (req
 const LM_CT_COLS = ['nombre','apellido','email','email_personal','telefono','movil','cargo','seniority','departamento','linkedin','empresa_nombre','ciudad','region','pais','idioma','estado','fuente','contact_priority','buyer_role','analisis','notas', ...LM_CUSTOM_KEYS];
 app.get('/api/lm/contacts', requireAuth, async (req, res) => {
   try {
+    // ?ids=1,2: solo esas fichas (refrescar una tras marcar una tarea, sin volver a bajar toda la lista).
+    const ids = String(req.query.ids || '').split(',').map(x => parseInt(x, 10)).filter(x => x > 0).slice(0, 200);
     const { rows } = await pool.query(`
       SELECT k.*, co.nombre AS company_nombre, co.codigo AS company_codigo, co.dominio AS company_dominio,
         co.website AS company_website, co.industria AS company_industria, co.tamano AS company_tamano, co.region AS company_region,
@@ -4814,8 +4816,8 @@ app.get('/api/lm/contacts', requireAuth, async (req, res) => {
                   FROM lm_contact_campaigns cc JOIN campaigns cp ON cp.id = cc.campaign_id
                   WHERE cc.contact_id = k.id), '[]') AS campaigns
       FROM lm_contacts k LEFT JOIN lm_companies co ON co.id = k.company_id
-      WHERE k.user_id=$1 ORDER BY k.created_at DESC, k.id DESC
-    `, [req.workspaceOwnerId]);
+      WHERE k.user_id=$1${ids.length ? ' AND k.id = ANY($2::int[])' : ''} ORDER BY k.created_at DESC, k.id DESC
+    `, ids.length ? [req.workspaceOwnerId, ids] : [req.workspaceOwnerId]);
     // Calendario de festivos que le toca a cada contacto, según dónde está su empresa.
     const { locDe } = require('./services/ubicacion');
     rows.forEach(r => { r.fest_loc = locDe({ pais: r.pais, region: r.region, ciudad: r.ciudad, uco_pais: r.company_pais, uco_region: r.company_region, uco_ciudad: r.company_ciudad }); });
