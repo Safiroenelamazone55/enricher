@@ -29851,7 +29851,7 @@ ${rhead}${foot}
     return true;
   }
   async function seqDoDisposition(disp) {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     // 'Derivó a otro' / 'No es la persona' piden los datos del contacto correcto y 'Más adelante' la fecha: abren su ventana en vez de
     // guardar solo un estado con nota (antes, desde una tarea, quedaban a medias y no había dónde agregar al otro contacto).
@@ -29859,12 +29859,14 @@ ${rhead}${foot}
     if (disp === 'derivado' || disp === 'no_es_persona') return ldRefer(cid, disp);
     try {
       const nota = disp ? await novaNote({ title: _dispoLabel(disp), message: '¿Alguna nota de la respuesta? Quedará en la ficha y en Leads. (Esc para omitir)' }) : '';
+      _cpBusyOn('Guardando…');
       const r = await _lmSetDispositionCore(cid, disp, seqId, nota);
-      _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
+      await _cpRefresh(seqId);
+      _cpBusyOff();
       showBanner(`✓ ${_dispoLabel(disp)}${r.stage ? ` · Estado → ${STAGE_LABELS[r.stage] || r.stage}` : ''}${r.rerouted ? ' · → Ruta A (LinkedIn)' : ''}${r.paused ? ' · pausado en secuencias' : ''}`, 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   // ── Canal LinkedIn no válido / email rebotado / email manual ──
   async function _noLinkedInCore(cid, value) {
@@ -29991,20 +29993,22 @@ ${rhead}${foot}
   }
   async function seqDoDataIssuePick(issue) {
     document.querySelectorAll('.lm-di-menu').forEach(m => m.remove());
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     const lbl = _DATA_ISSUE_LBL[issue] || issue;
     let note = '';
     if (issue === 'dato_incorrecto') { note = (prompt('¿Qué dato hay que corregir? (opcional)') || '').trim(); }
     if (!confirm(`¿Marcar "${lbl}" para este contacto?\n\nSe pausa en sus secuencias y queda en Contactos → "Por corregir". Al arreglar el dato se reanuda solo.`)) return;
     try {
+      _cpBusyOn('Guardando…');
       await _dataIssueCore(cid, issue, note);
       const c0 = (_contacts || []).find(x => x.id === cid); if (c0) c0.data_issue = issue;
-      _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
+      await _cpRefresh(seqId);
+      _cpBusyOff();
       showBanner(`⚠ ${lbl} — pausado; queda en Contactos → Por corregir`, 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   // Marca (o corrige) el resultado de ESTE paso puntual — reusable en cualquier
   // momento, no solo al completar la tarea (ej. una llamada que devuelven más
@@ -30039,6 +30043,7 @@ ${rhead}${foot}
     if (!confirm(`¿Marcar "${lbl}" como omitido por falta de actividad reciente?` + '\n\n' +
       `No cuenta como hecho — queda registrado como paso omitido. ` + sigue)) return;
     const btn = document.getElementById('seqdo-done'); if (btn) btn.disabled = true;
+    _cpBusyOn('Guardando…');
     try {
       await apiFetch(`${API}/activities`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -30053,9 +30058,10 @@ ${rhead}${foot}
       await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       _lastDone = { seqId, cid }; _cpDone++;
-      _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
+      await _cpRefresh(seqId);
+      _cpBusyOff();
       _cpAdvance(seqId, cid, st, 'Paso omitido — sin actividad reciente');
-    } catch (err) { showBanner('Error: ' + err.message, 'error'); if (btn) btn.disabled = false; }
+    } catch (err) { _cpBusyOff(); showBanner('Error: ' + err.message, 'error'); if (btn) btn.disabled = false; }
   }
   // "Conexión de LinkedIn aceptada" DESDE la tarea — mismo mecanismo que la
   // revisión masiva de "Pendientes de aceptación" (disposition='aceptado'),
@@ -30093,74 +30099,84 @@ ${rhead}${foot}
   }
   // "Terminar en esta secuencia": lo saca de ESTA secuencia sin descalificarlo ni marcarlo como contactado.
   async function seqDoEnd() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     if (!confirm('¿Terminar a este contacto en esta secuencia?\n\nSale de ESTA secuencia y no vuelve a aparecer en sus tareas. No lo descalifica ni afecta otras secuencias.')) return;
+    _cpBusyOn('Guardando…');
     try {
       const res = await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado: 'terminado', sin_etapa: true }) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Error');
       const c = (_contacts || []).find(x => x.id === cid); const en = c && (c.sequences || []).find(s => s.id === seqId); if (en) en.estado = 'terminado';
+      _cpBusyOff();
       showBanner('Contacto terminado en esta secuencia', 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   // Desde la barra de tarea (paso LinkedIn): perfil falso/inactivo → sigue por email, no se saca.
   async function seqDoNoLinkedIn() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     if (!confirm('¿Marcar LinkedIn como NO válido para este contacto (perfil falso/inactivo)?\n\nNo lo saca de la secuencia: salta los pasos de LinkedIn y sigue por la ruta de email en su día.')) return;
+    _cpBusyOn('Guardando…');
     try {
       await _noLinkedInCore(cid, true);
       const c = (_contacts || []).find(x => x.id === cid); if (c) c.no_linkedin = true;
       await _skipCanalSeq(seqId, cid, 'linkedin');
+      _cpBusyOff();
       showBanner('LinkedIn no válido — se omiten sus pasos de LinkedIn en esta secuencia', 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   // Mismo patrón que seqDoNoLinkedIn, para cuando el número de WhatsApp/teléfono SÍ existe
   // pero está confirmado incorrecto (el caso "no hay número" ya se salta solo, sin marcar nada).
   async function seqDoNoWhatsapp() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     if (!confirm('¿Marcar el número de WhatsApp como incorrecto para este contacto?\n\nNo lo saca de la secuencia: salta sus pasos de WhatsApp y sigue por el siguiente paso que aplique.')) return;
+    _cpBusyOn('Guardando…');
     try {
       await _noWhatsappCore(cid, true);
       const c = (_contacts || []).find(x => x.id === cid); if (c) c.no_whatsapp = true;
       await _skipCanalSeq(seqId, cid, 'whatsapp');
+      _cpBusyOff();
       showBanner('WhatsApp no disponible — se omiten sus pasos de WhatsApp en esta secuencia', 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   async function seqDoNoPhone() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     if (!confirm('¿Marcar el teléfono como incorrecto para este contacto?\n\nNo lo saca de la secuencia: salta sus pasos de llamada y sigue por el siguiente paso que aplique.')) return;
+    _cpBusyOn('Guardando…');
     try {
       await _noPhoneCore(cid, true);
       const c = (_contacts || []).find(x => x.id === cid); if (c) c.no_phone = true;
       await _skipCanalSeq(seqId, cid, 'call');
+      _cpBusyOff();
       showBanner('Teléfono no válido — se omiten sus pasos de llamada en esta secuencia', 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   // Desde la barra de tarea (paso email): el email rebotó → pausa y va a la lista Rebotados.
   async function seqDoBounced() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     const c0 = (_contacts || []).find(x => x.id === cid);
     if (!confirm(`¿Marcar que el email ${c0 && c0.email ? c0.email + ' ' : ''}REBOTÓ?\n\nSe pausa en sus secuencias y queda en "Rebotados" (Contactos) para que lo corrijas; al editarlo se re-verifica solo.`)) return;
     try {
+      _cpBusyOn('Guardando…');
       await _emailStatusCore(cid, 'bounced');
       if (c0) c0.email_status = 'bounced';
-      _seqContacts = null; await _seqLoadContacts(seqId); await _reloadContacts();
+      await _cpRefresh(seqId);
+      _cpBusyOff();
       showBanner('↩ Email rebotado — pausado; corrígelo en Contactos → Rebotados', 'success');
       const next = _cpNextTask(seqId, cid);
       if (next) _cpOpenNext(next, seqId); else seqDoExit();
-    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+    } catch (e) { _cpBusyOff(); showBanner('Error: ' + e.message, 'error'); }
   }
   async function lmToggleNoLinkedIn(cid) {
     const c = (_contacts || []).find(x => x.id === cid); const to = !(c && c.no_linkedin);
@@ -31945,6 +31961,7 @@ ${rhead}${foot}
     else _renderBody();
   }
   function seqDoExit() {
+    _cpBusy = '';
     const seqId = _cpTaskCtx ? _cpTaskCtx.seqId : _activeSeq; const global = _cpFromGlobal; _cpFromGlobal = false; _cpFromTk = false; _cpSame = null; _apQ = null;
     _cpTaskCtx = null; _cpTaskHist = []; _cpSkipped = []; _cpDone = 0; _activeSeq = seqId;
     if (_cpReturnTo) { const r = _cpReturnTo; _cpReturnTo = null; go(r); return; }   // se abrió desde la lista de Contactos: vuelve a ella
@@ -32439,6 +32456,24 @@ ${rhead}${foot}
     if (act === 'open') document.querySelectorAll('.cp-ch--li:not(.is-done)').forEach(b => { b.classList.add('is-done'); const i = b.querySelector('svg'); if (i) i.outerHTML = NI('check', 14); b.title = 'Ya abierto: pulsa para volver a abrirlo'; });
     if (act === 'open') document.querySelectorAll('.cp-taskbar__mt--liopen').forEach(b => { b.classList.add('is-done'); const o = b.querySelector('.cp-taskbar__open'); if (o) o.innerHTML = NI('check', 12) + 'Abierto'; b.title = 'Ya abierto: pulsa para abrirlo otra vez'; });
   }
+  // ── Señal de «estoy trabajando» al pasar de una tarea a otra: velo con puntitos y botones bloqueados (evita el doble clic). ──
+  let _cpBusy = '';         // texto que se muestra mientras se guarda o se carga; '' = libre
+  let _cpEnter = false;     // la próxima barra que se dibuje entra con una animación corta (se nota que cambió)
+  const _cpBusyHtml = () => `<div class="cp-busy" role="status" aria-live="polite"><span class="cp-busy__pill"><span class="cp-busy__dots"><i></i><i></i><i></i></span>${esc(_cpBusy)}</span></div>`;
+  function _cpBusyOn(txt) {
+    _cpBusy = txt;
+    const bar = document.querySelector('.cp-taskbar');
+    if (!bar) return;
+    bar.querySelector('.cp-busy')?.remove();
+    bar.classList.add('is-busy');
+    bar.insertAdjacentHTML('beforeend', _cpBusyHtml());
+  }
+  function _cpBusyOff() {
+    _cpBusy = '';
+    document.querySelectorAll('.cp-taskbar.is-busy').forEach(b => { b.classList.remove('is-busy'); b.querySelector('.cp-busy')?.remove(); });
+  }
+  // Después de guardar: las listas se piden a la vez, no una detrás de otra.
+  async function _cpRefresh(seqId) { _seqContacts = null; await Promise.all([_seqLoadContacts(seqId), _reloadContacts()]); }
   function _cpTaskBar(cid) {
     if (!_cpTaskCtx) return '';
     if (_cpTaskCtx.approve) return _cpApproveBar(cid);
@@ -32505,7 +32540,8 @@ ${rhead}${foot}
     const chanHtml = chanPrimary + (chanIcons.length ? `<span class="cp-ch-grp">${chanIcons.join('')}</span>` : '');
 
     _ensureProspectClock();
-    return `<div class="cp-taskbar cp-taskbar--slim">
+    const entra = _cpEnter; _cpEnter = false;
+    return `<div class="cp-taskbar cp-taskbar--slim${_cpBusy ? ' is-busy' : ''}${entra ? ' is-enter' : ''}">${_cpBusy ? _cpBusyHtml() : ''}
       <div class="cp-taskbar__top">
         <span class="cp-taskbar__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
         <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${!_cpFromTk && _seqTaskCanal ? ` · solo ${esc(_TOUCH[_seqTaskCanal][0])}` : ''}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
@@ -32804,7 +32840,8 @@ ${rhead}${foot}
   async function _cpOpenNext(next, seqId) {
     const sid = (next && next.seqId) || seqId;
     if (_contactView) _cpHistSeq.set(_contactView, seqId);
-    if (sid !== seqId) { _activeSeq = sid; _seqContacts = null; try { await _seqLoadContacts(sid); } catch (_) {} }
+    if (sid !== seqId) { _activeSeq = sid; _seqContacts = null; _cpBusyOn('Cargando la siguiente…'); try { await _seqLoadContacts(sid); } catch (_) {} _cpBusyOff(); }
+    _cpEnter = true;
     openContactPage(next.e.contact_id, { seqId: sid });
   }
   // Cuando ya no quedan tareas de CONTACTO por hoy, sigue con la cola de EMPRESAS (Paso 1) —
@@ -32817,20 +32854,23 @@ ${rhead}${foot}
     return list.length ? list[0] : null;
   }
   async function seqDoDone() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     if (!seqDoConfirmMissing()) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     const btn = document.getElementById('seqdo-done'); if (btn) btn.disabled = true;
+    _cpBusyOn('Guardando…');
     try {
       const prev = _cpCurStep(seqId, cid);
       await _seqCompleteStep(seqId, cid); _lastDone = { seqId, cid }; _cpDone++;
-      _seqContacts = null; await _seqLoadContacts(seqId);
-      await _reloadContacts();
+      _cpBusyOn('Cargando la siguiente…');
+      await _cpRefresh(seqId);
+      _cpBusyOff();
+      if (!_cpTaskCtx) { showBanner('✓ Hecha', 'success'); return; }
       _cpAdvance(seqId, cid, prev, '✓ Hecha');
-    } catch (err) { if (btn) btn.disabled = false; showBanner('Error: ' + err.message, 'error'); }
+    } catch (err) { _cpBusyOff(); if (btn) btn.disabled = false; showBanner('Error: ' + err.message, 'error'); }
   }
   function seqDoSkip() {
-    if (!_cpTaskCtx) return;
+    if (!_cpTaskCtx || _cpBusy) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     // Saltar = mandarlo al FINAL de la cola de la corrida (para retomarlo al final, no enseguida).
     _cpSame = null;
@@ -32842,11 +32882,12 @@ ${rhead}${foot}
     else seqDoExit();
   }
   async function seqDoPrev() {
-    if (!_cpTaskCtx || !_cpTaskHist.length) return;
+    if (!_cpTaskCtx || _cpBusy || !_cpTaskHist.length) return;
     const prev = _cpTaskHist.pop();
     if (!prev) return;
     const sid = _cpHistSeq.get(prev) || _cpTaskCtx.seqId;
-    if (sid !== _cpTaskCtx.seqId) { _activeSeq = sid; _seqContacts = null; try { await _seqLoadContacts(sid); } catch (_) {} }
+    if (sid !== _cpTaskCtx.seqId) { _activeSeq = sid; _seqContacts = null; _cpBusyOn('Cargando la anterior…'); try { await _seqLoadContacts(sid); } catch (_) {} _cpBusyOff(); }
+    _cpEnter = true;
     openContactPage(prev, { seqId: sid });
   }
   // Fecha calendario del paso: fecha de inicio de la secuencia + (día-1), rodada a la
