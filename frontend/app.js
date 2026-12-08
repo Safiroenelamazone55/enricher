@@ -23796,8 +23796,8 @@ const LeadManagerModule = (() => {
     try {
       if (_section === 'contact-view' && _contactView) {
         sessionStorage.setItem(LM_STATE_KEY, _cpTaskCtx
-          ? JSON.stringify({ kind: 'task', seqId: _cpTaskCtx.seqId, contactId: _contactView })
-          : JSON.stringify({ kind: 'contact', contactId: _contactView }));
+          ? JSON.stringify({ kind: 'task', seqId: _cpTaskCtx.seqId, contactId: _contactView, global: _cpFromGlobal, tk: _cpFromTk })
+          : JSON.stringify({ kind: 'contact', contactId: _contactView, from: _cpFrom, clientId: _activeClient }));
       } else if (_section === 'sequence' && _activeSeq) {
         sessionStorage.setItem(LM_STATE_KEY, JSON.stringify({ kind: 'sequence', seqId: _activeSeq, tab: _seqTab }));
       } else if (_section === 'client' && _activeClient) {
@@ -23812,8 +23812,13 @@ const LeadManagerModule = (() => {
     try { saved = JSON.parse(rawSaved || 'null'); } catch (_) {}
     if (!saved) return false;
     try {
-      if (saved.kind === 'task' && saved.seqId && saved.contactId) { await seqTaskOpen(saved.seqId, saved.contactId); return _section === 'contact-view'; }
-      if (saved.kind === 'contact' && saved.contactId) { openContactPage(saved.contactId); return true; }
+      if (saved.kind === 'task' && saved.seqId && saved.contactId) { await seqTaskOpen(saved.seqId, saved.contactId, saved.global, saved.tk); return _section === 'contact-view'; }
+      if (saved.kind === 'contact' && saved.contactId) {
+        openContactPage(saved.contactId);
+        // Tras recargar, cerrar la ficha sigue volviendo a la pantalla de la que salió.
+        if (_CP_FROM_LABEL[saved.from] && !['list-view', 'contact-view', 'company-view'].includes(saved.from)) { _cpFrom = saved.from; if (saved.clientId) _activeClient = saved.clientId; _lmSaveViewState(); }
+        return true;
+      }
       if (saved.kind === 'sequence' && saved.seqId) { openSequence(saved.seqId); if (saved.tab) seqTab(saved.tab); return true; }
       if (saved.kind === 'client' && saved.clientId) { openClient(saved.clientId); return true; }
     } catch (_) {}
