@@ -355,6 +355,8 @@ function toggleWorkspaceLauncher(e) {
  * On page load: call /api/auth/me to determine login state.
  * Shows either the auth wall or the full app.
  */
+// El campo de contraseña del login existe como tal solo cuando el login está a la vista.
+function _authPassOn() { const p = $('acc-pass'); if (p) { p.type = 'password'; p.disabled = false; } }
 async function initAuth() {
   const authBar  = $('authBar');
   const authWall = $('authWall');
@@ -499,6 +501,7 @@ async function initAuth() {
       if (wallBtn && joinToken) wallBtn.href = loginUrl;
 
       authWall.classList.remove('hidden');
+      _authPassOn();
       appShell.classList.add('hidden');
       if (window.__novaBootDone) window.__novaBootDone();
     }
@@ -507,6 +510,7 @@ async function initAuth() {
     if (window.__novaBootDone) window.__novaBootDone();
     authBar.innerHTML = `<span style="font-size:12px;color:var(--err)">⚠ Can't reach server</span>`;
     authWall.classList.remove('hidden');
+    _authPassOn();
     appShell.classList.add('hidden');
     console.error('[auth] /api/auth/me failed:', err.message);
   }

@@ -23131,3 +23131,5 @@ button.nv-chip:hover{filter:brightness(.96)}
 @keyframes cpTaskIn { from { opacity: 0; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .cp-taskbar.is-enter, .cp-busy__pill { animation: none; } .cp-busy__dots i { animation-name: cpBusyFade; } }
 @keyframes cpBusyFade { 0%, 60%, 100% { opacity: .35; } 30% { opacity: 1; } }
+/* Token de Slack oculto sin ser un campo de contraseña (evita que Chrome ofrezca guardarlo) */
+.slk-add__tok:not(:placeholder-shown) { -webkit-text-security: disc; }

@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=1">
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=1">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1">
-  <link rel="stylesheet" href="style.css?v=20261208c"/>
+  <link rel="stylesheet" href="style.css?v=20261208d"/>
   <link rel="stylesheet" href="mobile.css?v=26"/>
   <link rel="stylesheet" href="contenido.css?v=10"/>
   <link rel="stylesheet" href="contenido-tp.css?v=6"/>
@@ -88,7 +88,8 @@
             <div class="lp-field">
               <label class="lp-label" for="acc-pass">Contraseña</label>
               <div class="lp-pass-wrap">
-                <input class="lp-input" id="acc-pass" type="password" placeholder="Introduce tu contraseña" autocomplete="current-password" />
+                <!-- Nace como texto desactivado y app.js lo vuelve contraseña solo si se muestra el login: con un campo de contraseña escondido, Chrome ofrece «guardar contraseña» al editar un contacto. -->
+                <input class="lp-input" id="acc-pass" type="text" disabled placeholder="Introduce tu contraseña" autocomplete="current-password" />
                 <button type="button" class="lp-pass-toggle" id="acc-pass-toggle" data-visible="false" aria-label="Mostrar contraseña">
                   <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
                   <svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c7 0 10.5 7 10.5 7a13.4 13.4 0 0 1-3.1 4.1M6.6 6.6C3.5 8.5 1.5 12 1.5 12s3.5 7 10.5 7a10.6 10.6 0 0 0 4.4-.9"/><path d="M9.5 9.8a3.2 3.2 0 0 0 4.5 4.5"/></svg>
@@ -2458,7 +2459,7 @@
       </div>
       <div id="slk-list" class="slk-list"><div class="slk-empty">Cargando…</div></div>
       <div class="slk-add">
-        <input class="form-input slk-add__tok" id="slk-token" type="password" autocomplete="off"
+        <input class="form-input slk-add__tok" id="slk-token" type="text" autocomplete="off" spellcheck="false"
                placeholder="xoxp-… (User OAuth Token)">
         <input class="form-input slk-add__lbl" id="slk-etiqueta" placeholder="Nombre del cliente (opcional)">
         <button class="btn btn--primary btn--sm" id="slk-add-btn" onclick="SlackModule.conectar()">Conectar</button>
@@ -3666,7 +3667,7 @@
 
 <script src="liquid.js?v=20261205a"></script>
 <script src="liquidui.js?v=20261205b"></script>
-<script src="app.js?v=20261208d"></script>
+<script src="app.js?v=20261208e"></script>
 <script src="worldclock.js?v=4"></script>
 <script src="agentes.js?v=4"></script>
 <script src="spaces.js?v=20261103p"></script>
