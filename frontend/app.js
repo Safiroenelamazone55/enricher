@@ -43893,7 +43893,10 @@ ${rhead}${foot}
   // contacto desde Leads y volver te mandaba a Contactos, no a Leads).
   let _cpFrom = 'contacts';
   let _cpFromSeq = null;   // {seqId, tab} si la ficha se abrió desde dentro de una secuencia
-  const _CP_FROM_LABEL = { 'list-view': 'Lista', sequences: 'Secuencia', contacts: 'Contactos', leads: 'Leads', deals: 'Deals', client: 'Cliente', companies: 'Empresas', 'contact-view': 'Contacto', 'company-view': 'Empresa' };
+  const _CP_FROM_LABEL = { 'list-view': 'Lista', sequences: 'Secuencia', contacts: 'Contactos', leads: 'Leads', deals: 'Deals', client: 'Cliente', companies: 'Empresas', 'contact-view': 'Contacto', 'company-view': 'Empresa',
+    // Toda pantalla desde la que se abre una ficha: al cerrarla se vuelve ahí (lo que falte aquí cae en Contactos).
+    tasks: 'Tareas', dashboard: 'Dashboard', inbox: 'Bandeja de entrada', calls: 'Llamadas', wa: 'WhatsApp', campaigns: 'Campañas', activities: 'Actividad', linkedin: 'LinkedIn',
+    reports: 'Reportes', signals: 'Señales', exclusions: 'Exclusiones', deliverability: 'Entregabilidad', clients: 'Clientes', lists: 'Listas' };
   let _cpSkipped = [];        // contactos SALTADOS en la corrida → van al FINAL de la cola (no reaparecen enseguida)
   let _cpDone = 0;            // tareas COMPLETADAS en la corrida → para el progreso "X de Y" (Y = hechas + restantes)
   let _seqTab = 'empresas'; // qué sección se ve en el panel derecho (Pasos ya no es un "tab" — vive siempre en la tarjeta izquierda)
@@ -45831,6 +45834,8 @@ ${rhead}${foot}
       _activeSeq = f.seqId; _section = 'sequence'; _seqTab = f.tab || 'contactos';
       _seqContacts = null; _renderBody(); _seqLoadContacts(f.seqId); return;
     }
+    // go() olvida el cliente abierto: si la ficha salió de su pantalla, se vuelve a ese cliente.
+    if (_cpFrom === 'client' && _activeClient) { _contactView = null; _section = 'client'; _refreshNav(); _renderBody(); return; }
     go(_cpFrom || 'contacts');
   }
   // "Eliminar" en la ficha: primero se elige DE DÓNDE (secuencia, campaña o toda la base de datos)
