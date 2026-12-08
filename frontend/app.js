@@ -27568,18 +27568,18 @@ const LeadManagerModule = (() => {
     ['Otros pasos', [['Tarea manual', 'task', ''], ['Llamar a una API', null], ['Enviar a otra secuencia', null], ['Secuencia final', null]]],
   ];
   const _SED_COND = [['Condición sobre el paso anterior', [['Si no respondió', 'no_reply'], ['Si respondió (o aceptó la conexión)', 'replied'], ['Email abierto', 'opened'], ['Email no abierto', 'not_opened'], ['Hizo clic en el enlace', 'clicked'], ['No hizo clic', 'not_clicked']]],
-    ['Información del prospecto', [['Está en la red de LinkedIn (1.º)', null], ['Tiene dirección de email', null], ['Tiene URL de LinkedIn', null], ['Variable de prospecto', null], ['Tiene número de teléfono', null]]],
+    ['Información del prospecto', [['Está en la red de LinkedIn (1.º)', null], ['Tiene dirección de email', 'has_email'], ['Tiene URL de LinkedIn', null], ['Variable de prospecto', null], ['Tiene número de teléfono', null]]],
     ['Otras', [['Pistas paralelas', null], ['Ha reservado una reunión', null]]]];
   const _sedI = (d, w) => `<svg width="${w || 16}" height="${w || 16}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   function _sedGap(steps, i) { return i ? Math.max(0, (Number(steps[i].dia) || 0) - (Number(steps[i - 1].dia) || 0)) : Math.max(0, (Number(steps[0].dia) || 1) - 1); }
   function _sedTitle(st) { return st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || _TOUCH.email)[0]; }
-  function _sedNode(st, i, steps, prevDia) {
+  function _sedNode(st, i, steps, prevDia, ctx) {
     // prevDia: día del paso del que ESTE cuelga dentro de su vía (en una bifurcación el paso
     // anterior del arreglo puede ser de otra vía y daría una espera falsa).
     const t = _TOUCH[st.canal] || _TOUCH.email, gap = prevDia != null ? Math.max(0, (Number(st.dia) || 0) - prevDia) : _sedGap(steps, i), cb = _stepCondBadge(st);
     const hd = gap ? `Esperar durante <b>${gap} ${gap === 1 ? 'día' : 'días'}</b>` : (i ? 'Mismo día' : 'Enviar inmediatamente');
     const vs = _sflVers(st);
-    return `<div class="sed-link"><button type="button" class="sed-plus" title="Añadir un paso aquí" onclick="LeadManagerModule.sedAddMenu(event,${i})">+</button></div>
+    return `<div class="sed-link"><button type="button" class="sed-plus" title="Añadir un paso aquí" onclick="LeadManagerModule.sedAddMenu(event,${i}${ctx != null ? ',' + ctx : ''})">+</button></div>
       <div class="sed-node${_sedSel === st.id ? ' is-on' : ''}" onclick="LeadManagerModule.sedSel(${st.id})">
         <div class="sed-node__hd" onclick="event.stopPropagation();LeadManagerModule.sedDelay(event,${st.id})" title="Cambiar la espera antes de este paso"><span>${hd}</span>${cb ? `<span class="sed-node__cond">${cb}</span>` : ''}<i>${_sedI('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', 12)}</i></div>
         <div class="sed-node__bd"><span class="sed-node__ic" style="color:${t[1]};background:${t[1]}18">${_sedI(_stepIcoPath(st), 18)}</span><span class="sed-node__t">${esc(_sedTitle(st))}</span>
@@ -27599,9 +27599,56 @@ const LeadManagerModule = (() => {
     if (st && st.cond) out.push({ cond: st.cond, ref: st.cond_step_id || null, dias: st.cond_dias || 0 });
     return out;
   }
+  // Ramas manuales (como en lemlist): la condición abre dos vías al momento y cada una tiene sus «+».
+  // La vía de un paso son sus condiciones dibujables; las antiguas sin paso de referencia no abren rama.
+  const _COND_INV = { replied: 'no_reply', no_reply: 'replied', opened: 'not_opened', not_opened: 'opened', clicked: 'not_clicked', not_clicked: 'clicked', has_email: 'no_email', no_email: 'has_email' };
+  const _sedPathOf = st => _stepConds(st).filter(c => c.ref || _condBaseF(c.cond) === 'has_email');
+  const _sedKey = c => (c.ref || 0) + '|' + c.cond;
+  const _sedStarts = (path, pre) => path.length >= pre.length && pre.every((c, k) => _sedKey(path[k]) === _sedKey(c));
+  function _sedPathFields(list) {
+    const last = list[list.length - 1];
+    return { conds: list.slice(0, -1).map(c => ({ cond: c.cond, step_id: c.ref || null, dias: c.dias || 0 })), cond: last ? last.cond : '', cond_step_id: last ? last.ref || null : null, cond_dias: last ? last.dias || 0 : 0 };
+  }
+  // Condiciones recién puestas que aún no tienen pasos en ninguna vía: se recuerdan en este navegador hasta que se añada el primero.
+  function _sedPendGet(seqId) { try { return JSON.parse(localStorage.getItem('lm_sed_pend_' + seqId) || '[]'); } catch (_) { return []; } }
+  function _sedPendSet(seqId, list) { try { if (list.length) localStorage.setItem('lm_sed_pend_' + seqId, JSON.stringify(list)); else localStorage.removeItem('lm_sed_pend_' + seqId); } catch (_) {} }
+  function _sedPendRows(rows, steps) {
+    const seqId = steps[0] && steps[0].sequence_id; if (!seqId) return rows;
+    const all = _sedPendGet(seqId); if (!all.length) return rows;
+    const keep = [];
+    for (const p of all) {
+      const pre = p.path.slice(0, -1), c = p.path[p.path.length - 1];
+      if (!c || !steps.some(s => s.id === p.after)) continue;
+      const inv = pre.concat({ ...c, cond: _COND_INV[c.cond] });
+      if (steps.some(s => { const q = _sedPathOf(s); return _sedStarts(q, p.path) || _sedStarts(q, inv); })) continue;   // ya tiene pasos: la rama sale sola
+      keep.push(p);
+      const pos = _COND_NEG.includes(c.cond) ? _COND_INV[c.cond] : c.cond;
+      const lane = cond => ({ cond, refId: c.ref, dias: c.dias || 0, path: pre.concat({ cond, ref: c.ref, dias: c.dias || 0 }), rows: [] });
+      const branch = { type: 'branch', refId: c.ref, dias: c.dias || 0, pre, after: p.after, lanes: [lane(pos), lane(_COND_INV[pos])] };
+      // La rama vacía va en el nivel de su vía, justo después de lo que contiene el paso «after».
+      const put = (list, depth) => {
+        for (let k = 0; k < list.length; k++) {
+          const r = list[k];
+          if (!_sedRowIdx(r).some(i => steps[i].id === p.after)) continue;
+          const lane = depth < pre.length && r.type === 'branch' ? r.lanes.find(l => _sedStarts(l.path, pre.slice(0, depth + 1))) : null;
+          if (lane) return put(lane.rows, depth + 1);
+          list.splice(k + 1, 0, branch); return true;
+        }
+        return false;
+      };
+      if (!put(rows, 0)) rows.push(branch);
+    }
+    if (keep.length !== all.length) _sedPendSet(seqId, keep);
+    return rows;
+  }
+  // Posiciones (en la lista plana) de los pasos que cuelgan de una fila.
+  function _sedRowIdx(row) { return row.type === 'node' ? [row.idx] : row.lanes.flatMap(l => l.rows.flatMap(_sedRowIdx)); }
+  // Datos de cada «+» y ✕ dibujados: se vuelven a llenar en cada pintado.
+  let _sedCtx = [];
+  const _sedCtxAdd = o => _sedCtx.push(o) - 1;
   function _sedBuildRows(steps) {
-    const ent = steps.map((st, idx) => ({ idx, path: _stepConds(st).filter(c => c.ref || _condBaseF(c.cond) === 'has_email') }));
-    const grp = entries => {
+    const ent = steps.map((st, idx) => ({ idx, path: _sedPathOf(st) }));
+    const grp = (entries, pre) => {
       const out = [], groups = new Map();
       for (const e of entries) {
         if (!e.path.length) { out.push({ type: 'node', idx: e.idx }); continue; }
@@ -27613,19 +27660,17 @@ const LeadManagerModule = (() => {
       }
       return out.flatMap(r => {
         if (r.type === 'node') return [r];
-        const g = r.g, lanes = [];
-        if (g.yes.length) lanes.push({ cond: g.cy, refId: g.ref, dias: g.dias, rows: grp(g.yes) });
-        if (g.no.length) lanes.push({ cond: g.cn, refId: g.ref, dias: g.dias, rows: grp(g.no) });
-        return lanes.length >= 2 ? [{ type: 'branch', refId: g.ref, dias: g.dias, lanes }] : lanes[0].rows;   // una sola vía: se ven los pasos con su etiqueta de condición
+        const g = r.g, lane = (cond, list) => { const path = pre.concat({ cond, ref: g.ref, dias: g.dias }); return { cond, refId: g.ref, dias: g.dias, path, rows: grp(list, path) }; };
+        return [{ type: 'branch', refId: g.ref, dias: g.dias, pre, lanes: [lane(g.cy || _COND_INV[g.cn], g.yes), lane(g.cn || _COND_INV[g.cy], g.no)] }];
       });
     };
     const rows = []; let i = 0;
     while (i < ent.length) {
       if (!ent[i].path.length) { rows.push({ type: 'node', idx: ent[i].idx }); i++; continue; }
       let j = i; while (j < ent.length && ent[j].path.length) j++;
-      rows.push(...grp(ent.slice(i, j))); i = j;
+      rows.push(...grp(ent.slice(i, j), [])); i = j;
     }
-    return rows;
+    return _sedPendRows(rows, steps);
   }
   function _rowMaxDia(row, steps) { return row.type === 'node' ? (Number(steps[row.idx].dia) || 0) : Math.max(0, ...row.lanes.map(l => Math.max(0, ...l.rows.map(r => _rowMaxDia(r, steps))))); }
   // Texto de la pregunta de una bifurcación: «Si abrió el email en el plazo de 4 días».
@@ -27639,31 +27684,47 @@ const LeadManagerModule = (() => {
     const txt = (cond === 'replied' || cond === 'opened' || cond === 'clicked' || cond === 'has_email') ? 'Sí' : (cond === 'no_reply' || cond === 'not_opened' || cond === 'not_clicked' || cond === 'no_email') ? 'No' : raw.replace(/^si /i, '').replace(/^NO /, 'No ');
     return { bg: pos ? '#E7F6EC' : '#FBE8E8', fg: pos ? '#15803D' : '#B3261E', txt: txt || (pos ? 'Sí' : 'No') };
   }
+  // El «+» suelto: entre una bifurcación y lo de arriba, o al final de una vía.
+  function _sedPlus(idx, ctx, end) {
+    const b = `<button type="button" class="sed-plus" title="Añadir un paso aquí" onclick="LeadManagerModule.sedAddMenu(event,${idx}${ctx != null ? ',' + ctx : ''})">+</button>`;
+    return end ? `<div class="sed-laneend"><div class="sed-link sed-link--s"></div>${b}</div>` : `<div class="sed-link">${b}</div>`;
+  }
   // Filas de UNA vía: los nodos cuelgan del anterior de su vía; una bifurcación interna sale del último paso y su espera cuenta desde ahí.
-  function _sedLaneRows(rows, steps, nodeFn, start) {
-    let prev = start, html = '';
+  function _sedLaneRows(rows, steps, nodeFn, start, lane) {
+    let prev = start, prevId = lane ? lane.prevId : null, html = '';
+    const ctx = idx => (lane ? _sedCtxAdd({ path: lane.path, idx, prevId }) : null);
     for (const r of rows) {
-      if (r.type === 'node') { html += nodeFn(steps[r.idx], r.idx, prev); prev = Number(steps[r.idx].dia) || 0; }
-      else { html += _sedBranchHtml(r, steps, nodeFn, prev); prev = Math.max(prev == null ? 0 : prev, _rowMaxDia(r, steps)); }
+      if (r.type === 'node') { html += nodeFn(steps[r.idx], r.idx, prev, ctx(r.idx)); prev = Number(steps[r.idx].dia) || 0; prevId = steps[r.idx].id; }
+      else {
+        if (lane) { const at = _sedRowIdx(r), idx = at.length ? Math.min(...at) : steps.findIndex(x => x.id === r.after) + 1; html += _sedPlus(idx, ctx(idx)); }
+        html += _sedBranchHtml(r, steps, nodeFn, prev); prev = Math.max(prev == null ? 0 : prev, _rowMaxDia(r, steps));
+      }
+    }
+    if (lane) {
+      const at = rows.flatMap(_sedRowIdx), idx = at.length ? Math.max(...at) + 1 : lane.emptyIdx;
+      if (!rows.length) html += '<div class="sed-branch__empty">Sin pasos todavía</div>';
+      html += _sedPlus(idx, ctx(idx), true);
     }
     return html;
   }
   function _sedBranchHtml(row, steps, nodeFn, prevDia) {
-    nodeFn = nodeFn || ((st, idx, pd) => _sedNode(st, idx, steps, pd));
+    if (!nodeFn) { nodeFn = (st, idx, pd, ctx) => _sedNode(st, idx, steps, pd, ctx); nodeFn.edit = true; }
     const n = row.lanes.length, ref = steps.find(x => x.id === row.refId), refCanal = ref ? ref.canal : 'email';
     const base = prevDia != null ? prevDia : (ref ? Number(ref.dia) || 0 : 0);
     const posCond = (row.lanes.find(l => !_COND_NEG.includes(l.cond)) || row.lanes[0]).cond;
     const q = _sedBranchQ(posCond, refCanal, row.dias);
     const pos = k => ((k + 0.5) / n * 100).toFixed(2) + '%';
     const drops = () => row.lanes.map((_, k) => `<span class="sed-branch__drop" style="left:${pos(k)}"></span>`).join('') + `<span class="sed-branch__bar" style="left:${pos(0)};right:${(100 - parseFloat(pos(n - 1))).toFixed(2)}%"></span>`;
+    const mine = _sedRowIdx(row), emptyIdx = mine.length ? Math.max(...mine) + 1 : steps.findIndex(x => x.id === row.after) + 1;
     const laneHtml = row.lanes.map(l => {
       const tag = _sedLaneTag(l.cond, refCanal);
       const wide = l.rows.some(r => r.type === 'branch');
       return `<div class="sed-branch__lane${wide ? ' sed-branch__lane--wide' : ''}"><span class="sed-branch__tag" style="background:${tag.bg};color:${tag.fg}">${esc(tag.txt)}</span>
-        <div>${_sedLaneRows(l.rows, steps, nodeFn, base + (l.dias || 0))}</div></div>`;
+        <div>${_sedLaneRows(l.rows, steps, nodeFn, base + (l.dias || 0), nodeFn.edit ? { path: l.path, prevId: row.refId, emptyIdx } : null)}</div></div>`;
     }).join('');
+    const quitar = nodeFn.edit ? `<button type="button" class="sed-branch__x" title="Quitar la condición" onclick="LeadManagerModule.sedCondQuitar(${_sedCtxAdd({ lanes: row.lanes.map(l => l.path) })})">✕</button>` : '';
     return `<div class="sed-branch">
-      <div class="sed-branch__q"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="18" cy="19" r="2.2"/><circle cx="6" cy="19" r="2.2"/><path d="M6 7.2v9.6M6 12c0-3 4-3 8-3h2"/></svg><span>${esc(q)}</span></div>
+      <div class="sed-branch__q"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="18" cy="19" r="2.2"/><circle cx="6" cy="19" r="2.2"/><path d="M6 7.2v9.6M6 12c0-3 4-3 8-3h2"/></svg><span>${esc(q)}</span>${quitar}</div>
       <div class="sed-branch__fork">${drops()}</div>
       <div class="sed-branch__lanes">${laneHtml}</div>
       <div class="sed-branch__join">${drops()}</div>
@@ -27687,10 +27748,11 @@ const LeadManagerModule = (() => {
     const cli = _clientName(s.outbound_client_id) || '—';
     const ini = String(cli).trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '·';
     const sch = _seqTzChip(s);
+    _sedCtx = [];
     const rows = _sedBuildRows(steps);
     let _prev = null;
     const rowsHtml = rows.map(r => {
-      if (r.type === 'branch') { const h = _sedBranchHtml(r, steps, null, _prev); _prev = Math.max(_prev || 0, _rowMaxDia(r, steps)); return h; }
+      if (r.type === 'branch') { const at = _sedRowIdx(r), h = _sedBranchHtml(r, steps, null, _prev); _prev = Math.max(_prev || 0, _rowMaxDia(r, steps)); return `<div class="sed-col">${_sedPlus(at.length ? Math.min(...at) : steps.findIndex(x => x.id === r.after) + 1)}</div>` + h; }
       const h = `<div class="sed-col">${_sedNode(steps[r.idx], r.idx, steps)}</div>`; _prev = Number(steps[r.idx].dia) || 0; return h;
     }).join('');
     return `<div class="sed-cwrap"><div class="sed-canvas" id="sed-canvas"><div class="sed-zoom" id="sed-zoom" style="transform:scale(${_sedZoom})">
@@ -27969,20 +28031,27 @@ const LeadManagerModule = (() => {
     setTimeout(() => document.addEventListener('click', function f() { m.remove(); document.removeEventListener('click', f); }), 0);
     return m;
   }
-  let _sedAddIdx = 0, _sedAddTab = 'pasos';
-  function sedAddMenu(ev, idx) { _sedAddIdx = idx; _sedAddTab = 'pasos'; _sedPop(ev, _sedAddHtml(), 300); setTimeout(() => document.getElementById('sed-q')?.focus(), 30); }
+  let _sedAddIdx = 0, _sedAddTab = 'pasos', _sedAddCtx = null;
+  // Dónde cae lo que se añada con este «+»: la vía y el paso anterior de esa vía.
+  function _sedWhere(idx) {
+    const steps = _seqSteps(_activeSeq);
+    if (_sedAddCtx) return { path: _sedAddCtx.path, prev: steps.find(x => x.id === _sedAddCtx.prevId) || null };
+    const antes = steps.slice(0, Math.min(Math.max(idx, 0), steps.length));
+    return { path: [], prev: antes.filter(x => !_sedPathOf(x).length).pop() || antes.pop() || null };
+  }
+  function sedAddMenu(ev, idx, ctx) { _sedAddIdx = idx; _sedAddCtx = ctx != null ? _sedCtx[ctx] || null : null; _sedAddTab = 'pasos'; _sedPop(ev, _sedAddHtml(), 300); setTimeout(() => document.getElementById('sed-q')?.focus(), 30); }
   function _sedAddHtml() {
     const cat = _sedAddTab === 'pasos' ? _SED_CAT : _SED_COND;
     const body = cat.map(([g, items]) => `<div class="sed-pop__g" data-g>${esc(g)}</div>${items.map(it => {
       if (_sedAddTab === 'pasos') { const [l, canal, acc] = it; const t = canal ? _TOUCH[canal] : null; return canal ? `<button class="sed-pop__i" data-n="${esc(l.toLowerCase())}" onclick="LeadManagerModule.sedAdd(${_sedAddIdx},'${canal}','${acc}','${esc(l).replace(/'/g, "\\'")}')"><span style="color:${t[1]}">${_sedI(_stepIcoPath({ canal, accion: acc }), 15)}</span>${esc(l)}</button>` : `<button class="sed-pop__i is-off" data-n="${esc(l.toLowerCase())}" disabled>${_sedI('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 15)}${esc(l)}<em>Próximamente</em></button>`; }
       const [l, cond] = it;
-      const _pv = _seqSteps(_activeSeq)[_sedAddIdx - 1], _emailOnly = ['opened', 'not_opened', 'clicked', 'not_clicked'].includes(cond), _bad = _emailOnly && !(_pv && _pv.canal === 'email');
+      const _pv = _sedWhere(_sedAddIdx).prev, _emailOnly = ['opened', 'not_opened', 'clicked', 'not_clicked'].includes(cond), _bad = _emailOnly && !(_pv && _pv.canal === 'email');
       if (cond && _bad) return `<button class="sed-pop__i is-off" data-n="${esc(l.toLowerCase())}" disabled title="Solo aplica cuando el paso anterior es un email">${_sedI('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v4a4 4 0 0 0 4 4h6"/>', 15)}${esc(l)}<em>Tras un email</em></button>`;
       return cond ? `<button class="sed-pop__i" data-n="${esc(l.toLowerCase())}" onclick="LeadManagerModule.sedCond(${_sedAddIdx},'${cond}')">${_sedI('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v4a4 4 0 0 0 4 4h6"/>', 15)}${esc(l)}</button>` : `<button class="sed-pop__i is-off" data-n="${esc(l.toLowerCase())}" disabled>${_sedI('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v4a4 4 0 0 0 4 4h6"/>', 15)}${esc(l)}<em>Próximamente</em></button>`;
     }).join('')}`).join('');
     return `<div class="sed-pop__q"><input id="sed-q" placeholder="Buscar…" autocomplete="off" oninput="LeadManagerModule.sedAddSearch(this.value)"></div>
       <div class="sed-pop__tabs"><button class="${_sedAddTab === 'pasos' ? 'on' : ''}" onclick="LeadManagerModule.sedAddTab('pasos')">Pasos</button><button class="${_sedAddTab === 'cond' ? 'on' : ''}" onclick="LeadManagerModule.sedAddTab('cond')">Condiciones</button></div>
-      <div class="sed-pop__b" id="sed-popb">${body}${_sedAddTab === 'cond' ? '<p class="sed-pop__note">Una condición se aplica al <b>paso que viene después</b> del «+»: solo se hace si se cumple.</p>' : ''}</div>`;
+      <div class="sed-pop__b" id="sed-popb">${body}${_sedAddTab === 'cond' ? '<p class="sed-pop__note">Se abren <b>dos ramas</b> (Sí / No) y cada una tiene sus «+». Lo que ya esté debajo pasa a la rama que elijas.</p>' : ''}</div>`;
   }
   function sedAddTab(t) { _sedAddTab = t; const m = document.getElementById('sed-pop'); if (m) { m.innerHTML = _sedAddHtml(); document.getElementById('sed-q')?.focus(); } }
   function sedAddSearch(q) {
@@ -27999,24 +28068,67 @@ const LeadManagerModule = (() => {
     if (!g.lista || idx >= steps.length) return true;
     return novaConfirm({ title: 'Insertar un paso en medio', message: 'Esta secuencia ya tiene prospectos. Si insertas un paso antes del final, los que ya avanzaron pueden quedar desfasados un paso. ¿Insertarlo igual?', confirmText: 'Insertar' });
   }
-  async function _sedInsert(idx, fields) {
+  async function _sedInsert(idx, fields, where) {
     const id = _activeSeq, steps = _seqSteps(id);
     if (!(await _sedEnroladosAviso(idx, steps))) return;
-    const dia = idx <= 0 ? ((steps[0] && steps[0].dia) || 1) : steps[Math.min(idx, steps.length) - 1].dia;
+    const path = (where && where.path) || [], antes = steps[Math.min(idx, steps.length) - 1];
+    let dia = idx <= 0 ? ((steps[0] && steps[0].dia) || 1) : antes.dia;
+    if (path.length) {   // dentro de una rama: la espera cuenta desde el paso anterior de ESA vía (1 día por defecto)
+      const prev = where.prev, enVia = prev && _sedStarts(_sedPathOf(prev), path);
+      dia = prev ? (Number(prev.dia) || 1) + (enVia ? 1 : Math.max(1, path[path.length - 1].dias || 0)) : 1;
+    }
     try {
-      const row = await _sedApi('/sequence-steps', { sequence_id: id, dia, orden: idx <= 0 ? -1 : (steps[Math.min(idx, steps.length) - 1].orden || 0), plantilla: '', variants: [], variant_mode: 'off', variant_field: '', ...fields });
+      if (path.length) {   // lo que va después (en la vía o tras juntarse las ramas) no puede quedar antes del paso nuevo: se corre ANTES de insertar
+        const luego = steps.slice(Math.max(idx, 0)), t = luego.find(x => _sedStarts(_sedPathOf(x), path)) || luego.find(x => !_sedPathOf(x).length);
+        if (t && t.dia < dia) await _sedApi(`/sequences/${id}/steps/shift`, { from_id: t.id, delta: dia - t.dia });
+      }
+      const row = await _sedApi('/sequence-steps', { sequence_id: id, dia, orden: idx <= 0 ? -1 : (antes.orden || 0), plantilla: '', variants: [], variant_mode: 'off', variant_field: '', ..._sedPathFields(path), ...fields });
       const ids = steps.map(x => x.id); ids.splice(Math.min(Math.max(idx, 0), ids.length), 0, row.id);
       await _sedApi(`/sequences/${id}/steps/reorder`, { ids });
       _sedSel = row.id; await load();
     } catch (e) { showBanner('No se pudo añadir el paso: ' + e.message, 'error'); }
   }
-  async function sedAdd(idx, canal, accion, titulo) { document.getElementById('sed-pop')?.remove(); await _sedInsert(idx, { canal, accion, titulo: titulo || '' }); }
+  async function sedAdd(idx, canal, accion, titulo) { document.getElementById('sed-pop')?.remove(); await _sedInsert(idx, { canal, accion, titulo: titulo || '' }, _sedWhere(idx)); }
   async function sedCond(idx, cond) {
     document.getElementById('sed-pop')?.remove();
-    const steps = _seqSteps(_activeSeq), st = steps[idx];
-    if (!st) { showBanner('Añade primero un paso después del «+»: la condición se aplica a ese paso.', 'info'); return; }
-    const prev = idx ? steps[idx - 1] : null;
-    try { await _putStepPatch(st, { cond, cond_step_id: prev ? prev.id : null }); _sedSel = st.id; await load(); showBanner('Condición aplicada al paso', 'success'); } catch (e) { showBanner(e.message, 'error'); }
+    const id = _activeSeq, steps = _seqSteps(id), { path: via, prev } = _sedWhere(idx);
+    const conRef = _condBaseF(cond) !== 'has_email';
+    const nueva = { cond, ref: conRef && prev ? prev.id : null, dias: 0 };
+    const debajo = [];   // todo lo que ya está debajo del «+», en esta misma vía, pasa a la rama elegida
+    for (let k = Math.max(idx, 0); k < steps.length; k++) {
+      const q = _sedPathOf(steps[k]);
+      if (_sedStarts(q, via)) debajo.push(steps[k]);
+      else if (!via.length || !q.length || !_sedStarts(q, via.slice(0, -1))) break;
+    }
+    const enVia = !!prev && _sedStarts(_sedPathOf(prev), via);   // «tiene email» no mira ningún paso: basta con que haya algo debajo
+    if (!steps.length || (conRef ? !enVia : !(enVia || debajo.length))) { showBanner(via.length ? 'Añade primero un paso en esta rama: la condición mira lo que pasó con él.' : 'Añade primero un paso: la condición mira lo que pasó con él.', 'info'); return; }
+    if (steps.some(x => { const q = _sedPathOf(x), c = q[via.length]; return c && _sedStarts(q, via) && c.ref === nueva.ref && _condBaseF(c.cond) === _condBaseF(cond); })) { showBanner('Esa condición ya está aquí: añade los pasos con el «+» de cada rama.', 'info'); return; }
+    try {
+      if (debajo.length) {
+        const sq = _sequences.find(x => x.id === id), g = sq ? _seqProg(sq.id, sq, steps) : { lista: 0 };
+        if (g.lista && !(await novaConfirm({ title: 'Crear una rama', message: `Esta secuencia ya tiene prospectos. ${debajo.length} paso(s) de abajo pasarán a hacerse solo ${_stepCondText(cond, prev && prev.canal)}. ¿Seguir?`, confirmText: 'Crear rama' }))) return;
+        for (const x of debajo) { const todas = _stepConds(x); todas.splice(via.length, 0, nueva); await _putStepPatch(x, _sedPathFields(todas)); }
+      } else {
+        const camino = via.concat(nueva), after = via.length ? prev.id : steps[Math.min(Math.max(idx, 1), steps.length) - 1].id, igual = p => p.after === after && p.path.length === camino.length;
+        _sedPendSet(id, _sedPendGet(id).filter(p => !igual(p)).concat({ after, path: camino }));
+      }
+      await load();
+      showBanner('Rama creada: añade los pasos con el «+» de cada lado.', 'success');
+    } catch (e) { showBanner(e.message, 'error'); }
+  }
+  async function sedCondQuitar(n) {
+    const b = _sedCtx[n]; if (!b || !b.lanes) return;
+    const id = _activeSeq, steps = _seqSteps(id);
+    const [a, c] = b.lanes.map(via => steps.filter(x => _sedStarts(_sedPathOf(x), via)));
+    if (a.length && c.length) { showBanner('Las dos ramas tienen pasos. Elimina los de una y luego quita la condición.', 'info'); return; }
+    const quedan = a.length ? a : c;
+    if (quedan.length && !(await novaConfirm({ title: 'Quitar la condición', message: `Los ${quedan.length} paso(s) de esta rama volverán a hacerse a todos.`, confirmText: 'Quitar' }))) return;
+    try {
+      const nivel = b.lanes[0].length - 1;
+      for (const x of quedan) { const todas = _stepConds(x); todas.splice(nivel, 1); await _putStepPatch(x, _sedPathFields(todas)); }
+      _sedPendSet(id, _sedPendGet(id).filter(p => !b.lanes.some(via => _sedStarts(p.path, via))));
+      await load();
+    } catch (e) { showBanner(e.message, 'error'); }
   }
   async function stepQuitarExternas(stepId) {
     const st = _seqSteps(_activeSeq).find(x => x.id === stepId); if (!st) return;
@@ -43093,7 +43205,7 @@ ${rhead}${foot}
         <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Este paso se hace</span><select class="form-input" id="step-cond" onchange="LeadManagerModule.stepCondChange()">${_stepCondOptsHtml((existing.find(x => st ? String(x.id) === String(st.cond_step_id) : x === existing[existing.length - 1]) || {}).canal || '', st?.cond || '')}</select><span class="seq-drip-hint" id="step-cond-hint"></span></label>
         <label class="fin-cfg-field fin-pi-full" id="step-cond-ref-wrap" style="display:${st && st.cond ? 'flex' : 'none'}"><span class="fin-cfg-lbl">Según qué paso</span><select class="form-input" id="step-cond-ref" onchange="LeadManagerModule.stepCondChange()">
           ${st && st.cond && !st.cond_step_id ? '<option value="" selected>En general (cualquier respuesta de la secuencia)</option>' : ''}
-          ${existing.filter(x => !st || x.id !== st.id).map((x, i, arr) => `<option value="${x.id}"${st && st.cond_step_id ? (String(st.cond_step_id) === String(x.id) ? ' selected' : '') : (!st && i === arr.length - 1 ? ' selected' : '')}>Día ${x.dia} · ${esc(_TOUCH[x.canal] ? _TOUCH[x.canal][0] : x.canal)}${_accionLabel(x.canal, x.accion) ? ' · ' + esc(_accionLabel(x.canal, x.accion)) : ''}${x.titulo ? ' — ' + esc(x.titulo) : ''}</option>`).join('')}
+          ${existing.filter(x => !st || x.id !== st.id).map((x, i, arr) => `<option value="${x.id}"${st && st.cond_step_id ? (String(st.cond_step_id) === String(x.id) ? ' selected' : '') : (!(st && st.cond) && i === (st ? Math.max(0, existing.findIndex(y => y.id === st.id) - 1) : arr.length - 1) ? ' selected' : '')}>Día ${x.dia} · ${esc(_TOUCH[x.canal] ? _TOUCH[x.canal][0] : x.canal)}${_accionLabel(x.canal, x.accion) ? ' · ' + esc(_accionLabel(x.canal, x.accion)) : ''}${x.titulo ? ' — ' + esc(x.titulo) : ''}</option>`).join('')}
         </select></label>
         <label class="fin-cfg-field fin-pi-full" id="step-cond-dias-wrap" style="display:${st && st.cond && _condBaseF(st.cond) !== 'has_email' ? 'flex' : 'none'}"><span class="fin-cfg-lbl">En el plazo de (días)</span><input class="form-input" type="number" min="0" max="90" id="step-cond-dias" value="${st && st.cond_dias ? st.cond_dias : 0}"><span class="seq-drip-hint">0 = se mira al llegar al paso. Con un plazo (p. ej. 4) solo cuenta lo que pasó dentro de esos días, y la decisión se toma una vez, cuando el contacto llega a esta rama.</span></label>
         ${st && (st.conds || []).length ? `<div class="fin-pi-full stp-outer"><b>Además, este paso solo se hace si:</b> ${_stepCondBadge({ conds: st.conds })}<button type="button" class="btn btn--ghost btn--sm" onclick="LeadManagerModule.stepQuitarExternas(${st.id})">Quitar estas condiciones</button><span class="seq-drip-hint">Vienen de una rama anidada del template. Si las quitas, el paso solo dependerá de la condición de arriba.</span></div>` : ''}
@@ -43503,7 +43615,7 @@ ${rhead}${foot}
     const asunto = ((d.variants[0] && d.variants[0].asunto) || '').trim();
     const ccBox = $('step-cc');
     const replyBox = $('step-reply');
-    const body = { sequence_id: seqId, dia, canal: $('step-canal')?.value || 'email', titulo: $('step-titulo')?.value.trim() || '', asunto, plantilla, variants, variant_mode: d.mode === 'idioma' ? 'segment' : d.mode, variant_field: d.mode === 'idioma' ? 'idioma' : d.field, orden: dia, hora: $('step-hora')?.value || '', cond: $('step-cond')?.value || '', cond_step_id: $('step-cond')?.value ? ($('step-cond-ref')?.value || null) : null, cond_dias: $('step-cond')?.value ? Math.max(0, parseInt($('step-cond-dias')?.value) || 0) : 0, accion: $('step-accion')?.value || '',
+    const body = { sequence_id: seqId, dia, canal: $('step-canal')?.value || 'email', titulo: $('step-titulo')?.value.trim() || '', asunto, plantilla, variants, variant_mode: d.mode === 'idioma' ? 'segment' : d.mode, variant_field: d.mode === 'idioma' ? 'idioma' : d.field, orden: ((_seqSteps(seqId) || []).filter(x => x.id === stepId && x.dia === dia)[0] || {}).orden || dia, hora: $('step-hora')?.value || '', cond: $('step-cond')?.value || '', cond_step_id: $('step-cond')?.value ? ($('step-cond-ref')?.value || null) : null, cond_dias: $('step-cond')?.value ? Math.max(0, parseInt($('step-cond-dias')?.value) || 0) : 0, accion: $('step-accion')?.value || '',
       post_dias: $('step-post-dias')?.value || '', reaccion: $('step-reaccion')?.value || '', cc_off: ccBox ? !ccBox.checked : false, reply_to_prev: !!(replyBox && replyBox.checked), reply_to_step_id: (replyBox && replyBox.checked) ? (($('step-reply-to') || {}).value || null) : null };
     const btn = $('step-save'); if (btn) btn.disabled = true;
     try {
@@ -47955,7 +48067,7 @@ ${rhead}${foot}
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, openSeqConfig, ccSeqPick, ccTab, ccSet, ccSetRep, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedCondQuitar, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, openSeqConfig, ccSeqPick, ccTab, ccSet, ccSetRep, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, emOpen, emMas, emExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
