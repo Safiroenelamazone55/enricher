@@ -5654,9 +5654,10 @@ app.post('/api/lm/sequences/:id/redistribute', requireAuth, async (req, res) => 
 app.get('/api/lm/sequences/:id/signals', requireAuth, async (req, res) => {
   try {
     const uid = req.workspaceOwnerId, sid = parseInt(req.params.id);
-    const { rows: steps } = await pool.query('SELECT id, canal FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2', [sid, uid]);
+    const { rows: steps } = await pool.query('SELECT id, canal, accion FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2', [sid, uid]);
     if (!steps.length) return res.json({});
     const stepIds = steps.map(s => s.id), canalDe = new Map(steps.map(s => [s.id, s.canal]));
+    const esMensajeLi = new Set(steps.filter(s => s.canal === 'linkedin' && ['mensaje', 'inmail'].includes(s.accion)).map(s => s.id));
     const { rows: enr } = await pool.query('SELECT contact_id FROM lm_contact_sequences WHERE sequence_id=$1 AND user_id=$2', [sid, uid]);
     const cids = enr.map(e => e.contact_id);
     if (!cids.length) return res.json({});
@@ -5667,11 +5668,12 @@ app.get('/api/lm/sequences/:id/signals', requireAuth, async (req, res) => {
                     FROM lm_messages m
                     LEFT JOIN LATERAL (SELECT BOOL_OR(e.tipo='open') AS o, BOOL_OR(e.tipo='click') AS c FROM lm_message_events e WHERE e.message_id = m.id) ev ON true
                    WHERE m.sequence_id=$1 AND m.step_id IS NOT NULL GROUP BY m.contact_id, m.step_id`, [sid]),
-      pool.query('SELECT id, (li_aceptado_at IS NOT NULL) AS acepto FROM lm_contacts WHERE id = ANY($1::int[])', [cids]),
+      pool.query(`SELECT id, (li_aceptado_at IS NOT NULL) AS acepto, COALESCE(disposition IN ('respondio','interesado','mas_adelante','reunion','derivado'), false) AS contesto FROM lm_contacts WHERE id = ANY($1::int[])`, [cids]),
     ]);
     const man = new Map(manual.rows.map(r => [r.contact_id + ':' + r.step_id, r.resultado === 'respondio']));
     const msg = new Map(msgs.rows.map(r => [r.contact_id + ':' + r.step_id, r]));
     const acepto = new Map(lis.rows.map(r => [r.id, r.acepto]));
+    const contesto = new Map(lis.rows.map(r => [r.id, r.contesto]));
     const out = {};
     for (const cid of cids) {
       out[cid] = {};
@@ -5680,7 +5682,7 @@ app.get('/api/lm/sequences/:id/signals', requireAuth, async (req, res) => {
         let r = false;
         if (man.has(k)) r = man.get(k);
         else if (canal === 'email') r = !!(m && m.r);
-        else if (canal === 'linkedin') r = !!acepto.get(cid);
+        else if (canal === 'linkedin') r = esMensajeLi.has(sId) ? !!contesto.get(cid) : !!acepto.get(cid);
         out[cid][sId] = { r, o: !!(m && m.o), c: !!(m && m.c) };
       }
     }

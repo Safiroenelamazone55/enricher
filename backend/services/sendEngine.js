@@ -400,14 +400,16 @@ async function _stepResponded(pool, contactId, stepId) {
   const { rows: [manual] } = await pool.query(
     `SELECT resultado FROM lm_step_outcomes WHERE contact_id=$1 AND step_id=$2`, [contactId, stepId]);
   if (manual) return manual.resultado === 'respondio';
-  const { rows: [step] } = await pool.query(`SELECT canal FROM sequence_steps WHERE id=$1`, [stepId]);
+  const { rows: [step] } = await pool.query(`SELECT canal, accion FROM sequence_steps WHERE id=$1`, [stepId]);
   if (step && step.canal === 'email') {
     const { rows: [msg] } = await pool.query(
       `SELECT 1 FROM lm_messages WHERE contact_id=$1 AND step_id=$2 AND replied_at IS NOT NULL LIMIT 1`, [contactId, stepId]);
     return !!msg;
   }
   if (step && step.canal === 'linkedin') {
-    const { rows: [c] } = await pool.query(`SELECT li_aceptado_at FROM lm_contacts WHERE id=$1`, [contactId]);
+    const { rows: [c] } = await pool.query(`SELECT li_aceptado_at, disposition FROM lm_contacts WHERE id=$1`, [contactId]);
+    // Un mensaje o InMail se mide por respuesta; la invitación (y el resto), por conexión aceptada.
+    if (['mensaje', 'inmail'].includes(step.accion)) return !!(c && ['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado'].includes(c.disposition));
     return !!(c && c.li_aceptado_at);
   }
   return false;

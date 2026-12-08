@@ -27712,12 +27712,12 @@ const LeadManagerModule = (() => {
     const n = row.lanes.length, ref = steps.find(x => x.id === row.refId), refCanal = ref ? ref.canal : 'email';
     const base = prevDia != null ? prevDia : (ref ? Number(ref.dia) || 0 : 0);
     const posCond = (row.lanes.find(l => !_COND_NEG.includes(l.cond)) || row.lanes[0]).cond;
-    const q = _sedBranchQ(posCond, refCanal, row.dias);
+    const q = _sedBranchQ(posCond, ref || refCanal, row.dias);
     const pos = k => ((k + 0.5) / n * 100).toFixed(2) + '%';
     const drops = () => row.lanes.map((_, k) => `<span class="sed-branch__drop" style="left:${pos(k)}"></span>`).join('') + `<span class="sed-branch__bar" style="left:${pos(0)};right:${(100 - parseFloat(pos(n - 1))).toFixed(2)}%"></span>`;
     const mine = _sedRowIdx(row), emptyIdx = mine.length ? Math.max(...mine) + 1 : steps.findIndex(x => x.id === row.after) + 1;
     const laneHtml = row.lanes.map(l => {
-      const tag = _sedLaneTag(l.cond, refCanal);
+      const tag = _sedLaneTag(l.cond, ref || refCanal);
       const wide = l.rows.some(r => r.type === 'branch');
       return `<div class="sed-branch__lane${wide ? ' sed-branch__lane--wide' : ''}"><span class="sed-branch__tag" style="background:${tag.bg};color:${tag.fg}">${esc(tag.txt)}</span>
         <div>${_sedLaneRows(l.rows, steps, nodeFn, base + (l.dias || 0), nodeFn.edit ? { path: l.path, prevId: row.refId, emptyIdx } : null)}</div></div>`;
@@ -28106,7 +28106,7 @@ const LeadManagerModule = (() => {
     try {
       if (debajo.length) {
         const sq = _sequences.find(x => x.id === id), g = sq ? _seqProg(sq.id, sq, steps) : { lista: 0 };
-        if (g.lista && !(await novaConfirm({ title: 'Crear una rama', message: `Esta secuencia ya tiene prospectos. ${debajo.length} paso(s) de abajo pasarán a hacerse solo ${_stepCondText(cond, prev && prev.canal)}. ¿Seguir?`, confirmText: 'Crear rama' }))) return;
+        if (g.lista && !(await novaConfirm({ title: 'Crear una rama', message: `Esta secuencia ya tiene prospectos. ${debajo.length} paso(s) de abajo pasarán a hacerse solo ${_stepCondText(cond, prev)}. ¿Seguir?`, confirmText: 'Crear rama' }))) return;
         for (const x of debajo) { const todas = _stepConds(x); todas.splice(via.length, 0, nueva); await _putStepPatch(x, _sedPathFields(todas)); }
       } else {
         const camino = via.concat(nueva), after = via.length ? prev.id : steps[Math.min(Math.max(idx, 1), steps.length) - 1].id, igual = p => p.after === after && p.path.length === camino.length;
@@ -31599,8 +31599,9 @@ ${rhead}${foot}
   }
   // ── Condición del paso: etiquetas y opciones según el canal del paso de referencia ──
   const _COND_POS = ['replied', 'opened', 'clicked', 'has_email'];
-  function _stepCondText(cd, refCanal) {
-    const li = refCanal === 'linkedin';
+  // «ref» es el paso de referencia (o solo su canal). En LinkedIn solo la invitación se mide por «aceptó»; un mensaje o InMail, por respuesta.
+  function _stepCondText(cd, ref) {
+    const li = ref && typeof ref === 'object' ? ref.canal === 'linkedin' && !['mensaje', 'inmail'].includes(ref.accion) : ref === 'linkedin';
     return { replied: li ? 'si aceptó la conexión' : 'si respondió', no_reply: li ? 'si NO aceptó la conexión' : 'si NO respondió',
              opened: 'si abrió el email', not_opened: 'si NO abrió el email', clicked: 'si hizo clic', not_clicked: 'si NO hizo clic', has_email: 'si tiene email', no_email: 'si NO tiene email' }[cd] || '';
   }
@@ -31608,7 +31609,7 @@ ${rhead}${foot}
     const cs = _stepConds(st); if (!cs.length) return '';
     const steps = _seqSteps(_activeSeq) || [];
     return cs.map(c => {
-      const ref = steps.find(x => x.id === c.ref), txt = _stepCondText(c.cond, ref && ref.canal), pos = _COND_POS.includes(c.cond);
+      const ref = steps.find(x => x.id === c.ref), txt = _stepCondText(c.cond, ref), pos = _COND_POS.includes(c.cond);
       const plazo = c.dias > 0 ? ` en el plazo de ${c.dias} ${c.dias === 1 ? 'día' : 'días'}` : '';
       return `<span class="lm-vb" style="background:${pos ? '#E7F6EC' : '#FEF3C7'};color:${pos ? '#15803D' : '#B45309'}" title="Este paso solo se hace ${esc(txt + plazo)}${ref ? ' (según el paso del día ' + ref.dia + ')' : ''}${cs.length > 1 ? '. Deben cumplirse las ' + cs.length + ' condiciones del paso.' : ''}">${esc(txt + (c.dias > 0 ? ' · ' + c.dias + ' d' : ''))}</span>`;
     }).join('');
@@ -31628,8 +31629,9 @@ ${rhead}${foot}
     } else if (refCanal === 'whatsapp' && _waClientIds !== null && cid && !_waClientIds.has(cid)) { av.replies = false; av.need = 'wa'; }
     return av;
   }
-  function _stepCondOptsHtml(refCanal, selected) {
-    const L = c => 'Solo ' + _stepCondText(c, refCanal);
+  function _stepCondOptsHtml(ref, selected) {
+    const refCanal = ref && typeof ref === 'object' ? ref.canal : ref;
+    const L = c => 'Solo ' + _stepCondText(c, ref);
     let ops = [['', 'Siempre (a todos los que siguen sin responder)']];
     if (refCanal === 'email') ops = ops.concat([['no_reply', L('no_reply')], ['not_opened', L('not_opened')], ['opened', L('opened')], ['not_clicked', L('not_clicked')], ['clicked', L('clicked')], ['replied', L('replied')]]);
     else ops = ops.concat([['no_reply', L('no_reply')], ['replied', L('replied')]]);
@@ -43202,7 +43204,7 @@ ${rhead}${foot}
         </label>
         <div class="fin-pi-full" id="step-accion-slot">${_stepAccionHtml(st?.canal || 'email', st?.accion || '')}</div>
         <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Hora (opcional)</span><input class="form-input" type="time" id="step-hora" value="${st && st.hora ? esc(st.hora) : ''}"><span class="seq-drip-hint" id="step-hora-hint">${_stepHoraHint(seqId)}</span></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Este paso se hace</span><select class="form-input" id="step-cond" onchange="LeadManagerModule.stepCondChange()">${_stepCondOptsHtml((existing.find(x => st ? String(x.id) === String(st.cond_step_id) : x === existing[existing.length - 1]) || {}).canal || '', st?.cond || '')}</select><span class="seq-drip-hint" id="step-cond-hint"></span></label>
+        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Este paso se hace</span><select class="form-input" id="step-cond" onchange="LeadManagerModule.stepCondChange()">${_stepCondOptsHtml(existing.find(x => st ? String(x.id) === String(st.cond_step_id) : x === existing[existing.length - 1]) || '', st?.cond || '')}</select><span class="seq-drip-hint" id="step-cond-hint"></span></label>
         <label class="fin-cfg-field fin-pi-full" id="step-cond-ref-wrap" style="display:${st && st.cond ? 'flex' : 'none'}"><span class="fin-cfg-lbl">Según qué paso</span><select class="form-input" id="step-cond-ref" onchange="LeadManagerModule.stepCondChange()">
           ${st && st.cond && !st.cond_step_id ? '<option value="" selected>En general (cualquier respuesta de la secuencia)</option>' : ''}
           ${existing.filter(x => !st || x.id !== st.id).map((x, i, arr) => `<option value="${x.id}"${st && st.cond_step_id ? (String(st.cond_step_id) === String(x.id) ? ' selected' : '') : (!(st && st.cond) && i === (st ? Math.max(0, existing.findIndex(y => y.id === st.id) - 1) : arr.length - 1) ? ' selected' : '')}>Día ${x.dia} · ${esc(_TOUCH[x.canal] ? _TOUCH[x.canal][0] : x.canal)}${_accionLabel(x.canal, x.accion) ? ' · ' + esc(_accionLabel(x.canal, x.accion)) : ''}${x.titulo ? ' — ' + esc(x.titulo) : ''}</option>`).join('')}
@@ -43318,7 +43320,7 @@ ${rhead}${foot}
     const sel = $('step-cond'), ref = $('step-cond-ref'), wrap = $('step-cond-ref-wrap'), hint = $('step-cond-hint'); if (!sel) return;
     const refStep = (_stepFormSteps || []).find(x => String(x.id) === String(ref ? ref.value : ''));
     const cur = sel.value;
-    sel.innerHTML = _stepCondOptsHtml(refStep ? refStep.canal : '', cur);   // las opciones cambian según el canal del paso elegido
+    sel.innerHTML = _stepCondOptsHtml(refStep || '', cur);   // las opciones cambian según el canal del paso elegido
     if (wrap) wrap.style.display = sel.value ? 'flex' : 'none';
     { const dw = $('step-cond-dias-wrap'); if (dw) dw.style.display = sel.value && _condBaseF(sel.value) !== 'has_email' ? 'flex' : 'none'; }
     if (hint) {
