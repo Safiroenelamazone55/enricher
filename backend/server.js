@@ -5905,6 +5905,11 @@ const _lmDispositionHandler = async (req, res) => {
           const pasoPrev = prevRow[0]?.paso || null;
           // Normalmente solo se avanza. Excepción: si el contacto está en el paso «solo si NO aceptó» (p. ej. el InMail) y el paso «aceptó»
           // (el mensaje) es del MISMO día, vuelve a él: ya no toca el InMail, toca el mensaje.
+          // Aceptar no se salta correos que aún no han salido: la secuencia sigue en orden y la rama «aceptó» se toma al llegar a ella.
+          if (fr >= 0 && steps.slice((pasoPrev || 1) - 1, fr).some(s => s.canal === 'email' && !s.cond && !(Array.isArray(s.conds) && s.conds.length))) {
+            const { rows: [k] } = await pool.query(`SELECT email FROM lm_contacts WHERE id=$1 AND user_id=$2`, [cid, uid]);
+            if (k && String(k.email || '').trim()) fr = -1;
+          }
           const _cur = pasoPrev ? steps[pasoPrev - 1] : null;
           const _backSameDay = !!(fr >= 0 && _cur && _cur.cond === 'no_reply' && steps[fr].dia === _cur.dia && fr + 1 < pasoPrev);
           if (fr >= 0 && (pasoPrev == null || fr + 1 > pasoPrev || _backSameDay)) {
@@ -8406,7 +8411,7 @@ app.get('/api/lm/sequences/:id/approvals', requireAuth, async (req, res) => {
          AND NOT ${_RESPONDED_M}
        ORDER BY m.created_at ASC
     `, [req.workspaceOwnerId, req.params.id]);
-    { const { draftGaps } = require('./services/sendEngine'); rows.forEach(r => { r.gaps = draftGaps(r.asunto, r.cuerpo); }); }
+    { const { draftGaps, sinEmailPrevio } = require('./services/sendEngine'); const solos = await sinEmailPrevio(pool, rows.map(r => r.id)); rows.forEach(r => { r.gaps = draftGaps(r.asunto, r.cuerpo); r.sin_previo = solos.has(String(r.id)); }); }
     // Variables que quedarían en BLANCO en el borrador (dato faltante o variable inexistente): se avisa al revisar.
     try {
       const eng = require('./services/sendEngine');
@@ -8459,8 +8464,9 @@ app.get('/api/lm/approvals', requireAuth, async (req, res) => {
        ORDER BY m.scheduled_at ASC NULLS FIRST, m.created_at ASC
        LIMIT 2000
     `, [req.workspaceOwnerId]);
-    const { draftGaps } = require('./services/sendEngine');
-    rows.forEach(r => { r.gaps = draftGaps(r.asunto, r.cuerpo); delete r.cuerpo; });   // huecos (datos vacíos): esos no se pueden aprobar
+    const { draftGaps, sinEmailPrevio } = require('./services/sendEngine');
+    const solos = await sinEmailPrevio(pool, rows.map(r => r.id));
+    rows.forEach(r => { r.sin_previo = solos.has(String(r.id)); r.gaps = draftGaps(r.asunto, r.cuerpo); delete r.cuerpo; });   // huecos (datos vacíos): esos no se pueden aprobar
     res.json(rows);
   } catch (err) { console.error('[approvals] GET all', err.message); res.status(500).json({ error: 'Error al cargar aprobaciones' }); }
 });

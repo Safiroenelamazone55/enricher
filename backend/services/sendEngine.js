@@ -242,12 +242,14 @@ function _problemaMensaje(step, enr) {
 
 // Huecos en un mensaje YA redactado (asunto + cuerpo): un dato que faltaba (ciudad, nombre de una empresa…) deja frases como «agencias en .» o «incluyendo  y X».
 // Sirve para mensajes escritos por la IA o editados a mano, donde no hay plantilla contra la que comparar. Devuelve [{campo, motivo, texto}]; vacío = sin huecos.
+// Borradores que se están redactando ahora: el reloj y «redactar ya» (al guardar un dato) corrían a la vez y salían copias
+const _redactando = new Set();
 const _GAP_RULES = [
   ['variable sin resolver', /\{\{[^}]*\}\}/],
   ['condición Liquid sin cerrar o mal escrita', /\{%|%\}/],
   ['dato vacío (dos espacios seguidos)', /[^\S\r\n]{2,}\S/],
   ['dato vacío antes de un signo', /\b(in|en|de|del|for|at|para|por|to|of|and|y|und|et)[^\S\r\n]+[.,;:?!)]/i],
-  ['saludo sin nombre', /(^|\n)\s*(Hi|Hola|Hello|Ciao|Hallo|Hej|Olá|Bonjour|Dear|Estimad[oa])[^\S\r\n]*,/i],
+  ['saludo sin nombre', /(^|\n)\s*(Hi|Hola|Hello|Ciao|Hallo|Hej|Olá|Bonjour|Dear|Estimad[oa])[^\S\r\n]*,(?=[^\S\r\n]*($|\r|\n|[:;,.!?]))/i],
   ['frase que termina sin el dato', /\b(in|en|de|at|for|para|por|of|to|and|y)[^\S\r\n]*$/im],
   ['paréntesis vacíos', /\(\s*\)|\[\s*\]/],
 ];
@@ -261,6 +263,16 @@ function draftGaps(asunto, cuerpo) {
     }
   }
   return out;
+}
+
+// Borradores «en el mismo hilo» de alguien que todavía no ha recibido ningún email de la secuencia
+async function sinEmailPrevio(pool, ids) {
+  if (!ids.length) return new Set();
+  const { rows } = await pool.query(
+    `SELECT m.id FROM lm_messages m JOIN sequence_steps st ON st.id = m.step_id
+      WHERE m.id = ANY($1::bigint[]) AND st.reply_to_prev
+        AND NOT EXISTS (SELECT 1 FROM lm_messages p WHERE p.contact_id = m.contact_id AND p.sequence_id = m.sequence_id AND p.id <> m.id AND p.estado IN ('sent','replied','bounced'))`, [ids]);
+  return new Set(rows.map(r => String(r.id)));
 }
 
 function _esc(s) {
@@ -861,6 +873,10 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   // ── Modo PRE-APROBADO: el motor deja el email redactado como borrador y espera.
   // Al aprobarlo (o editarlo y aprobarlo) en la UI, _flushApproved lo envía y avanza.
   if (enr.send_mode === 'preaprobado') {
+    const llave = enr.contact_id + ':' + step.id;
+    if (_redactando.has(llave)) return false;
+    _redactando.add(llave);
+    try {
     const { rows: [waiting] } = await pool.query(
       `SELECT id FROM lm_messages WHERE user_id=$1 AND contact_id=$2 AND step_id=$3 AND estado IN ('awaiting','approved') LIMIT 1`,
       [uid, enr.contact_id, step.id]
@@ -878,6 +894,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
       );
       console.log(`[send-engine] borrador por aprobar → ${enr.email} (${enr.seq_nombre} paso ${enr.paso})`);
     }
+    } finally { _redactando.delete(llave); }
     // NO se toca next_action_at: la fecha real del paso debe quedar intacta para que _flushApproved envíe al aprobar.
     // El pick ya excluye a quien tiene borrador esperando; si el borrador se descarta, vuelve a elegirse solo.
     return false;
@@ -1388,6 +1405,10 @@ async function _draftPreapprovedBatch(pool, seen, onlyContactId) {
       }
       if (!step || step.canal !== 'email') continue;
       if (idiomaGap(step, enr)) continue;
+      const llave = enr.contact_id + ':' + step.id;
+      if (_redactando.has(llave)) continue;
+      _redactando.add(llave);
+      try {
       const { rows: [waiting] } = await pool.query(
         `SELECT id FROM lm_messages WHERE user_id=$1 AND contact_id=$2 AND step_id=$3 AND estado IN ('awaiting','approved') LIMIT 1`,
         [enr.user_id, enr.contact_id, step.id]);
@@ -1421,6 +1442,7 @@ async function _draftPreapprovedBatch(pool, seen, onlyContactId) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,'awaiting',$8,$9,$10,$11)`,
         [enr.user_id, enr.contact_id, enr.sequence_id, step.id, asunto, cuerpoTxt, enr.email, token, variantName, mbq ? mbq.id : null, enr.next_action_at || new Date().toISOString()]);
       console.log(`[send-engine] borrador anticipado → ${enr.email} (${enr.seq_nombre} paso ${enr.paso}, envío ${enr.next_action_at ? new Date(enr.next_action_at).toISOString().slice(0, 10) : 'hoy'})`);
+      } finally { _redactando.delete(llave); }
     } catch (e) { console.warn('[send-engine] draft-preaprobado:', e.message); }
   }
 }
@@ -1681,4 +1703,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { reanudarConDatos: _reanudarConDatos, reanudarConEmail: _reanudarConEmail, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
+module.exports = { sinEmailPrevio, reanudarConDatos: _reanudarConDatos, reanudarConEmail: _reanudarConEmail, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
