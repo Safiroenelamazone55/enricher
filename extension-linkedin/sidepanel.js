@@ -538,7 +538,7 @@ function comPintar(forzar) {
   const tarjetas = !ls ? '' : ls.map((x, i) => '<button class="com-p' + (i === _com.sel ? ' on' : '') + '" data-p="' + i + '"><span class="com-m">' +
     (x.rec ? '<i class="r">★ Recomendad' + (com ? 'o' : 'a') + '</i>' : '') + (x.reciente ? '<i>Reciente</i>' : '') + (x.top ? '<i class="t">Top</i>' : '') + (!com && x.compartida ? '<i title="' + (x.sinTextoPropio ? 'No escribió nada: compartió la publicación de otro' : 'Compartió una publicación con un texto suyo') + '">↻ ' + (x.de ? 'de ' + esc(x.de.length > 18 ? x.de.slice(0, 17) + '…' : x.de) : 'Compartida') + '</i>' : '') +
     '<small>' + esc(x.edad || '') + (com ? ' · en la de ' + esc(x.autorPost || '—') : ' · 👍 ' + x.reacciones + ' · 💬 ' + x.comentarios) + '</small></span><span class="com-t">' + esc((com ? x.comentario : x.texto) || '(sin texto: imagen o video)') + '</span></button>').join('');
-  const ver = !p.actividad ? ir + '<div class="pf-nota">O pega el texto abajo.</div>'
+  const ver = !p.actividad ? ir + '<div class="pf-nota">O pega el texto en «Opciones».</div>'
     : !ls ? '<div class="pf-nota">Leyendo la página…</div>'
     : !ls.length ? '<div class="pf-nota warn">' + (com ? 'No veo comentarios suyos en esta vista.' : 'No veo publicaciones propias en esta vista.') + (enPagina ? ' Baja un poco en la página.' : '') + '</div>' + (enPagina ? '' : ir)
     : (ls.some(comVigente) ? '' : '<div class="com-viejo"><b>Sin actividad reciente</b>' + (com ? 'Su último comentario' : 'Lo último que publicó') + ' es de ' + hace(ls[0].dias) + '. Mejor no comentar: en Nova pulsa «No tiene nada reciente».</div>') + '<div class="com-list">' + tarjetas + '</div>' + (enPagina ? '' : ir);
@@ -548,20 +548,18 @@ function comPintar(forzar) {
     ? '<label for="com-suyo">Su comentario</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
       '<label for="com-txt">La publicación (contexto)</label><textarea id="com-txt" class="com-ta" rows="2" placeholder="Opcional">' + esc(_com.texto) + '</textarea>'
     : '<label for="com-txt">Publicación elegida</label><textarea id="com-txt" class="com-ta" rows="3" placeholder="Texto de la publicación…">' + esc(_com.texto) + '</textarea>';
-  const ver_ = '<button type="button" class="com-ver" id="com-ver" aria-expanded="' + _ver + '" title="Enfoque, tono, largo y emojis">' + (_ver ? 'Ocultar opciones ▴' : esc(comResumen()) + ' ▾') + '</button>';
-  const conVer = campos.replace(/^<label[^>]*>[^<]*<\/label>/, l => '<div class="com-lb">' + l + ver_ + '</div>');
-  box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + conVer +
-    (_ver ? chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels : '') +
+  const ver_ = '<button type="button" class="com-a" id="com-ver" aria-expanded="' + _ver + '" title="Texto de la publicación, enfoque, tono, largo y emojis">Opciones ' + (_ver ? '▴' : '▾') + '</button>';
+  box.innerHTML = '<div class="com-hd"><h3>Comentar</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + ver_ + '</div>' + seg + ver +
+    (_ver ? campos + chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels : '') +
     '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>' +
     '<details class="com-opc"' + (_com.resp ? ' open' : '') + '><summary>Guardar el texto exacto (opcional)</summary><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pega aquí la respuesta de tu IA">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div></details>';
   const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
   box.querySelectorAll('.com-tira').forEach(tiraColocar);
 }
 const _mas = {}, _tiraX = {};
-// Enfoque, tono, largo y emojis van plegados; se recuerda si los dejaste abiertos
+// El texto y las opciones (enfoque, tono, largo, emojis) van plegados al abrir el panel; las publicaciones detectadas, siempre a la vista
 let _ver = false;
-chrome.storage.local.get({ comVer: false }).then(r => { _ver = !!r.comVer; });
-const comResumen = () => [[ENFOQUES, 'enfoque'], [TONOS, 'tono']].map(([l, k]) => (l.find(([v]) => v === (_estilo[k] || '')) || l[0])[1]).join(' · ');
+const comAbrir = () => { if (!_ver) { _ver = true; comPintar(true); } };
 // Cada fila recuerda hasta dónde la deslizaste y nunca deja la opción elegida fuera de la vista
 function tiraColocar(t) {
   const k = t.dataset.k, on = t.querySelector('.com-e.on');
@@ -630,8 +628,8 @@ async function comPortapapeles(t) {
 }
 async function comCopiar() {
   const com = _com.modo === 'com', post = (_com.texto || '').trim(), suyo = (_com.suyo || '').trim();
-  if (com && suyo.length < 2) return comNota('Elige o pega primero su comentario.', 'warn');
-  if (!com && post.length < 10) return comNota('Elige o pega primero la publicación.', 'warn');
+  if (com && suyo.length < 2) { comAbrir(); return comNota('Elige o pega primero su comentario.', 'warn'); }
+  if (!com && post.length < 10) { comAbrir(); return comNota('Elige o pega primero la publicación.', 'warn'); }
   const b = $('com-copiar'); b.disabled = true; comNota('Preparando la instrucción…');
   const x = _com.sel >= 0 ? (comLista() || [])[_com.sel] : null;
   const contexto = x ? { dias: x.dias, compartida: !com && !!x.sinTextoPropio, de: !com && x.de || '' } : null;
@@ -661,9 +659,9 @@ $('pro-body').addEventListener('click', async ev => {
   else if (b.classList.contains('com-s')) { comLimpio({ modo: b.dataset.m }); comElige(comRecomendada()); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-abrir') verActividad(_com.modo === 'com' ? 'comentarios' : 'publicaciones');
   else if (b.id === 'com-leer') { comLimpio({ leido: null }); comPintar(true); comRefrescar(); }
-  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer', { windowId: _ventana }); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
+  else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer', { windowId: _ventana }); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); _ver = true; comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
   else if (b.id === 'com-copiar') comCopiar();
-  else if (b.id === 'com-ver') { _ver = !_ver; chrome.storage.local.set({ comVer: _ver }); comPintar(true); }
+  else if (b.id === 'com-ver') { _ver = !_ver; comPintar(true); }
 });
 // Al pulsar una tarjeta, LinkedIn se desplaza hasta esa publicación o comentario
 async function comIr(i) {
