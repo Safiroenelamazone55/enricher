@@ -8046,6 +8046,22 @@ app.get('/api/lm/inbox/thread/:contactId', requireAuth, async (req, res) => {
          WHERE f.user_id=$1 AND f.contact_id=$2
       ) t ORDER BY at ASC NULLS FIRST
     `, [req.workspaceOwnerId, cid]);
+    // Correos de secuencia enviados sin la firma guardada: se muestra la del buzón que los envió.
+    try {
+      const faltan = msgs.filter(m => m.dir === 'out' && !m.cuerpo_html && m.seq_nombre && ['sent', 'replied', 'bounced'].includes(m.estado));
+      if (faltan.length) {
+        const { pickSignature, responsiveSig } = require('./services/sendEngine');
+        const { rows: firmas } = await pool.query(
+          `SELECT m.id, m.variant, mb.signature_html, mb.signatures, k.idioma FROM lm_messages m
+             JOIN lm_mailboxes mb ON mb.id = m.mailbox_id JOIN lm_contacts k ON k.id = m.contact_id
+            WHERE m.id = ANY($1::bigint[]) AND m.user_id=$2`, [faltan.map(m => m.id), req.workspaceOwnerId]);
+        for (const f of firmas) {
+          const firma = pickSignature(f.signature_html, f.signatures, f.idioma, f.variant);
+          const m = faltan.find(x => String(x.id) === String(f.id));
+          if (m && firma && firma.includes('<')) m.cuerpo_html = responsiveSig(firma);
+        }
+      }
+    } catch (e) { console.warn('[inbox/thread] firma:', e.message); }
     await pool.query(`UPDATE lm_inbox_messages SET leido=TRUE WHERE user_id=$1 AND contact_id=$2 AND NOT leido`,
       [req.workspaceOwnerId, cid]);
     const { rows: [contact] } = await pool.query(`

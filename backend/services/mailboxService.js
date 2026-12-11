@@ -257,19 +257,37 @@ function _textToHtml(text) {
   return esc.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\r?\n/g, '<br>');
 }
 
+// Gmail y Outlook no muestran imágenes metidas como texto (data:) en el correo: sale un cuadro roto.
+// Se mandan como imágenes en línea (cid:), p. ej. el logo de la firma.
+function inlineDataImages(html) {
+  const attachments = [], vistas = new Map();
+  const out = String(html || '').replace(/(<img\b[^>]*?\ssrc\s*=\s*)(["'])\s*data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+\/=\s]+)\2/gi, (m, pre, q, tipo, b64) => {
+    let cid = vistas.get(b64);
+    if (!cid) {
+      cid = crypto.createHash('sha1').update(b64).digest('hex').slice(0, 20) + '@nova';
+      vistas.set(b64, cid);
+      const ext = tipo.split('/')[1].replace('+xml', '').replace('jpeg', 'jpg');
+      attachments.push({ cid, content: Buffer.from(b64.replace(/\s+/g, ''), 'base64'), contentType: tipo.toLowerCase(), filename: `imagen${attachments.length + 1}.${ext}`, contentDisposition: 'inline' });
+    }
+    return `${pre}${q}cid:${cid}${q}`;
+  });
+  return { html: out, attachments };
+}
+
 // Envía desde el buzón y garantiza la copia en "Enviados" del proveedor
 // (append por IMAP cuando el proveedor no la guarda solo, p. ej. Microsoft/Zoho).
 async function sendFromMailbox(mb, pass, msg) {
   // Message-ID propio y explícito: el que va dentro del correo es el mismo que se devuelve y se guarda (así las respuestas se enlazan al hilo aunque vengan de otra dirección)
   const mid = msg.messageId || `<${crypto.randomUUID()}@${String(mb.email).split('@')[1] || 'localhost'}>`;
+  const img = inlineDataImages((msg.html || msg.text) ? _forceVerdana(msg.html || _textToHtml(msg.text)) : '');
   const mail = {
     messageId: mid,
     from: msg.fromName ? `"${msg.fromName.replace(/"/g, '')}" <${mb.email}>` : mb.email,
     to: msg.to, cc: msg.cc || undefined,
     subject: msg.subject || '', text: msg.text || undefined,
-    html: (msg.html || msg.text) ? _forceVerdana(msg.html || _textToHtml(msg.text)) : undefined,
+    html: img.html || undefined,
     inReplyTo: msg.inReplyTo || undefined, references: msg.references || undefined,
-    attachments: msg.attachments || undefined,
+    attachments: (msg.attachments || img.attachments.length) ? [...(msg.attachments || []), ...img.attachments] : undefined,
   };
   const raw = await new MailComposer(mail).compile().build();
   const rcpt = [msg.to].concat(msg.cc ? [msg.cc] : []).flat();
@@ -292,4 +310,4 @@ async function sendFromMailbox(mb, pass, msg) {
   return { messageId: mid };
 }
 
-module.exports = { _imapConnect, PROVIDERS, ZOHO_REGIONS, zohoRegionFromHost, resolveHosts, encPass, decPass, testMailbox, sendFromMailbox, getMailboxAuth, _friendlyErr };
+module.exports = { inlineDataImages, _imapConnect, PROVIDERS, ZOHO_REGIONS, zohoRegionFromHost, resolveHosts, encPass, decPass, testMailbox, sendFromMailbox, getMailboxAuth, _friendlyErr };

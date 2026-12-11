@@ -308,6 +308,9 @@ function responsiveSig(html) {
   return h;
 }
 
+// La firma tal como sale en el correo (se guarda con el mensaje para que la bandeja la muestre)
+const firmaHtml = firma => !firma ? '' : (String(firma).includes('<') ? responsiveSig(firma) : _esc(firma).replace(/\n/g, '<br>'));
+
 function buildHtml({ text, firma, trackToken, apiBase, trackOpens, trackClicks }) {
   let html = _esc(text);
   html = html.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
@@ -318,7 +321,7 @@ function buildHtml({ text, firma, trackToken, apiBase, trackOpens, trackClicks }
   });
   html = html.replace(/\n/g, '<br>');
   let out = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1a1a2e">${html}`;
-  if (firma) out += `<br><br>${firma.includes('<') ? responsiveSig(firma) : _esc(firma).replace(/\n/g, '<br>')}`;
+  if (firma) out += `<br><br>${firmaHtml(firma)}`;
   out += '</div>';
   if (trackOpens) out += `<img src="${apiBase}/t/o/${trackToken}.png" width="1" height="1" alt="" style="display:none">`;
   return out;
@@ -956,8 +959,8 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
         references: inReplyTo || undefined,
       });
       await pool.query(
-        `UPDATE lm_messages SET estado='sent', sent_at=NOW(), smtp_message_id=$1 WHERE id=$2`,
-        [sent.messageId || '', msg.id]
+        `UPDATE lm_messages SET estado='sent', sent_at=NOW(), smtp_message_id=$1, firma_html=$3 WHERE id=$2`,
+        [sent.messageId || '', msg.id, firmaHtml(firmaEfectiva)]
       );
     } else {
       const { sendEmail } = require('./gmailService');
@@ -1329,8 +1332,8 @@ async function _flushApproved(pool, apiBase) {
         inReplyTo: inReplyTo || undefined,
         references: inReplyTo || undefined,
       });
-      await pool.query(`UPDATE lm_messages SET estado='sent', sent_at=NOW(), smtp_message_id=$1, asunto=$2, in_reply_to=$3 WHERE id=$4`,
-        [sent.messageId || '', subject, inReplyTo || '', m.id]);
+      await pool.query(`UPDATE lm_messages SET estado='sent', sent_at=NOW(), smtp_message_id=$1, asunto=$2, in_reply_to=$3, firma_html=$5 WHERE id=$4`,
+        [sent.messageId || '', subject, inReplyTo || '', m.id, firmaHtml(firmaEfectiva)]);
       await pool.query(
         `INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado)
          VALUES ($1,$2,'email','email',$3,NOW(),'hecha')`,
