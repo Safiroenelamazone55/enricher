@@ -659,7 +659,88 @@
     return { hayPerfil: true, slug: decodeURIComponent(m[1]).toLowerCase().replace(/\/+$/, ''), miembro, nombre, titular, empresa, ubicacion, grado, foto: foto ? foto.src : '' };
   }
 
+  // ── Sales Navigator: conversaciones de su bandeja y datos de contacto (la misma consulta que hace la propia página; solo lee) ──
+  const DECO_HILOS = '%28id%2CunreadMessageCount%2CtotalMessageCount%2Cmessages*%28id%2Ctype%2CdeliveredAt%2Cbody%2Cauthor%29%2Cparticipants*~fs_salesProfile%28entityUrn%2CfullName%2Cdegree%2CobjectUrn%29%29';
+  async function pedirLi(ruta) {
+    const tok = (document.cookie.match(/JSESSIONID="?([^";]+)/) || [])[1];
+    if (!tok) return { status: 0, d: null };
+    const r = await fetch(ruta, { credentials: 'include', headers: { 'csrf-token': tok, 'x-restli-protocol-version': '2.0.0' } });
+    return { status: r.status, d: r.ok ? await r.json().catch(() => null) : null };
+  }
+  const perfilDeUrn = u => { const m = String(u || '').match(/\(([^,()]+),([^,()]+),([^,()]+)\)/); return m ? { id: m[1], tipo: m[2], token: m[3] } : null; };
+  const mensajeDe = (m, miId) => ({ mio: (perfilDeUrn(m.author) || {}).id === miId, texto: String(m.body || '').slice(0, 400), fecha: Number(m.deliveredAt) || 0, tipo: m.type || '' });
+
+  async function salesLeer() {
+    const guardado = await chrome.storage.local.get({ salesNo: 0, salesSuyo: {} });
+    if (Date.now() < guardado.salesNo) return { hilos: null, motivo: 'en_espera' };
+    const yo = await pedirLi('/voyager/api/me');
+    const slug = String((yo.d && yo.d.miniProfile && yo.d.miniProfile.publicIdentifier) || '').toLowerCase();
+    const miembroYo = String((yo.d && yo.d.plainId) || '');
+    if (!slug || !miembroYo) return { hilos: null, motivo: 'sin_identidad' };
+    const l = await pedirLi('/sales-api/salesApiMessagingThreads?decoration=' + DECO_HILOS + '&count=20&filter=INBOX&pageStartsAt=' + Date.now() + '&q=filter');
+    if (!l.d) {
+      // Sin Sales Navigator (403) o LinkedIn pide calma (429): no se insiste
+      if (l.status === 403 || l.status === 429) await chrome.storage.local.set({ salesNo: Date.now() + (l.status === 429 ? 6 : 24) * 3600e3 });
+      return { hilos: null, motivo: 'sales_' + l.status };
+    }
+    const hilos = [], perfiles = {}, suyoCache = {};
+    let detalles = 0;
+    for (const t of l.d.elements || []) {
+      const gente = t.participantsResolutionResults || {};
+      const otros = Object.values(gente).filter(p => p && String(p.objectUrn || '').split(':').pop() !== miembroYo);
+      const yoAqui = Object.values(gente).find(p => p && String(p.objectUrn || '').split(':').pop() === miembroYo);
+      const m = (t.messages || [])[0];
+      if (otros.length !== 1 || !yoAqui || !m) continue;   // grupos y hilos raros: no se tocan
+      const otro = otros[0], miembro = String(otro.objectUrn || '').split(':').pop(), miId = (perfilDeUrn(yoAqui.entityUrn) || {}).id;
+      const ultimo = mensajeDe(m, miId);
+      if (!miembro || Date.now() - ultimo.fecha > 45 * 864e5) continue;
+      let suyo = null;
+      // Si el último es tuyo y hubo más mensajes, se mira el hilo (una vez por cambio, pocos por lectura) para saber si te habían escrito
+      if (ultimo.mio && (t.totalMessageCount || 0) > 1) {
+        const clave = t.id + '|' + ultimo.fecha;
+        if (clave in guardado.salesSuyo) suyo = guardado.salesSuyo[clave];
+        else if (detalles < 4) {
+          detalles++;
+          await sleep(rnd(900, 2200));
+          const h = await pedirLi('/sales-api/salesApiMessagingThreads/' + encodeURIComponent(t.id) + '?decoration=' + DECO_HILOS + '&count=1&messageCount=10');
+          if (!h.d) continue;
+          suyo = (h.d.messages || []).map(x => mensajeDe(x, miId)).filter(x => !x.mio && x.texto).sort((a, b) => b.fecha - a.fecha)[0] || null;
+        } else continue;   // quedó para la próxima lectura
+        suyoCache[clave] = suyo;
+      }
+      perfiles[miembro] = perfilDeUrn(otro.entityUrn);
+      hilos.push({ miembro, nombre: otro.fullName || '', ultimo, suyo });
+    }
+    await chrome.storage.local.set({ salesSuyo: suyoCache });
+    return { hilos, perfiles, slug };
+  }
+
+  async function salesFichas(pedir) {
+    const contactos = [];
+    for (const x of (pedir || []).slice(0, 5)) {
+      const p = x.perfil;
+      if (!p) continue;
+      await sleep(rnd(2000, 4500));
+      const r = await pedirLi('/sales-api/salesApiProfiles/(profileId:' + encodeURIComponent(p.id) + ',authType:' + encodeURIComponent(p.tipo) + ',authToken:' + encodeURIComponent(p.token) + ')?decoration=%28entityUrn%2CcontactInfo%29');
+      if (r.status === 429) break;
+      const c = r.d && r.d.contactInfo;
+      if (!c) continue;
+      const telefonos = (c.phoneNumbers || []).map(t => t && t.number).filter(Boolean);
+      const emails = [c.primaryEmail, ...(c.emails || []).map(e => e && e.emailAddress)].filter(Boolean);
+      if (telefonos.length || emails.length) contactos.push({ contact_id: x.contact_id, telefonos, emails });
+    }
+    return { contactos };
+  }
+
+  // Mientras trabajas en la bandeja de Sales Navigator, se avisa al service worker para que la lea (él limita la frecuencia)
+  if (location.hostname === 'www.linkedin.com' && window === window.top) {
+    const mirar = () => { if (vivo() && !document.hidden && location.pathname.startsWith('/sales/inbox')) { try { chrome.runtime.sendMessage({ cmd: 'sales_aqui' }, () => void chrome.runtime.lastError); } catch (_) {} } };
+    setTimeout(mirar, 8000); setInterval(mirar, 60000);
+  }
+
   chrome.runtime.onMessage.addListener((m, _s, send) => {
+    if (m && m.cmd === 'sales_leer') { salesLeer().then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
+    if (m && m.cmd === 'sales_fichas') { salesFichas(m.pedir).then(send).catch(() => send({ contactos: [] })); return true; }
     if (m && m.cmd === 'diagnostico') {
       (async () => { let bat = null; try { const b = await Promise.race([navigator.getBattery(), sleepLocal(600).then(() => null)]); if (b) bat = { nivel: Math.round(b.level * 100), cargando: b.charging }; } catch (_) {} send({ visibilidad: document.visibilityState, listo: document.readyState, bateria: bat, ejecutando: !!window.__novaEjecutando, traza: traza.slice(-10) }); })();
       return true;

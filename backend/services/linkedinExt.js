@@ -424,6 +424,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     return true;
   }
 
+  const sales = require('./liSales')({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre });
+
   // Resultado de una lectura de la extensión: aceptaciones, respuestas, interacciones
   async function procesarChequeo(a, tipo, datos) {
     const out = { aceptadas: 0, respuestas: 0, interacciones: 0 };
@@ -462,8 +464,13 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       // Una respuesta es una conversación cuyo ÚLTIMO mensaje es de la otra persona. Ya NO se exige que esté «sin leer»: si abrías el mensaje
       // en LinkedIn antes de que FLOW lo leyera (o desde el celular), quedaba marcado como leído y nunca se registraba.
       const nuevos = conv.filter(c => c && c.nombre && !c.propio && String(c.extracto || '').trim());
-      if (!nuevos.length) return out;
+      const mios = conv.filter(c => c && c.nombre && c.propio && String(c.extracto || '').trim());
+      if (!nuevos.length && !mios.length) return out;
       const cts = await contactosDeCuenta(a);
+      for (const c of mios) {   // tu contestación a una respuesta suya: queda en la ficha y la tarea «Revisar respuesta» se da por hecha
+        const n = normNombre(c.nombre), k = cts.find(x => x.full === n);
+        if (k) await sales.contestadaClasica(a, k, String(c.extracto).slice(0, 300));
+      }
       const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
       for (const c of nuevos) {
         const n = normNombre(c.nombre), k = cts.find(x => x.full === n);
@@ -1376,6 +1383,25 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   });
 
   // Eventos que la extensión observa (invitación aceptada, respuesta recibida…)
+  // Sales Navigator: FLOW manda las conversaciones que ve (al revisar la bandeja y mientras trabajas allí) y, después, los datos de contacto que Nova le pidió
+  const salesOcupada = new Set();
+  app.post('/api/li/ext/sales', liAuth, async (req, res) => {
+    const a = req.liAcc, b = req.body || {};
+    // Solo la cuenta ligada: con otro LinkedIn abierto en este Chrome no se registra nada
+    if (!a.li_slug || String(b.li_slug || '').toLowerCase() !== a.li_slug) return res.json({ ok: false, motivo: 'cuenta_distinta' });
+    if (salesOcupada.has(a.id)) return res.json({ ok: false, motivo: 'ocupada' });
+    salesOcupada.add(a.id);
+    try {
+      if (a.outbound_client_id) {
+        const { rows: [no] } = await pool.query(`SELECT 1 FROM campaigns WHERE outbound_client_id=$1 AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`, [a.outbound_client_id]);
+        if (no) return res.json({ ok: false, motivo: 'sin_deteccion' });
+      }
+      if (Array.isArray(b.contactos)) return res.json({ ok: true, ...(await sales.guardarContactos(a, b.contactos)) });
+      res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: true })) });
+    } catch (e) { console.error('[li] sales', e.message); res.status(500).json({ error: 'Error' }); }
+    finally { salesOcupada.delete(a.id); }
+  });
+
   app.post('/api/li/ext/event', liAuth, async (req, res) => {
     try {
       const b = req.body || {}, tipo = String(b.tipo || '').slice(0, 30), slug = slugDe(b.url) || String(b.slug || '').toLowerCase().slice(0, 120);

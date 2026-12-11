@@ -6079,9 +6079,11 @@ const _lmDispositionHandler = async (req, res) => {
       }
       await pool.query(
         `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado, canal)
-         VALUES ($1,$2,$3,$4,$5,NOW(),'hecha',$6)`,
+         VALUES ($1,$2,$3,$4,$5,COALESCE($7::timestamptz, NOW()),'hecha',$6)`,
         [uid, cid, obcId, _tipo,
-         `Disposición: ${LM_DISP_LBL[disp] || disp}${nota ? ' — ' + nota : ''}${_nurtureTxt}`, canal]);
+         `Disposición: ${LM_DISP_LBL[disp] || disp}${nota ? ' — ' + nota : ''}${_nurtureTxt}`, canal,
+         // fecha_real: la respuesta se leyó después (Sales Navigator) y debe contar el día en que llegó
+         Date.parse((req.body || {}).fecha_real) <= Date.now() ? new Date((req.body || {}).fecha_real).toISOString() : null]);
     }
     // La disposición alimenta el pipeline (solo hacia adelante).
     const stage = disp ? await _lmAdvanceStage(uid, cid, LM_STAGE_BY_DISP[disp]) : null;

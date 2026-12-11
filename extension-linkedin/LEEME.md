@@ -16,6 +16,7 @@ Una copia por cada perfil de Chrome / cuenta de LinkedIn.
 - **Comentar:** al pulsar una publicación o un comentario en el panel, LinkedIn se desplaza hasta él y lo marca.
 - **Antigüedad:** no se recomienda nada de hace más de 6 meses (sale «Sin actividad reciente»). Las publicaciones compartidas se marcan, y la instrucción para la IA lleva la antigüedad y el origen.
 - Lee, con calma, las conexiones recientes, la bandeja y las notificaciones para detectar aceptaciones, respuestas e interacciones.
+- **Sales Navigator:** lee su bandeja (al revisar la de LinkedIn y mientras trabajas en ella): registra quién te respondió y tu contestación, y completa teléfono y correo (solo campos vacíos) de quien respondió o aceptó, cuando LinkedIn los muestra.
 - Comprueba que el LinkedIn abierto es la cuenta ligada (si no, Nova pausa la cuenta).
 - Se detiene y avisa si LinkedIn muestra un captcha, verificación o restricción, o cierra la sesión.
 - Los topes, el horario y el calentamiento los aplica Nova, no la extensión.

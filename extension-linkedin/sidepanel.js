@@ -46,7 +46,7 @@ const TIPO = { visit: 'Visitar perfil', invite: 'Enviar invitación', message: '
 function faltan(ts) { const m = Math.max(0, Math.round((new Date(ts) - Date.now()) / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; }
 const hh = n => String(n).padStart(2, '0') + ':00';
 function pintarExtra(e) {
-  const r = e.resumen, box = $('extra'); $('h-n').textContent = r ? r.en_cola : 0; if (!r) { box.innerHTML = ''; return; }
+  const r = e.resumen, box = $('extra'); const enCola = r ? r.en_cola : 0; $('nlista').textContent = enCola; $('nlista').hidden = !enCola; if (!r) { box.innerHTML = ''; return; }
   const v = r.ventana || {}, pt = r.por_tipo || {}, prox = r.proximas || [];
   const hora = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const partes = [pt.visit && pt.visit + ' visitas', pt.invite && pt.invite + ' invitaciones', pt.message && pt.message + ' mensajes', pt.inmail && pt.inmail + ' InMail'].filter(Boolean).join(' · ');
@@ -104,8 +104,6 @@ const paso = (ok, t) => `<div class="step${ok ? ' ok' : ''}"><i>${ok ? '✓' : '
 // ── cabecera y atajos (estilo lemlist) ──
 const NOVA_LM = APP + '?tab=lead-manager';
 const abrirU = u => chrome.tabs.create({ url: u });
-$('h-nova').onclick = () => abrirU(APP);
-$('h-cola').onclick = () => mostrarPestana('lista');
 $('e-lista').onclick = () => mostrarPestana('lista');
 $('e-err').onclick = () => mostrarPestana('errores');
 async function bienvenida() {
@@ -310,18 +308,13 @@ function popup(k, items) {
   p.hidden = false;
   p.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; p.hidden = true; items[Number(b.dataset.i)].f(); };
 }
-document.addEventListener('click', ev => { if (!ev.target.closest('#pop, #h-vistas, #h-mas')) $('pop').hidden = true; });
-$('h-vistas').onclick = () => popup('v', [
-  ...(perfilActual.hayPerfil ? [{ t: 'Prospecto', f: () => mostrarPestana('prospecto'), cls: pestana === 'prospecto' ? 'cur' : '' }] : []),
-  { t: 'Estado', f: () => mostrarPestana('estado'), cls: pestana === 'estado' ? 'cur' : '' },
-  { t: 'Lista Outreach', f: () => mostrarPestana('lista'), cls: pestana === 'lista' ? 'cur' : '' },
-  { t: 'Errores', f: () => mostrarPestana('errores'), cls: pestana === 'errores' ? 'cur' : '' }]);
+document.addEventListener('click', ev => { if (!ev.target.closest('#pop, #h-mas')) $('pop').hidden = true; });
 $('h-mas').onclick = () => popup('m', [
+  { t: 'Abrir Nova', f: () => abrirU(APP) },
   { t: '¿Cómo hacerlo?', ico: IC.bulb, f: () => { $('pag-how').hidden = false; } },
   { t: 'Ajustes', ico: IC.gear, f: () => abrirAjustes() },
   { t: 'Cerrar sesión', ico: IC.out, cls: 'danger', f: () => { $('cf').hidden = false; } }]);
 const cerrarPanel = () => window.close();
-$('h-x').onclick = cerrarPanel;
 
 // ── Ajustes (como la página de ajustes de lemlist) ──
 let _ajT = 0;
@@ -555,14 +548,20 @@ function comPintar(forzar) {
     ? '<label for="com-suyo">Su comentario</label><textarea id="com-suyo" class="com-ta" rows="2" placeholder="Texto de su comentario…">' + esc(_com.suyo) + '</textarea>' +
       '<label for="com-txt">La publicación (contexto)</label><textarea id="com-txt" class="com-ta" rows="2" placeholder="Opcional">' + esc(_com.texto) + '</textarea>'
     : '<label for="com-txt">Publicación elegida</label><textarea id="com-txt" class="com-ta" rows="3" placeholder="Texto de la publicación…">' + esc(_com.texto) + '</textarea>';
-  box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + campos +
-    chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels +
+  const ver_ = '<button type="button" class="com-ver" id="com-ver" aria-expanded="' + _ver + '" title="Enfoque, tono, largo y emojis">' + (_ver ? 'Ocultar opciones ▴' : esc(comResumen()) + ' ▾') + '</button>';
+  const conVer = campos.replace(/^<label[^>]*>[^<]*<\/label>/, l => '<div class="com-lb">' + l + ver_ + '</div>');
+  box.innerHTML = '<div class="com-hd"><h3>Comentar o responder</h3>' + (p.actividad ? '<button class="com-a" id="com-leer">Releer</button><button class="com-a" id="com-sel">Usar selección</button>' : '') + '</div>' + seg + ver + conVer +
+    (_ver ? chips('Enfoque', ENFOQUES, 'enfoque') + chips('Tono', TONOS, 'tono') + sels : '') +
     '<button class="pri com-w" id="com-copiar">' + (com ? 'Copiar instrucción para responderle' : 'Copiar instrucción para mi IA') + '</button><div id="com-nota" class="pf-nota ' + _com.nivel + '">' + esc(_com.nota) + '</div>' +
     '<details class="com-opc"' + (_com.resp ? ' open' : '') + '><summary>Guardar el texto exacto (opcional)</summary><textarea id="com-resp" class="com-ta" rows="2" placeholder="Pega aquí la respuesta de tu IA">' + esc(_com.resp) + '</textarea><div id="com-ops">' + comOpsHtml() + '</div></details>';
   const despues = box.querySelector('.com-list'); if (despues) despues.scrollTop = alto;
   box.querySelectorAll('.com-tira').forEach(tiraColocar);
 }
 const _mas = {}, _tiraX = {};
+// Enfoque, tono, largo y emojis van plegados; se recuerda si los dejaste abiertos
+let _ver = false;
+chrome.storage.local.get({ comVer: false }).then(r => { _ver = !!r.comVer; });
+const comResumen = () => [[ENFOQUES, 'enfoque'], [TONOS, 'tono']].map(([l, k]) => (l.find(([v]) => v === (_estilo[k] || '')) || l[0])[1]).join(' · ');
 // Cada fila recuerda hasta dónde la deslizaste y nunca deja la opción elegida fuera de la vista
 function tiraColocar(t) {
   const k = t.dataset.k, on = t.querySelector('.com-e.on');
@@ -664,6 +663,7 @@ $('pro-body').addEventListener('click', async ev => {
   else if (b.id === 'com-leer') { comLimpio({ leido: null }); comPintar(true); comRefrescar(); }
   else if (b.id === 'com-sel') { const r = await msg('publicaciones_leer', { windowId: _ventana }); if (r && r.seleccion) { if (_com.modo === 'com') { _com.suyo = r.seleccion; _com.autorPost = ''; } else _com.texto = r.seleccion; _com.sel = -1; _com.clave = ''; comNota(''); comPintar(true); } else comNota('Primero selecciona el texto con el ratón.', 'warn'); }
   else if (b.id === 'com-copiar') comCopiar();
+  else if (b.id === 'com-ver') { _ver = !_ver; chrome.storage.local.set({ comVer: _ver }); comPintar(true); }
 });
 // Al pulsar una tarjeta, LinkedIn se desplaza hasta esa publicación o comentario
 async function comIr(i) {

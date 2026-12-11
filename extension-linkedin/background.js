@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.16.1';
+const VERSION = '0.17.0';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -146,6 +146,10 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
   }
   if (m.cmd === 'tick') { tick(true).then(() => send({ ok: true })); return true; }
   if (m.cmd === 'config') { cfg().then(send); return true; }
+  if (m.cmd === 'sales_aqui') {   // estás en la bandeja de Sales Navigator: se lee como mucho cada 5 minutos
+    (async () => { const { token, paused } = await get(); const { ultimoSales } = await chrome.storage.local.get({ ultimoSales: 0 }); if (token && !paused && _s.tab && Date.now() - ultimoSales > 5 * 60000) await salesSync(_s.tab.id); })().finally(() => send({ ok: true }));
+    return true;
+  }
   if (m.cmd === 'dormir') { setTimeout(() => send({ ok: true }), Math.min(Math.max(+m.ms || 0, 0), 60000)); return true; }
   if (m.cmd === 'puente') { puente(m.orden, m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_google') { get().then(({ apiBase }) => chrome.tabs.create({ url: apiBase + '/api/auth/google' })).then(() => send({ ok: true })).catch(e => send({ error: String(e && e.message || e) })); return true; }
@@ -377,6 +381,24 @@ function traducir(m) {
   return ({ cola_vacia: 'cola vacía', fuera_de_horario: 'fuera de horario', dia_no_laborable: 'día sin envíos', espera_entre_acciones: 'espera entre acciones', tope_total_dia: 'tope diario', tope_invite_dia: 'tope de invitaciones', tope_invitaciones_semana: 'tope semanal', tope_message_dia: 'tope de mensajes', tope_visit_dia: 'tope de visitas', tope_inmail_dia: 'tope de InMail', tope_notas_mes_cuenta_gratis: 'tope de notas', cuenta_pausada: 'cuenta en pausa', cuenta_restringida: 'cuenta restringida', cuenta_desconectada: 'cuenta desconectada', cuenta_distinta: 'OTRA CUENTA en este Chrome: revisa el token', pausa_hasta: 'pausa activa', pausa_descanso: 'descanso', accion_en_curso: 'acción en curso' })[m] || (m || '');
 }
 
+// Sales Navigator: lee sus conversaciones en la pestaña indicada, las manda a Nova y le trae los datos de contacto que Nova pida
+let salesEnCurso = false;
+async function salesSync(tabId) {
+  if (salesEnCurso) return;
+  salesEnCurso = true;
+  try {
+    await chrome.storage.local.set({ ultimoSales: Date.now() });
+    const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer' });
+    if (!r || !r.hilos) return;   // sin Sales Navigator en esta cuenta, o LinkedIn pide esperar
+    const n = await api('/ext/sales', { li_slug: r.slug, hilos: r.hilos });
+    const pedir = (n.pedir || []).map(p => ({ contact_id: p.contact_id, perfil: p.perfil || r.perfiles[p.miembro] }));
+    if (!pedir.length) return;
+    const f = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_fichas', pedir });
+    if (f && f.contactos && f.contactos.length) await api('/ext/sales', { li_slug: r.slug, contactos: f.contactos });
+  } catch (e) { await logErr('aviso', 'sales', 'No pude leer Sales Navigator: ' + String(e && e.message || e).slice(0, 150)); }
+  finally { salesEnCurso = false; }
+}
+
 // Abre el perfil (en primer plano si es asistido y es una acción real) y le pide al content script que la haga.
 const LIMITE_MS = { visit: 120000, check_connections: 180000, check_inbox: 180000, check_notifications: 180000, invite: 180000, follow: 150000, react: 150000 };
 async function ejecutar(a, modo) {
@@ -448,6 +470,8 @@ async function ejecutarInner(a, modo, est) {
       } finally { if (!asistido) setTimeout(() => chrome.tabs.remove(t2.id).catch(() => {}), 3000); }
     }
     quitarEscucha();
+    // Con la bandeja ya abierta se mira también la de Sales Navigator (si tarda, no frena la lectura)
+    if (a.tipo === 'check_inbox' && r && r.codigo === 'ok') await Promise.race([salesSync(tab.id), sleep(60000)]);
     return r || { codigo: 'fallo', error: 'sin_content_script', detalle: 'La página no respondió' };
   } finally {
     if (!asistido) setTimeout(() => cerrarAccion(tab.id, winId), 3000);

@@ -1,0 +1,160 @@
+// Conversaciones de Sales Navigator que lee FLOW: la respuesta de la persona, lo que le contestas tú
+// y, de quien respondió o aceptó, el teléfono y el correo que LinkedIn muestra.
+// Cada hilo llega como { miembro, nombre, ultimo: { mio, texto, fecha, tipo }, suyo: { texto, fecha, tipo } | null }
+// («suyo» = su último mensaje cuando el último de la conversación es tuyo).
+
+const { clasificaMensajeLi } = require('./metricas');
+
+// Con estos estados ya decidiste tú: se anota lo que pasó, pero no se cambia el estado
+const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
+const DIAS_MAX = 45;          // conversaciones más antiguas no se registran
+const PEDIR_MAX = 5;          // fichas de contacto que se piden por lectura (poco a poco)
+const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx|zoho|yandex)\.[a-z.]{2,}$/i;
+const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const sinTel = k => !String(k.telefono || '').trim() && !String(k.movil || '').trim();
+const sinCorreo = k => !String(k.email || '').trim() && !String(k.email_personal || '').trim();
+const perfilDeUrl = url => {
+  const m = String(url || '').match(/\/sales\/(?:lead|people)\/([A-Za-z0-9_-]+),([A-Z_]+),([A-Za-z0-9_-]+)/);
+  return m ? { id: m[1], tipo: m[2], token: m[3] } : null;
+};
+
+module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre }) {
+  const actividad = (uid, cid, tipo, nota, fecha) => pool.query(
+    `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado)
+     VALUES ($1,$2,(SELECT outbound_client_id FROM lm_contacts WHERE id=$2),$3,'linkedin',$4,$5,'hecha')`,
+    [uid, cid, tipo, nota, new Date(fecha).toISOString()]);
+
+  // A qué contacto de Nova corresponde cada hilo: por el número de miembro de LinkedIn; si no, por nombre y solo si no hay duda
+  async function emparejar(a, hilos) {
+    const { rows } = await pool.query(
+      `SELECT id, nombre, apellido, li_member_id FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)`,
+      [a.user_id, a.outbound_client_id || null]);
+    const porMiembro = new Map(), porNombre = new Map();
+    for (const r of rows) {
+      if (r.li_member_id) porMiembro.set(String(r.li_member_id), r.id);
+      const n = normNombre([r.nombre, r.apellido].join(' '));
+      if (n.includes(' ')) porNombre.set(n, (porNombre.get(n) || []).concat(r.id));
+    }
+    const trabajados = new Set((await contactosDeCuenta(a)).map(k => k.id));
+    const pares = [];
+    for (const h of hilos) {
+      let id = porMiembro.get(String(h.miembro));
+      if (!id) {
+        let ids = porNombre.get(normNombre(h.nombre)) || [];
+        if (ids.length > 1) ids = ids.filter(x => trabajados.has(x));
+        if (ids.length === 1) id = ids[0];
+      }
+      if (id) pares.push({ h, id });
+    }
+    if (!pares.length) return [];
+    const { rows: fichas } = await pool.query(
+      `SELECT id, disposition, telefono, movil, email, email_personal, li_aceptado_at FROM lm_contacts WHERE id = ANY($1::int[])`, [pares.map(p => p.id)]);
+    const porId = new Map(fichas.map(f => [f.id, f]));
+    return pares.map(p => ({ h: p.h, k: porId.get(p.id) })).filter(p => p.k);
+  }
+
+  // La bandeja clásica solo da el extracto: se registra si había una respuesta suya de LinkedIn esperando
+  async function contestadaClasica(a, k, extracto) {
+    const { rows: [t] } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente' AND nota ILIKE '%linkedin%' LIMIT 1`, [a.user_id, k.id]);
+    if (!t) return;
+    const mia = extracto.replace(/\s+/g, ' ').replace(/^(tú|tu|you)\s*:\s*/i, '').trim().slice(0, 200);
+    if (!(await eventoNuevo(a, 'contestado', 'c:' + k.id, mia, 3650))) return;
+    await actividad(a.user_id, k.id, 'linkedin_msg', 'Le respondiste por LinkedIn' + (mia ? ': «' + mia + '»' : ''), Date.now());
+    await cerrarRevision(a.user_id, k.id, Date.now());
+  }
+
+  async function procesarHilos(a, lista, { pedirFichas = false } = {}) {
+    const out = { respuestas: 0, contestadas: 0, pedir: [] };
+    const hilos = (Array.isArray(lista) ? lista : []).slice(0, 40).filter(h => h && h.miembro && h.nombre && h.ultimo);
+    const reciente = f => Number(f) > Date.now() - DIAS_MAX * 864e5 && Number(f) <= Date.now() + 864e5;
+    const pares = hilos.length ? await emparejar(a, hilos) : [];
+    for (const { h, k } of pares) {
+      const clave = 'li:' + h.miembro;
+      const suyo = h.ultimo.mio ? h.suyo : h.ultimo;
+      const texto = String((suyo && suyo.texto) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!suyo || !texto || suyo.tipo === 'INVITATION' || !reciente(suyo.fecha)) continue;
+      const clase = clasificaMensajeLi(texto);
+      if (clase === 'aceptacion' || clase === 'interaccion') continue;
+      if (await eventoNuevo(a, 'respuesta', clave, 'f:' + suyo.fecha, 3650)) {
+        out.respuestas++;
+        const nota = 'Respondió por LinkedIn (Sales Navigator): «' + texto.slice(0, 200) + '»';
+        const { rows: [ya] } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo IN ('respuesta','conversacion') AND position($3 in nota) > 0 LIMIT 1`, [a.user_id, k.id, texto.slice(0, 40)]);
+        if (ya) out.respuestas--;
+        else if (GESTIONADO.has(k.disposition || '')) {
+          // si ya contaba como respondido, el mensaje nuevo es conversación: no suma otra respuesta en los informes
+          const { rows: [antes] } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo IN ('respuesta','reunion') LIMIT 1`, [a.user_id, k.id]);
+          await actividad(a.user_id, k.id, antes ? 'conversacion' : 'respuesta', nota, suyo.fecha);
+        }
+        else { await aplicar(a.user_id, k.id, { disposition: 'respondio', canal: 'linkedin', nota, fecha_real: new Date(Number(suyo.fecha)).toISOString() }); k.disposition = 'respondio'; }
+      }
+      // Tu contestación: queda en la ficha y la tarea «Revisar respuesta» se da por hecha
+      if (h.ultimo.mio && Number(h.ultimo.fecha) > Number(suyo.fecha) && await eventoNuevo(a, 'contestado', clave, 'f:' + h.ultimo.fecha, 3650)) {
+        out.contestadas++;
+        const mia = String(h.ultimo.texto || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        await actividad(a.user_id, k.id, 'linkedin_msg', 'Le respondiste por LinkedIn (Sales Navigator)' + (mia ? ': «' + mia + '»' : ''), h.ultimo.fecha);
+        await cerrarRevision(a.user_id, k.id, h.ultimo.fecha);
+      }
+    }
+    if (pedirFichas) out.pedir = await fichasPorPedir(a, pares);
+    return out;
+  }
+
+  // Solo las tareas de revisión que vienen de LinkedIn, o anteriores a tu mensaje (una respuesta por email posterior sigue pendiente)
+  const cerrarRevision = (uid, cid, fecha) => pool.query(
+    `UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente' AND (nota ILIKE '%linkedin%' OR fecha <= $3)`,
+    [uid, cid, new Date(fecha).toISOString()]);
+
+  async function fichasPorPedir(a, pares) {
+    const pedir = [];
+    const anotar = async (id, extra) => {
+      if (pedir.length < PEDIR_MAX && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', 14)) pedir.push({ contact_id: id, ...extra });
+    };
+    // 1) quien tiene conversación y respondió o ya es conexión
+    for (const { h, k } of pares) {
+      const interesa = !h.ultimo.mio || h.suyo || k.li_aceptado_at;
+      if (interesa && (sinTel(k) || sinCorreo(k))) await anotar(k.id, { miembro: h.miembro });
+    }
+    // 2) quien aceptó hace poco y tiene guardada su dirección de Sales Navigator
+    const { rows } = await pool.query(
+      `SELECT id, linkedin_sales_nav FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)
+          AND li_aceptado_at > NOW() - INTERVAL '30 days' AND linkedin_sales_nav LIKE '%/sales/%'
+          AND ((telefono='' AND movil='') OR (email='' AND email_personal='')) ORDER BY li_aceptado_at DESC LIMIT 40`,
+      [a.user_id, a.outbound_client_id || null]);
+    for (const r of rows) {
+      const perfil = perfilDeUrl(r.linkedin_sales_nav);
+      if (perfil && !pedir.some(p => p.contact_id === r.id)) await anotar(r.id, { perfil });
+    }
+    return pedir;
+  }
+
+  // Solo rellena lo que está vacío, y solo en fichas que Nova pidió
+  async function guardarContactos(a, items) {
+    let guardados = 0;
+    for (const it of (Array.isArray(items) ? items : []).slice(0, PEDIR_MAX)) {
+      const cid = parseInt(it && it.contact_id, 10);
+      if (!cid) continue;
+      const { rows: [pedida] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND slug=$2 LIMIT 1`, [a.id, 'c:' + cid]);
+      if (!pedida) continue;
+      const { rows: [k] } = await pool.query(`SELECT id, telefono, movil, email, email_personal FROM lm_contacts WHERE id=$1 AND user_id=$2`, [cid, a.user_id]);
+      if (!k) continue;
+      const tel = [].concat(it.telefonos || []).map(t => String(t || '').trim().slice(0, 40)).find(t => t.replace(/\D/g, '').length >= 6);
+      const correos = [].concat(it.emails || []).map(e => String(e || '').trim().toLowerCase()).filter(e => CORREO_VALIDO.test(e));
+      const sets = [], vals = [cid, a.user_id], puesto = [];
+      const poner = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
+      if (tel && sinTel(k)) { poner('telefono', tel); puesto.push('teléfono ' + tel); }
+      const deTrabajo = correos.find(e => !CORREO_PERSONAL.test(e)), personal = correos.find(e => CORREO_PERSONAL.test(e));
+      const correoNuevo = deTrabajo && !String(k.email || '').trim();
+      if (correoNuevo) { poner('email', deTrabajo); sets.push('email_status=NULL', 'email_score=NULL'); puesto.push('email ' + deTrabajo); }
+      if (personal && !String(k.email_personal || '').trim()) { poner('email_personal', personal); puesto.push('email personal ' + personal); }
+      if (!sets.length) continue;
+      await pool.query(`UPDATE lm_contacts SET ${sets.join(', ')}, updated_at=NOW() WHERE id=$1 AND user_id=$2`, vals);
+      await actividad(a.user_id, cid, 'nota', 'Datos de contacto tomados de LinkedIn: ' + puesto.join(', '), Date.now());
+      if (correoNuevo) { try { require('./lmVerifyService').queueVerify(pool, a.user_id, [cid]); } catch (_) {} }
+      guardados++;
+    }
+    return { guardados };
+  }
+
+  return { procesarHilos, guardarContactos, contestadaClasica };
+};
