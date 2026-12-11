@@ -22016,6 +22016,7 @@ body.ibx-lb-open{overflow:hidden}
 .tk > .ll__bar, .tk > .tk__f, .tk > [class*="filt"] { margin-left: 24px; margin-right: 24px; flex: none; }
 .tk .tk__tbl { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0; }
 .tk .ll__foot { flex: none; padding: 10px 24px; border-top: 1px solid var(--border, #EAE7E2); background: var(--bg, #FAF8F5); }
+.tk .ll__foot .lm-ap-wait { margin: 0 0 0 auto; }
 /* Contactos y Empresas */
 #lm2-body:has(> #lm-vw-wrap) > #lm-vw-wrap, #lm2-body:has(> #lm-vw-wrap) > #lm-ct-qf-wrap, #lm2-body:has(> #lm-vw-wrap) > #lm-co-qf-wrap { flex: none; padding-left: 24px; padding-right: 24px; }
 #lm2-body:has(> #lm-vw-wrap) > .lm-bulk-bar, #lm2-body:has(> #lm-vw-wrap) > #lm-ct-bulk { flex: none; }

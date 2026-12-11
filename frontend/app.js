@@ -33657,7 +33657,7 @@ ${rhead}${foot}
         ${nAp ? `<button class="ll-btn tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>` : ''}
         <button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button></div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${_tkVacio(rows)}</td></tr>`}</tbody></table></div>
-      <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span></div></div>`;
+      <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span>${_apEspera(_apEsperaN())}</div></div>`;
   }
   // Lista vacía: si hoy no toca nada, decir cuándo vuelven a haber tareas de secuencia.
   function _tkVacio(rows) {
