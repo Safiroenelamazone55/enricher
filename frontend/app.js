@@ -45034,7 +45034,9 @@ ${rhead}${foot}
   function cpMenu(ev, id) {
     const c = _contacts.find(x => x.id === id); if (!c) return;
     const I = d => _llI(d, 15);
-    _llPop(ev, `${_llMI(I('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'), 'Enriquecer datos (buscar email)', `LeadManagerModule.llFindEmail(${id})`)}
+    _llPop(ev, `<button class="sed-pop__i" onclick="LeadManagerModule.cpStatusMenu(event,${id})">${_llI(I('<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><path d="M7 7h.01"/>'), 15)}<span>Cambiar estado ›</span></button>
+      <div class="sed-pop__sep"></div>
+      ${_llMI(I('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'), 'Enriquecer datos (buscar email)', `LeadManagerModule.llFindEmail(${id})`)}
       ${_llMI(I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'), 'Copiar datos del contacto', `LeadManagerModule.ldCopy(${id})`)}
       ${_llMI(I('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'), 'Descargar ficha en PDF (ES)', `LeadManagerModule.ldPdf(${id},'es')`)}
       ${_llMI(I('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'), 'Download PDF (EN)', `LeadManagerModule.ldPdf(${id},'en')`)}
@@ -45048,6 +45050,18 @@ ${rhead}${foot}
       ${_llMI(I('<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>'), 'Darse de baja (no contactar)', `if(confirm('¿Marcar a este contacto como NO CONTACTAR? Se pausan sus secuencias.'))LeadManagerModule.ibResolveDisp(${id},'no_contactar')`)}
       <div class="sed-pop__sep"></div>
       ${_llMI(I('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'), 'Eliminar contacto', `LeadManagerModule.cpDelete(${id})`)}`, 270, 'left');
+  }
+  // «Cambiar estado» desde el menú «⋮» de la ficha: el mismo resultado que se marca en Leads y en la bandeja.
+  function cpStatusMenu(ev, id) {
+    ev.stopPropagation();
+    const c = _contacts.find(x => x.id === id); if (!c) return;
+    const pop = document.getElementById('sed-pop'), r = (pop || ev.currentTarget).getBoundingClientRect();
+    const ancla = { stopPropagation() {}, currentTarget: { getBoundingClientRect: () => ({ left: r.left, right: r.right, bottom: r.top - 6 }) } };
+    const punto = col => `<i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:8px"></i>`;
+    const html = _DISP_GRUPOS.map(([g, titulo]) => `<div class="sed-pop__g">${titulo}</div>` + _DISPOS.filter(d => d[4] === g)
+      .map(([k, l]) => _llMI('', punto(_DISP_VIVO[k]) + l + (c.disposition === k ? ' ✓' : ''), `LeadManagerModule.ibResolveDisp(${id},'${k}')`)).join('')).join('')
+      + (c.disposition ? `<div class="sed-pop__sep"></div>${_llMI('', 'Quitar estado', `LeadManagerModule.ibResolveDisp(${id},'')`)}` : '');
+    _llPop(ancla, html, 230, 'right');
   }
   let _cpActType = '', _cpActFrom = '', _cpActTo = '';
   function cpActRange(k, v) { if (k === 'from') _cpActFrom = v; else _cpActTo = v; const el = document.getElementById('cp-tabwrap'); if (el) el.innerHTML = _cpTabContent(_contacts.find(x => x.id === _contactView)); }
@@ -48197,7 +48211,7 @@ ${rhead}${foot}
     mbOpen, mbClose, mbSave, mbTest, mbDelete, mbProv, mbOAuthStart, mbManageOpen, mbManageClose,
     wamOpen, wamClose, wamDesconectar,
     mbAdminConsentOpen, mbAdminConsentLang, mbAdminConsentSend, mbAdminConsentQuick,
-    mbSignatureOpen, mbSignaturePreview, mbSignatureClear, mbSignatureInsertLink, mbSignatureImg, mbSignatureSave,
+    cpStatusMenu, mbSignatureOpen, mbSignaturePreview, mbSignatureClear, mbSignatureInsertLink, mbSignatureImg, mbSignatureSave,
     mbAdminConsentSync, mbAdminConsentToggleHtml,
     mbAdminConsentSetSigner, mbAdminConsentAddChip, mbAdminConsentRmChip, mbAdminConsentInputKey, mbAdminConsentClearRecipients,
     ibContactMenu, ibFilRow, ibFilMenu, ibFilSearch, ibFilPick, ibFilEdit, ibFilOp, ibFilVal, ibFilTick, ibFilCancel, ibFilApply, ibFilDel, ibCopy, ibSeqPick, ibSeqAdd, ibOpen, ibTab, ibEnvFilter, ibCli, ibDisp, ibViewMenu, ibCliMenu, ibMoreMenu, ibToggleSearch, ibSearch, ibSideTab, ibQuick, _ibSetDisp, ibAbrirFiltros, ibSend, ibSaveNote, ibForward, ibFwdScope, ibFwdOpen, ibSetMode, ibMsgNav, ibSchedToggle, ibSchedPick, ibCancelSched, ibResolveDisp, taskAfterResolve, refShowForm, ldReferExisting, cpMoreMenu, ibOpenResolveMenu, ibHistory, ibShowLeadActions, ibCopyConversation, _ibFwdSearch, _ibFwdPick,
