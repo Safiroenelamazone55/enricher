@@ -722,7 +722,7 @@
       if (!p) continue;
       await sleep(rnd(2000, 4500));
       const r = await pedirLi('/sales-api/salesApiProfiles/(profileId:' + encodeURIComponent(p.id) + ',authType:' + encodeURIComponent(p.tipo) + ',authToken:' + encodeURIComponent(p.token) + ')?decoration=%28entityUrn%2CcontactInfo%29');
-      if (r.status === 429) break;
+      if (r.status !== 200) break;   // ante cualquier rechazo se deja de pedir
       const c = r.d && r.d.contactInfo;
       if (!c) continue;
       const telefonos = (c.phoneNumbers || []).map(t => t && t.number).filter(Boolean);

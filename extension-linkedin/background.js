@@ -5,7 +5,7 @@
 //    avisa a Nova (que pausa la cuenta) y se pausa a sí misma.
 //  · Recibe de Nova la configuración (textos, selectores, patrones de bloqueo): si LinkedIn cambia su página, se corrige en el servidor.
 // Nunca envía la cookie de LinkedIn: solo comprueba que existe para saber si la sesión está iniciada.
-const VERSION = '0.17.1';
+const VERSION = '0.17.2';
 const DEFAULTS = { apiBase: 'https://api.novacentrax.com', token: '', paused: true };
 const CONFIG_DEFECTO = {
   v: 0,
@@ -388,6 +388,9 @@ async function salesSync(tabId) {
   salesEnCurso = true;
   try {
     await chrome.storage.local.set({ ultimoSales: Date.now() });
+    const { identidad } = await get();
+    const permiso = await api('/ext/sales', { li_slug: identidad && identidad.slug, preguntar: true });
+    if (!permiso.ok) return;   // cuenta en pausa o restringida en Nova: no se toca LinkedIn
     const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer' });
     if (!r || !r.hilos) return;   // sin Sales Navigator en esta cuenta, o LinkedIn pide esperar
     const n = await api('/ext/sales', { li_slug: r.slug, hilos: r.hilos });

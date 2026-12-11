@@ -1389,6 +1389,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     const a = req.liAcc, b = req.body || {};
     // Solo la cuenta ligada: con otro LinkedIn abierto en este Chrome no se registra nada
     if (!a.li_slug || String(b.li_slug || '').toLowerCase() !== a.li_slug) return res.json({ ok: false, motivo: 'cuenta_distinta' });
+    // Cuenta en pausa o restringida: no se le pide nada a LinkedIn
+    if (a.estado !== 'activa') return res.json({ ok: false, motivo: 'cuenta_' + a.estado });
     if (salesOcupada.has(a.id)) return res.json({ ok: false, motivo: 'ocupada' });
     salesOcupada.add(a.id);
     try {
@@ -1396,8 +1398,11 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         const { rows: [no] } = await pool.query(`SELECT 1 FROM campaigns WHERE outbound_client_id=$1 AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`, [a.outbound_client_id]);
         if (no) return res.json({ ok: false, motivo: 'sin_deteccion' });
       }
+      if (b.preguntar) return res.json({ ok: true });
       if (Array.isArray(b.contactos)) return res.json({ ok: true, ...(await sales.guardarContactos(a, b.contactos)) });
-      res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: true })) });
+      // Tras un captcha o un cierre de sesión, una semana sin pedir fichas de contacto
+      const { rows: [aviso] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle ~ '^[a-z_]+: https?:' AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id]);
+      res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: !aviso })) });
     } catch (e) { console.error('[li] sales', e.message); res.status(500).json({ error: 'Error' }); }
     finally { salesOcupada.delete(a.id); }
   });
