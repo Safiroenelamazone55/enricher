@@ -8491,6 +8491,7 @@ app.put('/api/lm/approvals/:id', requireAuth, async (req, res) => {
     const asunto = String(b.asunto ?? m.asunto).trim() || m.asunto;
     const cuerpo = String(b.cuerpo ?? m.cuerpo);
     const estado = action === 'approve' ? 'approved' : 'awaiting';
+    if (action === 'approve' && (await require('./services/sendEngine').sinEmailPrevio(pool, [m.id])).size) return res.status(400).json({ error: 'Es un seguimiento y a esta persona todavía no le ha salido el email anterior: primero tiene que enviarse ese.' });
     if (action === 'approve' && require('./services/sendEngine').blankBody(cuerpo)) return res.status(400).json({ error: 'El mensaje está vacío: escribe el texto antes de aprobar (o escribe el mensaje del paso en la secuencia).' });
     if (action === 'approve') {   // quien ya respondió o salió de la secuencia no puede recibir este mensaje
       const rsp = (await pool.query(`SELECT 1 FROM lm_messages m JOIN lm_contacts k ON k.id=m.contact_id WHERE m.id=$1 AND ${_RESPONDED_M}`, [m.id])).rowCount;
@@ -12445,7 +12446,10 @@ app.get('/api/sequences', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(`
       SELECT s.*, s.starts_on::text AS starts_on,
-             CASE WHEN s.estado='activa' THEN (SELECT COUNT(*)::int FROM lm_messages m WHERE m.sequence_id = s.id AND m.estado='awaiting') ELSE 0 END AS awaiting,
+             CASE WHEN s.estado='activa' THEN (SELECT COUNT(*)::int FROM lm_messages m WHERE m.sequence_id = s.id AND m.estado='awaiting'
+                -- un seguimiento no cuenta mientras no haya salido el email anterior (no se muestra en «Por aprobar»)
+                AND NOT EXISTS (SELECT 1 FROM sequence_steps st WHERE st.id = m.step_id AND st.reply_to_prev AND NOT EXISTS (
+                      SELECT 1 FROM lm_messages p WHERE p.contact_id = m.contact_id AND p.sequence_id = m.sequence_id AND p.id <> m.id AND p.estado IN ('sent','replied','bounced')))) ELSE 0 END AS awaiting,
              -- Contactos sin email que bloquean el paso de Email — antes solo contaba a
              -- los que el motor YA había pausado (paused_reason='sin_email'), y se quedaba
              -- corto frente a la lista real de "Sin email" (que también incluye a los que

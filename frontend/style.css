@@ -20483,6 +20483,7 @@ button.lm-q-chip { font: inherit; font-size:12px; cursor: pointer; } button.lm-q
 .cp-taskbar__clock.is-mid { background: rgba(217, 142, 4, .09); border: 1px solid rgba(217, 142, 4, .32); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #7A4A00; }
 .cp-taskbar__clock.is-mid b { color: #7A4A00 !important; }
 .cp-taskbar__clock.is-mid .ni { color: #9A5B00; }
+.lm-ap-wait { margin: 6px 0 10px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
 .cp-taskbar__clock.is-off { background: rgba(217, 75, 75, .09); border: 1px solid rgba(217, 75, 75, .30); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #B42318; }
 .cp-taskbar__clock.is-off b { color: #B42318 !important; }
 .cp-taskbar__clock.is-off .ni { color: #B42318; }

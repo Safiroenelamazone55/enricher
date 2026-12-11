@@ -29388,7 +29388,7 @@ ${rhead}${foot}
       if (_seqApprovals === null || _seqPendingNoEmail === null) return `<div class="cp-empty2" style="padding:22px">Cargando borradores…</div>`;
       const noEmailHtml = ''; // los contactos sin email viven ahora en la pestaña Bloqueos
       if (!_seqApprovals.length) {
-        return `${noEmailHtml}<div class="cp-empty2" style="padding:22px">No hay emails esperando aprobación.<br><span style="color:var(--muted);font-size:12px">En modo pre-aprobado, el motor redacta cada email cuando toca su paso y lo deja aquí para tu OK. Revísalo, edítalo si quieres y apruébalo — sale solo respetando el intervalo.</span></div>`;
+        return `${noEmailHtml}${_apEspera(_seqEsperan)}<div class="cp-empty2" style="padding:22px">No hay emails esperando aprobación.<br><span style="color:var(--muted);font-size:12px">En modo pre-aprobado, el motor redacta cada email cuando toca su paso y lo deja aquí para tu OK. Revísalo, edítalo si quieres y apruébalo — sale solo respetando el intervalo.</span></div>`;
       }
       // Bloque: una tarjeta a la vez (antes: lista con scroll infinito de tarjetas completas).
       // "Anterior/Siguiente" avanza sin recargar toda la lista ni perder de vista el mensaje.
@@ -30715,9 +30715,9 @@ ${rhead}${foot}
     return (sinCab ? '' : '<div class="lm-fix-hd">' + _head + (listOverride ? '' : '<button type="button" class="lm-fix-kb" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.fixHeadMenu(event)"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>') + '</div><div class="lm-fix-sub">Contactos a los que no se les puede escribir por email. Escribe el correo que falta y guarda: su secuencia se reanuda sola.</div>') + '<div class="seq-tasks lm-fix-tbl"><div class="lm-fx lm-fx-hd"><span></span><span>Contacto</span><span>Problema</span><span>LinkedIn · S.Nav · Web · Tel · IA · Buscar</span><span>Email profesional</span><span>Email personal</span><span></span><span></span><span></span></div>' + rows + ((list.length > shown.length) ? '<button class="lm-fix-more" onclick="LeadManagerModule.fixShowAll()">Ver las ' + (list.length - shown.length) + ' restantes</button>' : '') + '</div>';
   }
   function _apSectionHtml() {
-    const apl = _apF(); if (!apl.length) return '';
+    const apl = _apF(); if (!apl.length) return _tkSpecialPass('__approve') ? _apEspera(_apEsperaN()) : '';
     return `<div class="lm-tsec-h" style="color:#A96D0C"><span class="lm-tsec-h__dot" style="background:#A96D0C"></span>Emails por aprobar<span class="lm-tsec-h__n">${apl.length}</span><button type="button" class="lm-ap-all" id="lm-ap-all" onclick="LeadManagerModule.taskApproveAll()" title="Aprueba todos los emails que ves en esta lista (respeta los filtros)">✓ Aprobar todo (${apl.length})</button></div>
-      <div class="seq-tasks">${apl.map(_apRowHtml).join('')}</div>`;
+      <div class="seq-tasks">${apl.map(_apRowHtml).join('')}</div>${_apEspera(_apEsperaN())}`;
   }
   // Aprobar todos los emails de la lista (los que se ven con el filtro actual). Piden confirmación: al aprobarlos, salen en su fecha desde el buzón del cliente.
   let _apAllBusy = false, _apAllPend = null;
@@ -30779,7 +30779,7 @@ ${rhead}${foot}
   // "Aprobar" pasa al siguiente contacto de la cola y "Siguiente/Anterior" recorre los emails por aprobar.
   async function seqGoApprove(id, mid) {
     _activeSeq = id; _cpReturnTo = null;
-    try { const r = await apiFetch(`${API}/lm/sequences/${id}/approvals`); _seqApprovals = (r && r.ok) ? await r.json() : []; } catch { _seqApprovals = []; }
+    try { const r = await apiFetch(`${API}/lm/sequences/${id}/approvals`); _seqApprovals = (r && r.ok) ? _quitaEspera(await r.json()) : []; } catch { _seqApprovals = []; }
     const pend = _seqApprovals.filter(a => a.estado === 'awaiting');
     if (!pend.length) { showBanner('No hay emails por aprobar en esta secuencia', 'info'); return; }
     _seqAppIdx = Math.max(0, pend.findIndex(a => a.id === mid));
@@ -30792,7 +30792,7 @@ ${rhead}${foot}
     const it = _apQ && _apQ[_apQi]; if (!it) return;
     if (_activeSeq !== it.sequence_id || !(_seqApprovals || []).some(x => x.id === it.id)) {
       _activeSeq = it.sequence_id;
-      try { const r = await apiFetch(`${API}/lm/sequences/${it.sequence_id}/approvals`); _seqApprovals = (r && r.ok) ? await r.json() : []; } catch { _seqApprovals = []; }
+      try { const r = await apiFetch(`${API}/lm/sequences/${it.sequence_id}/approvals`); _seqApprovals = (r && r.ok) ? _quitaEspera(await r.json()) : []; } catch { _seqApprovals = []; }
     }
     if (!(_seqApprovals || []).some(x => x.id === it.id && x.estado === 'awaiting')) {   // ya no está pendiente (lo aprobaron en otro sitio): se salta
       _apQ.splice(_apQi, 1);
@@ -31041,7 +31041,7 @@ ${rhead}${foot}
     const _sq = (_sequences || []).find(x => x.id === seqId); if (_sq && _sq.estado !== 'activa') return '';
     if (!Array.isArray(_seqApprovals)) return '<div class="lm-tsec-h" style="color:#A96D0C"><span class="lm-tsec-h__dot" style="background:#A96D0C"></span>Emails por aprobar<span class="lm-tsec-h__n">…</span></div><div class="seq-tasks"><div class="cp-empty2" style="padding:12px">Cargando aprobaciones…</div></div>';   // aún no cargó: se avisa, no se omite la sección
     const list = _seqApprovals.filter(a => a.estado === 'awaiting');
-    if (!list.length) return '';
+    if (!list.length) return _apEspera(_seqEsperan);
     const rows = list.map(a => {
       const nm = [a.nombre, a.apellido].filter(Boolean).join(' ') || a.to_email;
       return `<div class="ap-row">
@@ -31060,11 +31060,13 @@ ${rhead}${foot}
 
   // ── Aprobaciones (modo pre-aprobado): borradores del motor esperando OK ──
   let _seqApprovals = null;
+  let _seqEsperan = 0;   // seguimientos ocultos de la secuencia abierta (aún no les salió el email anterior)
+  const _quitaEspera = d => { if (!Array.isArray(d)) return []; _seqEsperan = d.filter(_enEspera).length; return d.filter(a => !_enEspera(a)); };
   let _seqAppIdx = 0; // Bloque: índice del email por aprobar mostrado (una tarjeta a la vez, no lista con scroll)
   async function _seqLoadApprovals(id) {
     // Si la consulta falla (red, límite de peticiones, sesión), se CONSERVA la lista que ya había: antes se vaciaba y las aprobaciones «desaparecían» hasta la siguiente carga.
     let _prevApr = _seqApprovals;
-    try { const r = await apiFetch(`${API}/lm/sequences/${id}/approvals`); if (r && r.ok) { const d = await r.json(); _seqApprovals = Array.isArray(d) ? d : (_prevApr || []); } else _seqApprovals = Array.isArray(_prevApr) ? _prevApr : (r && r.ok === false ? null : []); }
+    try { const r = await apiFetch(`${API}/lm/sequences/${id}/approvals`); if (r && r.ok) { const d = await r.json(); _seqApprovals = Array.isArray(d) ? _quitaEspera(d) : (_prevApr || []); } else _seqApprovals = Array.isArray(_prevApr) ? _prevApr : (r && r.ok === false ? null : []); }
     catch { _seqApprovals = Array.isArray(_prevApr) ? _prevApr : null; }
     const _sigA = a => Array.isArray(a) ? a.map(x => x.id + ':' + x.estado).join(',') : '';
     const _chg = _sigA(_prevApr) !== _sigA(_seqApprovals);
@@ -33422,7 +33424,11 @@ ${rhead}${foot}
     return !_taskFAccs.size || _taskFAccs.has(key);
   }
   function _apCliOk(a) { return !_gcli || (_sequences || []).some(x => x.id === a.sequence_id); }   // filtro global de cliente
-  function _apAll() { return Array.isArray(_apList) ? _apList.filter(_apCliOk) : []; }   // borradores por aprobar del cliente elegido en el filtro global (todos si no hay)
+  // Un seguimiento cuyo email anterior no ha salido no se muestra: primero va el primero. Solo se avisa cuántos esperan.
+  const _enEspera = a => !!a.sin_previo && (!a.estado || a.estado === 'awaiting');
+  const _apEspera = n => n ? `<div class="lm-ap-wait">${n === 1 ? '1 seguimiento no se muestra' : n + ' seguimientos no se muestran'}: a ${n === 1 ? 'esa persona' : 'esas personas'} todavía no le${n === 1 ? '' : 's'} ha salido el email anterior.</div>` : '';
+  function _apAll() { return Array.isArray(_apList) ? _apList.filter(a => _apCliOk(a) && !_enEspera(a)) : []; }   // borradores por aprobar del cliente elegido en el filtro global (todos si no hay)
+  const _apEsperaN = () => Array.isArray(_apList) ? _apList.filter(a => _apCliOk(a) && _enEspera(a) && _tkSeqPass(a.sequence_id)).length : 0;
   function _apF() { return _apAll().filter(a => _tkSeqPass(a.sequence_id) && _tkSpecialPass('__approve')); }
   function _fixF() { return _fixList().filter(x => (x.seqs || []).some(sq => _tkSeqPass(sq.id)) && _tkSpecialPass('__fix')); }
   function _taskFilterPass(t) { return _tkSeqPass(t.sq.id) && _tkCanalPass(t.st && t.st.canal, t.st && t.st.accion); }
@@ -33480,7 +33486,7 @@ ${rhead}${foot}
       if (!pend && due < new Date(Date.now() - 45 * 864e5)) return;
       out.push({ kind: 'act', key, tipo: rev ? 'revisar' : (a.canal === 'llamada' || a.canal === 'call' || a.tipo === 'llamada' ? 'call' : ['email', 'linkedin', 'whatsapp', 'sms'].includes(a.canal) ? a.canal : 'task'), titulo: (a.nota || String(a.tipo || 'tarea').replace(/_/g, ' ')).slice(0, 120), due, hora: '', c, cid: a.contact_id, act: a, origen: '', campId: '', prio: _tkPrio(a.nota), resp: a.tipo === 'revisar_respuesta', estado: pend ? estOf(due) : 'hecho', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
     });
-    if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'aprobar', titulo: 'Aprobar email: ' + (a.sin_previo ? '⚠ falta el email anterior · ' : '') + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
+    if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && !_enEspera(a) && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'aprobar', titulo: 'Aprobar email: ' + (a.sin_previo ? '⚠ falta el email anterior · ' : '') + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
     return out.sort((x, y) => x.due - y.due);
   }
   // ── Definición de los campos filtrables (los de Lemlist primero; después los propios de Nova) ──
