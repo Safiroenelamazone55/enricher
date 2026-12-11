@@ -32439,18 +32439,27 @@ ${rhead}${foot}
   function _prospectHour(tz) {
     try { return parseInt(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date()), 10); } catch { return null; }
   }
-  // «En horario» = dentro de una de las dos franjas recomendadas que se muestran en la misma fila
-  const _enFranja = tz => { const h = _prospectHour(tz); return h == null ? null : _windowsForTz(tz).some(w => (h % 24) >= w[0] && (h % 24) < w[1]); };
+  // Tres estados en la hora del prospecto: 'ok' dentro de una de las dos franjas recomendadas · 'laboral' en su horario de
+  // trabajo (8:00–18:00 en día hábil) pero fuera de ellas · 'off' de noche o en fin de semana (solo esto va en rojo)
+  const _estadoHora = tz => {
+    const h0 = _prospectHour(tz); if (h0 == null) return null;
+    const h = h0 % 24;
+    let dia = ''; try { dia = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(new Date()); } catch { /* zona rara: se trata como día hábil */ }
+    if ((_SEND_TZ_COUNTRY[tz] === 'SA' ? ['Fri', 'Sat'] : ['Sat', 'Sun']).includes(dia)) return 'finde';
+    if (_windowsForTz(tz).some(w => h >= w[0] && h < w[1])) return 'ok';
+    return h >= 8 && h < 18 ? 'laboral' : 'off';
+  };
   function _prospectClockInner(tz, propia) {
-    const ok = _enFranja(tz);
+    const est = _estadoHora(tz);
     const dot = c => `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${c};margin:0 4px 1px 0;vertical-align:middle"></span>`;
-    const tag = ok == null ? '' : ok
-      ? `<span style="color:#15803D;font-weight:500">${dot('#15803D')}en horario recomendado</span>`
-      : `<span style="color:#B42318;font-weight:500">${dot('#D94B4B')}fuera del horario recomendado</span>`;
+    const TAGS = { ok: ['#15803D', '#15803D', 'en horario recomendado'], laboral: ['#9A5B00', '#D98E04', 'en horario laboral, fuera de la franja recomendada'],
+      off: ['#B42318', '#D94B4B', 'fuera del horario laboral'], finde: ['#B42318', '#D94B4B', 'fin de semana en destino'] };
+    const t = TAGS[est];
+    const tag = t ? `<span style="color:${t[0]};font-weight:500">${dot(t[1])}${t[2]}</span>` : '';
     const de = propia ? 'Según la ubicación del contacto' : 'Zona de la secuencia: el contacto no tiene una ubicación reconocible';
     return `${NI('clock', 12)} <span>Hora del prospecto: <b style="color:#0f2b3d">${_prospectClockLabel(tz)}</b> <span style="color:#B4AFA8" title="${de}">${esc(_tzShort(tz))}</span></span>${tag ? ' · ' + tag : ''}<span class="cp-clock__sep"></span><span>${_recWindowsInner(tz)}</span>`;
   }
-  const _clockCls = tz => { const ok = _enFranja(tz); return ok == null ? '' : ok ? ' is-ok' : ' is-off'; };
+  const _clockCls = tz => ({ ok: ' is-ok', laboral: ' is-mid', off: ' is-off', finde: ' is-off' })[_estadoHora(tz)] || '';
   function _ensureProspectClock() {
     if (_cpClockTimer) return;
     _cpClockTimer = setInterval(() => { const el = document.getElementById('cp-clock-row'); if (el && el.dataset.tz) { el.innerHTML = _prospectClockInner(el.dataset.tz, el.dataset.propia === '1'); el.className = 'cp-taskbar__clock' + _clockCls(el.dataset.tz); } }, 20000);

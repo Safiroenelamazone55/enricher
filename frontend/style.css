@@ -20476,10 +20476,13 @@ button.lm-q-chip { font: inherit; font-size:12px; cursor: pointer; } button.lm-q
 .pl-modal .btn-primary { background: var(--primary); border: 1px solid var(--primary); color: #fff; }
 .pl-modal .btn-ghost { background: var(--surface); border: 1px solid var(--border2); color: var(--text); }
 
-/* Hora del prospecto: fuera de horario (antes de las 8:00 o desde las 18:00 de su zona) la fila se pinta en rojo suave; en buen horario no cambia nada */
+/* Hora del prospecto: verde en franja recomendada · ámbar en horario laboral fuera de franja · rojo suave solo de noche o en fin de semana */
 .cp-taskbar__clock.is-ok { background: rgba(21, 128, 61, .08); border: 1px solid rgba(21, 128, 61, .30); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #14532D; }
 .cp-taskbar__clock.is-ok b { color: #14532D !important; }
 .cp-taskbar__clock.is-ok .ni { color: #15803D; }
+.cp-taskbar__clock.is-mid { background: rgba(217, 142, 4, .09); border: 1px solid rgba(217, 142, 4, .32); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #7A4A00; }
+.cp-taskbar__clock.is-mid b { color: #7A4A00 !important; }
+.cp-taskbar__clock.is-mid .ni { color: #9A5B00; }
 .cp-taskbar__clock.is-off { background: rgba(217, 75, 75, .09); border: 1px solid rgba(217, 75, 75, .30); border-radius: 6px; padding: 8px 10px; margin-top: 10px; color: #B42318; }
 .cp-taskbar__clock.is-off b { color: #B42318 !important; }
 .cp-taskbar__clock.is-off .ni { color: #B42318; }
