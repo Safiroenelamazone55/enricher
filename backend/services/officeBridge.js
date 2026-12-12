@@ -18,6 +18,8 @@ const RUTAS = [
   ['POST', /^\/api\/lm\/contacts\/find-emails$/],
   ['GET', /^\/api\/mgmt\/(projects|tasks|fin-movimientos)$/], ['POST', /^\/api\/mgmt\/(tasks|fin-movimientos)$/],
   ['GET', /^\/api\/content\/bootstrap$/], ['POST', /^\/api\/content\/pieces$/],
+  ['GET', /^\/api\/lm\/reports\/(overview|campaigns)$/],
+  ['GET', /^\/api\/inicios$/], ['POST', /^\/api\/inicios$/], ['GET', /^\/api\/inicios\/\d+\/mensaje$/], ['POST', /^\/api\/inicios\/\d+\/enviar-mensaje$/],
 ];
 
 // Va justo después de passport: marca como dueño del espacio solo lo que entra por esta puerta.
