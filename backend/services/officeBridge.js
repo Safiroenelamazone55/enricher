@@ -19,6 +19,7 @@ const RUTAS = [
   ['GET', /^\/api\/mgmt\/(projects|tasks|fin-movimientos)$/], ['POST', /^\/api\/mgmt\/(tasks|fin-movimientos)$/],
   ['GET', /^\/api\/content\/bootstrap$/], ['POST', /^\/api\/content\/pieces$/],
   ['GET', /^\/api\/lm\/reports\/(overview|campaigns)$/],
+  ['GET', /^\/api\/lm\/tasks\/inbox$/], ['POST', /^\/api\/inicios\/\d+\/recordatorio$/],
   ['GET', /^\/api\/inicios$/], ['POST', /^\/api\/inicios$/], ['GET', /^\/api\/inicios\/\d+\/mensaje$/], ['POST', /^\/api\/inicios\/\d+\/enviar-mensaje$/],
 ];
 
