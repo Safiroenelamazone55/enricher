@@ -288,6 +288,8 @@ try {
   console.warn('[auth] passport setup failed (GOOGLE_CLIENT_ID/SECRET missing?):', e.message);
 }
 
+require('./services/officeBridge').sesion(app);   // puerta interna de la Oficina de agentes (solo desde el propio servidor)
+
 // ── Rate limiter ──────────────────────────────────────────────────
 const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 60_000,
@@ -17499,6 +17501,7 @@ async function start() {
   try {
     const apiBase = process.env.API_BASE_URL || 'https://api.kiwoc.com';
     require('./services/sendEngine').startSendEngine(pool, { apiBase, gmailCallback: GMAIL_CALLBACK });
+    require('./services/officeBridge').start(app, { pool });
     require('./services/replyWatcher').startReplyWatcher(pool, { gmailCallback: GMAIL_CALLBACK });
     require('./services/nurtureWatcher').startNurtureWatcher(pool);
     require('./services/interesadoWatcher').startInteresadoWatcher(pool);
