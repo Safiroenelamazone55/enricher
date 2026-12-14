@@ -9,6 +9,7 @@ const { clasificaMensajeLi } = require('./metricas');
 const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
 const DIAS_MAX = 45;          // conversaciones más antiguas no se registran
 const PEDIR_MAX = 5;          // fichas de contacto que se piden por lectura (poco a poco)
+const PEDIR_DIA = 20;         // tope de fichas de contacto por cuenta en 24 horas
 const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx|zoho|yandex)\.[a-z.]{2,}$/i;
 const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -118,15 +119,12 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
 
   async function fichasPorPedir(a, pares) {
     const pedir = [];
+    const { rows: [hoy] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND created_at > NOW() - INTERVAL '24 hours'`, [a.id]);
+    const cupo = Math.min(PEDIR_MAX, PEDIR_DIA - ((hoy && hoy.n) || 0));
     const anotar = async (id, extra) => {
-      if (pedir.length < PEDIR_MAX && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', 14)) pedir.push({ contact_id: id, ...extra });
+      if (pedir.length < cupo && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', 14)) pedir.push({ contact_id: id, ...extra });
     };
-    // 1) quien tiene conversación y respondió o ya es conexión
-    for (const { h, k } of pares) {
-      const interesa = !h.ultimo.mio || h.suyo || k.li_aceptado_at;
-      if (interesa && (sinTel(k) || sinCorreo(k))) await anotar(k.id, { miembro: h.miembro });
-    }
-    // 2) quien aceptó hace poco y tiene guardada su dirección de Sales Navigator
+    // 1) primero quien aceptó hace poco y tiene guardada su dirección de Sales Navigator
     const { rows } = await pool.query(
       `SELECT id, linkedin_sales_nav FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)
           AND li_aceptado_at > NOW() - INTERVAL '30 days' AND linkedin_sales_nav LIKE '%/sales/%'
@@ -134,7 +132,12 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
       [a.user_id, a.outbound_client_id || null]);
     for (const r of rows) {
       const perfil = perfilDeUrl(r.linkedin_sales_nav);
-      if (perfil && !pedir.some(p => p.contact_id === r.id)) await anotar(r.id, { perfil });
+      if (perfil) await anotar(r.id, { perfil });
+    }
+    // 2) después, quien tiene conversación y respondió o ya es conexión
+    for (const { h, k } of pares) {
+      const interesa = !h.ultimo.mio || h.suyo || k.li_aceptado_at;
+      if (interesa && (sinTel(k) || sinCorreo(k))) await anotar(k.id, { miembro: h.miembro });
     }
     return pedir;
   }
