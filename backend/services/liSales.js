@@ -13,7 +13,10 @@ const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail
 const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const sinTel = k => !String(k.telefono || '').trim() && !String(k.movil || '').trim();
-const sinCorreo = k => !String(k.email || '').trim() && !String(k.email_personal || '').trim();
+const sinCorreo = k => !String(k.email || '').trim();   // con solo el personal se sigue buscando el de la empresa
+// ¿El correo es del dominio de la empresa del contacto? Vale otra terminación (acme.com / acme.es). Sin dominio conocido, cualquiera que no sea personal.
+const marca = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/(\.(com|co|net|org))?\.[a-z]+$/, '').split('.').pop();
+const deLaEmpresa = (correo, dominio) => !CORREO_PERSONAL.test(correo) && (!marca(dominio) || marca(correo.split('@')[1]) === marca(dominio));
 const perfilDeUrl = url => {
   const m = String(url || '').match(/\/sales\/(?:lead|people)\/([A-Za-z0-9_-]+),([A-Z_]+),([A-Za-z0-9_-]+)/);
   return m ? { id: m[1], tipo: m[2], token: m[3] } : null;
@@ -127,7 +130,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     const { rows } = await pool.query(
       `SELECT id, linkedin_sales_nav FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)
           AND li_aceptado_at > NOW() - INTERVAL '30 days' AND linkedin_sales_nav LIKE '%/sales/%'
-          AND ((telefono='' AND movil='') OR (email='' AND email_personal='')) ORDER BY li_aceptado_at DESC LIMIT 40`,
+          AND ((telefono='' AND movil='') OR email='') ORDER BY li_aceptado_at DESC LIMIT 40`,
       [a.user_id, a.outbound_client_id || null]);
     for (const r of rows) {
       const perfil = perfilDeUrl(r.linkedin_sales_nav);
@@ -144,17 +147,21 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
       if (!cid) continue;
       const { rows: [pedida] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND slug=$2 LIMIT 1`, [a.id, 'c:' + cid]);
       if (!pedida) continue;
-      const { rows: [k] } = await pool.query(`SELECT id, telefono, movil, email, email_personal FROM lm_contacts WHERE id=$1 AND user_id=$2`, [cid, a.user_id]);
+      const { rows: [k] } = await pool.query(`SELECT k.id, k.telefono, k.movil, k.email, k.email_personal, c.dominio FROM lm_contacts k LEFT JOIN lm_companies c ON c.id=k.company_id WHERE k.id=$1 AND k.user_id=$2`, [cid, a.user_id]);
       if (!k) continue;
       const tel = [].concat(it.telefonos || []).map(t => String(t || '').trim().slice(0, 40)).find(t => t.replace(/\D/g, '').length >= 6);
       const correos = [].concat(it.emails || []).map(e => String(e || '').trim().toLowerCase()).filter(e => CORREO_VALIDO.test(e));
       const sets = [], vals = [cid, a.user_id], puesto = [];
       const poner = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
       if (tel && sinTel(k)) { poner('telefono', tel); puesto.push('teléfono ' + tel); }
-      const deTrabajo = correos.find(e => !CORREO_PERSONAL.test(e)), personal = correos.find(e => CORREO_PERSONAL.test(e));
-      const correoNuevo = deTrabajo && !String(k.email || '').trim();
-      if (correoNuevo) { poner('email', deTrabajo); sets.push('email_status=NULL', 'email_score=NULL'); puesto.push('email ' + deTrabajo); }
-      if (personal && !String(k.email_personal || '').trim()) { poner('email_personal', personal); puesto.push('email personal ' + personal); }
+      // Principal: el de la empresa que contactas. Secundario (email_personal; Nova solo lo usa si el principal falta o rebota):
+      // otro correo de trabajo o, si no hay, el personal.
+      const hayPrincipal = String(k.email || '').trim().toLowerCase();
+      const correoNuevo = !hayPrincipal && correos.find(e => deLaEmpresa(e, k.dominio));
+      if (correoNuevo) { poner('email', correoNuevo); sets.push("email_status=''", 'email_score=NULL'); puesto.push('email ' + correoNuevo); }
+      const otros = correos.filter(e => e !== correoNuevo && e !== hayPrincipal);
+      const segundo = otros.find(e => !CORREO_PERSONAL.test(e)) || otros[0];
+      if (segundo && !String(k.email_personal || '').trim()) { poner('email_personal', segundo); puesto.push('email secundario ' + segundo); }
       if (!sets.length) continue;
       await pool.query(`UPDATE lm_contacts SET ${sets.join(', ')}, updated_at=NOW() WHERE id=$1 AND user_id=$2`, vals);
       await actividad(a.user_id, cid, 'nota', 'Datos de contacto tomados de LinkedIn: ' + puesto.join(', '), Date.now());

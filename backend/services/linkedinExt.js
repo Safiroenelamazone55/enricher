@@ -436,6 +436,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       for (const x of lista.slice(0, 300)) { const s = String((x && x.slug) || '').toLowerCase().trim(); if (s) mapa.set(s, /^\d{4}-\d{2}-\d{2}$/.test(String((x && x.fecha) || '')) ? x.fecha : null); }
       if (!mapa.size) return out;
       const tz = a.tz || DEF.tz;
+      const { rows: todos } = await pool.query(`SELECT id, nombre, apellido, linkedin FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)`, [a.user_id, a.outbound_client_id || null]);
+      const porNombre = require('./liConexiones')(lista, todos, normNombre);
       // Candidatos: contactos de ESTE cliente que están en la lista de conexiones, sin aceptación registrada y con una invitación enviada
       // (por FLOW o a mano desde una tarea de Nova). Antes solo se miraban las que FLOW envió, y las demás no se detectaban nunca.
       const { rows } = await pool.query(
@@ -446,19 +448,20 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
                     SELECT ac.fecha FROM activities ac WHERE ac.contact_id=k.id AND ac.estado='hecha' AND ${SQL_EVID_INVITE}) q) AS invitada
            FROM lm_contacts k
           WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.li_aceptado_at IS NULL
-            AND lower(split_part(split_part(regexp_replace(k.linkedin,'[?#].*$',''),'/in/',2),'/',1)) = ANY($3::text[])`,
-        [a.user_id, a.outbound_client_id || null, [...new Set([...mapa.keys()].flatMap(s => [s, encodeURIComponent(s).toLowerCase()]))], tz]);
+            AND lower(split_part(split_part(regexp_replace(k.linkedin,'[?#].*$',''),'/in/',2),'/',1)) = ANY($3::text[]) OR k.id = ANY($5::int[]) AND k.user_id=$1 AND k.li_aceptado_at IS NULL`,
+        [a.user_id, a.outbound_client_id || null, [...new Set([...mapa.keys()].flatMap(s => [s, encodeURIComponent(s).toLowerCase()]))], tz, [...porNombre.keys()]]);
       const hoy = localParts(new Date(), tz).ymd;
       const decod = s => { try { return decodeURIComponent(s); } catch (_) { return s; } };
       for (const r of rows) {
         if (!r.invitada) continue;                       // sin ninguna invitación enviada: ya era contacto, no es una aceptación
-        const fecha = mapa.get(r.slug) || mapa.get(decod(r.slug)) || null;          // día en que se conectaron (si la página lo dice)
+        const fecha = porNombre.get(r.id) || mapa.get(r.slug) || mapa.get(decod(r.slug)) || null;          // día en que se conectaron (si la página lo dice)
         if (fecha && fecha < r.invitada) continue;       // se conectaron ANTES de invitarla: no aceptó nuestra invitación
         const historico = !!fecha && daysBetween(fecha, hoy) > 1;   // detectado tarde: se registra con su fecha real, sin re-enrutar la secuencia
-        await eventoNuevo(a, 'aceptada', r.slug, 'conexión aceptada');
+        await eventoNuevo(a, 'aceptada', r.slug || 'c:' + r.id, 'conexión aceptada');
         out.aceptadas++;
         await aplicar(a.user_id, r.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado automáticamente en tu lista de conexiones de LinkedIn' + (fecha ? ' (conectaron el ' + fecha + ')' : ''), fecha: fecha || undefined, historico });
       }
+      console.log(`[li] conexiones cuenta ${a.id}: ${mapa.size} leídas, ${lista.filter(x => x && x.nombre).length} con nombre, ${rows.length} por registrar, ${out.aceptadas} aceptadas`);
     } else if (tipo === 'check_inbox') {
       const conv = (Array.isArray(datos && datos.conversaciones) ? datos.conversaciones : []).slice(0, 60);
       // Una respuesta es una conversación cuyo ÚLTIMO mensaje es de la otra persona. Ya NO se exige que esté «sin leer»: si abrías el mensaje
@@ -1143,8 +1146,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       // La pausa automática por «3 fallos seguidos» la puede levantar la persona desde FLOW (es una decisión suya y reinicia el contador);
       // las pausas por restricción o aviso de LinkedIn, no: esas solo se levantan desde Nova.
       const porFallos = a.estado === 'pausada' && /fallos seguidos/i.test(a.motivo || '');
-      if (a.estado === 'restringida' || (a.estado === 'pausada' && a.pausa_hasta && new Date(a.pausa_hasta) > new Date() && !porFallos)) return res.json({ ok: false, estado: a.estado, motivo: a.motivo });
-      if (a.estado === 'pausada' || a.estado === 'desconectada') await pool.query(`UPDATE li_accounts SET estado='activa', motivo='', pausa_hasta=NULL, fallos_seguidos=0 WHERE id=$1`, [a.id]);
+      const cumplida = !!a.pausa_hasta && new Date(a.pausa_hasta) <= new Date();
+      if ((a.estado === 'restringida' && !cumplida) || (a.estado === 'pausada' && a.pausa_hasta && !cumplida && !porFallos)) return res.json({ ok: false, estado: a.estado, motivo: a.motivo });
+      if (a.estado !== 'activa') await pool.query(`UPDATE li_accounts SET estado='activa', motivo='', pausa_hasta=NULL, fallos_seguidos=0 WHERE id=$1`, [a.id]);
       // Al activar NO sale una acción al instante (huella clara: «lo prendí y ya hizo algo»): se sortea una espera de 3–9 min.
       // Solo en modo prueba (botón «Probar ahora») se salta la espera.
       const prueba = !!(req.body && req.body.prueba);
@@ -1346,6 +1350,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
   });
 
   // Alertas que la extensión ve en cualquier pestaña de LinkedIn (aunque no esté ejecutando nada): verificación, captcha, restricción, sesión cerrada.
+  // Para el aviso del panel: hasta cuándo está en pausa ESTA cuenta (la del token). Solo lee.
+  app.post('/api/li/ext/pausa', liAuth, (req, res) => res.json({ estado: req.liAcc.estado, motivo: req.liAcc.motivo, pausa_hasta: req.liAcc.pausa_hasta }));
+
   app.post('/api/li/ext/alert', liAuth, async (req, res) => {
     try {
       const a = req.liAcc, b = req.body || {}, tipo = String(b.tipo || '').slice(0, 40), det = `${tipo}: ${String(b.url || '').slice(0, 200)}`;

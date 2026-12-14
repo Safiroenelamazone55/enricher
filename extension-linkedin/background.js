@@ -30,6 +30,15 @@ let lastTick = 0;
 const armar = () => chrome.alarms.create('poll', { delayInMinutes: (28 + Math.random() * 52) / 60 });
 const iniciarAlarmas = () => { armar(); chrome.alarms.create('poll_safe', { periodInMinutes: 2 }); };
 chrome.runtime.onInstalled.addListener(iniciarAlarmas);
+// La lectura amplia de conexiones va por grupos, uno en cada revisión (hay al menos una hora entre revisiones), nunca todo de golpe
+const GRUPOS_CONEXIONES = [35, 70, 100];
+async function metaConexiones() { const g = await chrome.storage.local.get({ conexPendiente: false, conexGrupo: 0 }); return g.conexPendiente ? GRUPOS_CONEXIONES[g.conexGrupo] || 100 : 0; }
+async function avanzaConexiones() {
+  const g = await chrome.storage.local.get({ conexPendiente: false, conexGrupo: 0 });
+  if (g.conexPendiente) await chrome.storage.local.set(g.conexGrupo + 1 < GRUPOS_CONEXIONES.length ? { conexGrupo: g.conexGrupo + 1 } : { conexPendiente: false, conexGrupo: 0 });
+}
+// 0.17.3 reconoce por nombre a quien no tiene enlace de perfil: la siguiente lectura de conexiones se hace profunda una vez, para recuperar aceptaciones anteriores
+chrome.runtime.onInstalled.addListener(d => { if (d.reason === 'update' && /^0\.(\d|1[0-6]|17\.[0-2])(\.|$)/.test(d.previousVersion || '')) chrome.storage.local.set({ conexPendiente: true, conexGrupo: 0 }); });
 chrome.runtime.onStartup.addListener(iniciarAlarmas);
 // El icono abre el panel lateral de Chrome: la página se acomoda a su lado y el panel sigue abierto aunque la página cambie o se recargue
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -156,6 +165,7 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (m.cmd === 'nova_forgot') { novaFetch('/auth/forgot', { method: 'POST', body: JSON.stringify({ email: String((m.datos || {}).email || '').trim() }) }).then(r => send(r.status === 200 ? { ok: true } : { error: (r.data && r.data.error) || 'No se pudo enviar el enlace' })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_logout') { novaFetch('/auth/logout').then(() => send({ ok: true })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_login') { novaLogin(m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
+  if (m.cmd === 'pausa_cuenta') { pausaCuenta().then(send).catch(() => send(null)); return true; }
   if (m.cmd === 'par_estado') { parEstado().then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'par_vincular') { parVincular(m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'activar') { activar(!!m.datos).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
@@ -243,6 +253,11 @@ async function enviarResultado(id, res) {
 }
 
 // Un solo interruptor: activa la extensión Y la cuenta en Nova (salvo pausas por restricción, que Nova no levanta sola)
+async function pausaCuenta() {
+  const { token } = await get();
+  if (!token) return null;
+  try { return await api('/ext/pausa', {}); } catch (_) { return null; }
+}
 async function activar(on) {
   if (!on) { await chrome.storage.local.set({ paused: true }); await setEstado({ msg: 'Pausada por ti. No se ejecuta nada.', nivel: 'warn', motivo: 'pausa_local' }); return { ok: true }; }
   await chrome.storage.local.set({ paused: false });
@@ -359,7 +374,7 @@ async function tickInner(manual) {
     let res; try { res = await ejecutar(r.accion, r.modo); } catch (e) { res = { codigo: 'fallo', error: /tard/i.test(e.message) ? 'pagina_lenta' : 'excepcion_extension', detalle: String(e && e.message || e).slice(0, 200) }; }
     if (res.codigo !== 'ok') await logErr(res.codigo === 'omitida' || res.error === 'equipo_suspendido' ? 'aviso' : 'error', 'accion_' + (res.error || res.codigo), `${r.accion.tipo} → ${r.accion.slug}: ${res.codigo}${res.error ? ' (' + res.error + ')' : ''}${res.detalle ? ' — ' + String(res.detalle).slice(0, 150) : ''}`, { tipo: r.accion.tipo, slug: r.accion.slug, codigo: res.codigo, error: res.error, detalle: res.detalle, diag: res.diag || null });
     await enviarResultado(r.accion.id, res);
-    if (r.accion.tipo === 'check_connections' && res.codigo === 'ok') await chrome.storage.local.set({ conexPendiente: false });
+    if (r.accion.tipo === 'check_connections' && res.codigo === 'ok') await avanzaConexiones();
     if (res.codigo === 'restringida') await chrome.storage.local.set({ paused: true });
     await setEstado({ msg: `Resultado ${r.accion.tipo}: ${res.codigo}${res.error ? ' (' + res.error + ')' : ''}`, nivel: res.codigo === 'ok' ? 'ok' : 'warn', accion: null });
   } catch (e) {
@@ -459,7 +474,7 @@ async function ejecutarInner(a, modo, est) {
     }
     // Si la página no contesta (pestaña restaurada tras dormir el equipo, extensión recargada…), se vuelve a cargar FLOW en ella y se reintenta.
     for (let i = 0; i < 4; i++) {
-      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' && !!(await chrome.storage.local.get({ conexPendiente: false })).conexPendiente }); break; }
+      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' ? await metaConexiones() : 0 }); break; }
       catch (e) { if (i < 2) await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js', 'launcher.js'] }).catch(() => {}); await sleep(2500); }
     }
     if (a.tipo === 'inmail' && r && r.codigo === 'abierto') {
@@ -544,7 +559,7 @@ async function parVincular(d) {
   const body = d.account_id ? { account_id: d.account_id, li_slug: slug } : { nueva: { nombre: d.nombre || 'Cuenta LinkedIn', outbound_client_id: d.cliente_id || null }, li_slug: slug };
   const r = await novaFetch('/li/pair', { method: 'POST', body: JSON.stringify(body) });
   if (r.status !== 200 || !r.data.token) return { error: (r.data && r.data.error) || ('HTTP ' + r.status) };
-  await chrome.storage.local.set({ token: r.data.token, paused: true, conexPendiente: true, estado: { msg: 'Cuenta vinculada. Pulsa Activar cuando quieras empezar.', nivel: 'ok', t: Date.now(), slug }, identidad: { slug, t: Date.now() } });
+  await chrome.storage.local.set({ token: r.data.token, paused: true, conexPendiente: true, conexGrupo: 0, estado: { msg: 'Cuenta vinculada. Pulsa Activar cuando quieras empezar.', nivel: 'ok', t: Date.now(), slug }, identidad: { slug, t: Date.now() } });
   return { ok: true, cuenta: r.data.cuenta, slug };
 }
 

@@ -511,7 +511,10 @@
         if (otros.size > 1) break;
         fecha = fechaConexion(card.innerText); if (fecha) break;
       }
-      out.push({ slug, fecha });
+      // El nombre sale del enlace con texto de esa persona (el de la foto viene vacío)
+      const conTexto = [...main.querySelectorAll('a[href*="/in/"]')].find(y => slugDeHref(y.getAttribute('href')) === slug && String(y.innerText || '').trim());
+      const nombre = conTexto ? String(conTexto.innerText).trim().split('\n')[0].trim().slice(0, 100) : '';
+      out.push({ slug, fecha, nombre });
     });
     return out;
   }
@@ -525,7 +528,7 @@
     let ultimo = -1, igual = 0;
     for (let i = 0; i < (profundo ? 9 : 1) && igual < 2; i++) {
       const n = contar(); igual = n === ultimo ? igual + 1 : 0; ultimo = n;
-      if (n >= (profundo ? 100 : 10)) break;   // en la lectura normal, si ya se ven 10 no se baja nada
+      if (n >= (profundo || 10)) break;   // en la lectura normal, si ya se ven 10 no se baja nada
       const mas = [...main0.querySelectorAll('button')].find(b => /^(show more results|ver más resultados|mostrar más resultados)$/i.test(String(b.innerText || '').trim()) && vis(b));
       if (mas) mas.click();
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: oculta ? 'auto' : 'smooth' });
@@ -534,7 +537,7 @@
     const av = avisoLinkedIn(); if (av) return porAviso(av);
     const main = document.querySelector('main') || document.body;
     const total = (String(main.innerText || '').match(/(\d[\d.,]*)\s+(connections|conexiones)/i) || [])[1];
-    const conexiones = parseConexiones(main).slice(0, profundo ? 120 : 30);
+    const conexiones = parseConexiones(main).slice(0, profundo ? profundo + 20 : 30);
     if (total && Number(String(total).replace(/\D/g, '')) === 0) return R('ok', '', '', { datos: { slugs: [], conexiones: [] } });
     if (!conexiones.length) return R('fallo', 'sin_datos', 'No se encontraron conexiones en la página', { snapshot: snapshot() });
     return R('ok', '', '', { datos: { slugs: conexiones.map(c => c.slug), conexiones } });
@@ -762,7 +765,7 @@
           : a.tipo === 'follow' ? await seguir(a, m.asistido)
           : a.tipo === 'comment' ? await comentar(a, m.asistido)
           : a.tipo === 'inmail' ? await inmail(a, m.asistido)
-          : a.tipo === 'check_connections' ? await leerConexiones(!!m.profundo)
+          : a.tipo === 'check_connections' ? await leerConexiones(Number(m.profundo) || 0)
           : a.tipo === 'check_inbox' ? await leerBandeja()
           : a.tipo === 'check_notifications' ? await leerNotificaciones()
           : R('omitida', 'tipo_no_soportado', 'Esta versión no ejecuta ' + a.tipo);

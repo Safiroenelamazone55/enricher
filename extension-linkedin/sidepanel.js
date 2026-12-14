@@ -14,6 +14,16 @@ let accion = null;   // qué hace el botón «Abrir»
 
 const msg = (cmd, datos) => new Promise(res => { try { chrome.runtime.sendMessage({ cmd, datos }, r => res(r || { error: 'sin_respuesta' })); } catch (e) { res({ error: String(e) }); } });
 
+// Aviso de pausa de ESTA cuenta, con la fecha en que se puede reanudar
+async function pintarPausa() {
+  const p = await msg('pausa_cuenta'), el = $('pausa-av');
+  const fin = p && p.pausa_hasta && /^(restringida|pausada)$/.test(p.estado) && !/^Cuenta distinta/.test(p.motivo || '') ? new Date(p.pausa_hasta) : null;
+  el.style.display = fin ? '' : 'none';
+  if (!fin) return;
+  const cuando = fin.toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  const titulo = p.estado === 'restringida' ? 'Pausa por un aviso de LinkedIn' : 'Cuenta en pausa';
+  el.innerHTML = avico('warn') + '<div><b>' + titulo + '</b><br>' + (fin > new Date() ? 'Se puede reanudar el ' + esc(cuando) + '.' : 'La pausa terminó el ' + esc(cuando) + '. Revisa LinkedIn y pulsa Activar.') + '</div>';
+}
 async function pintarVinculada() {
   const { paused, estado } = await chrome.storage.local.get({ paused: true, estado: {} });
   const e = estado.msg ? estado : { msg: 'Listo.', nivel: 'ok' };
@@ -35,6 +45,7 @@ async function pintarVinculada() {
     $('acctslug').textContent = e.slug ? '@' + e.slug : 'Cuenta de LinkedIn en este Chrome';
   }
   pintarExtra(on ? e : { ...e, resumen: null });
+  pintarPausa();
   const md = $('modo');
   if (e.modo === 'auto') { md.className = 'modo au'; md.innerHTML = '<b>Automático</b><span>Envía solo, con topes y horario.</span>'; }
   else if (e.modo) { md.className = 'modo as'; md.innerHTML = '<b>Asistido</b><span>Tú pulsas <u>«Enviar»</u>.</span>'; }
