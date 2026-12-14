@@ -23425,7 +23425,6 @@ const LeadManagerModule = (() => {
       if (!Array.isArray(_lmTpls)) _lmTpls = [];
       if (!Array.isArray(_mailboxes)) _mailboxes = [];
       _gcApply(_clients);
-      _sigTodas(true).catch(() => {});
     } catch (e) { console.warn('[lm] load error:', e.message); _data = []; _clients = []; _campaigns = []; _sequences = []; _steps = []; _activities = []; }
     // La tarea/secuencia/cliente exactos donde se estaba solo se pueden reconstruir
     // ACÁ — recién ahora _contacts/_sequences/_steps ya están cargados. Solo una
@@ -23476,11 +23475,22 @@ const LeadManagerModule = (() => {
       try { await _liveRefresh(); _pulseSig = j.sig; _pulsePending = false; } finally { _pulseBusyRun = false; }
     } catch (_) {}
   }
+  // Ficha abierta: no se repinta (se perdería lo que estés escribiendo); solo entran el correo y el teléfono nuevos en casillas que no hayas tocado
+  function _cpPatchDatos() {
+    const c = (_contacts || []).find(x => x.id === _contactView); if (!c) return;
+    ['email', 'email_personal', 'telefono', 'movil'].forEach(f => {
+      const i = document.querySelector('#lm-cp input[data-f="' + f + '"]');
+      if (!i || !c[f] || i === document.activeElement || i.value !== i.defaultValue || i.value === c[f]) return;
+      i.value = i.defaultValue = c[f];
+      const caja = i.closest('.cpm-more');
+      if (caja && caja.hidden) { caja.hidden = false; const b = caja.nextElementSibling; if (b && b.classList.contains('cpm-addl')) b.remove(); }
+    });
+  }
   async function _liveRefresh() {
     const get = async (p) => { try { const r = await apiFetch(API + p); if (r && r.ok) { const j = await r.json(); return Array.isArray(j) ? j : null; } } catch (_) {} return null; };
     const [cl, cm, sq, st, co, ct, ac] = await Promise.all([get('/outbound-clients'), get('/campaigns'), get('/sequences'), get('/sequence-steps'), get('/lm/companies'), get('/lm/contacts'), get('/activities')]);
     if (cl) _clients = cl; if (cm) _campaigns = cm; if (sq) _sequences = sq; if (st) _steps = st; if (co) _companies = co; if (ct) _contacts = ct; if (ac) _activities = ac;
-    if (sq || st || ct) await _sigTodas(false);
+    if (_section === 'contact-view' && ct) _cpPatchDatos();
     if (['sequence', 'linkedin', 'clients'].includes(_section)) { try { await _liLoad(); } catch (_) {} }
     if (_gcli) { if (cl) _gcApply(cl); else if (cm || sq || st || co || ct || ac) { const keep = _clients; _gcApply(null); _clients = keep; } }
     // Listas propias de la secuencia abierta (traen nombres de empresa/contacto copiados del servidor)
@@ -29477,25 +29487,10 @@ ${rhead}${foot}
       </td>
     </tr>`;
   }
-  // Señales (respondió, abrió, ramas ya decididas). La lista de Tareas y la ficha deciden el paso con los MISMOS datos:
-  // si no, la lista decía «Mensaje directo» y la ficha abría un email «Re:».
-  function _sigUnir(nuevas) {
-    Object.entries(nuevas || {}).forEach(([cid, v]) => {
-      const a = _seqSignals[cid] || {}, dec = Object.assign({}, a._dec, (v || {})._dec);
-      _seqSignals[cid] = Object.assign({}, a, v, Object.keys(dec).length ? { _dec: dec } : {});
-    });
-  }
-  async function _sigTodas(pintar) {
-    const ids = (_sequences || []).filter(s => s.estado === 'activa' && _seqSteps(s.id).some(st => _stepConds(st).length)).map(s => s.id);
-    if (!ids.length) return;
-    const leidas = await Promise.all(ids.map(async id => { try { const r = await apiFetch(`${API}/lm/sequences/${id}/signals`); return (r && r.ok) ? await r.json() : null; } catch { return null; } }));
-    leidas.forEach(_sigUnir);
-    if (pintar) { _refreshNav(); if (_section === 'tasks') _renderBody(); }
-  }
   async function _seqLoadContacts(id) {
     const leer = async (p, vacio) => { try { const r = await apiFetch(`${API}/lm/sequences/${id}/${p}`); return (r && r.ok) ? await r.json() : vacio; } catch { return vacio; } };
     const [lista, senales] = await Promise.all([leer('contacts', []), leer('signals', {})]);
-    _seqContacts = Array.isArray(lista) ? lista : []; _sigUnir(senales);
+    _seqContacts = Array.isArray(lista) ? lista : []; _seqSignals = senales;
     if (_section === 'sequence' && _activeSeq === id) _renderBody();
   }
 
@@ -32560,25 +32555,6 @@ ${rhead}${foot}
     const [, ok] = await Promise.all([_seqLoadContacts(seqId), ficha()]);
     if (!ok) await _reloadContacts();
   }
-  // El paso en el que está es un email de Nova: marcarlo «Hecha» lo daría por enviado sin que saliera.
-  function _cpEmailNovaBar(cid, seqId, e, st, eff, steps) {
-    const seq = (_sequences || []).find(s => s.id === seqId) || {}, c = (_contacts || []).find(x => x.id === cid) || {};
-    const due = _dueForEff(steps, cid, eff, e.enrolled_at, e.paso_date, _seqCal(seqId, cid));
-    const cuando = due && due > _dayOf(new Date()) ? _relDay(due) : 'hoy';
-    const que = !c.email ? 'No tiene correo, así que <b>no le saldrá</b>. Añádelo en su ficha.'
-      : seq.send_mode === 'preaprobado' ? 'Nova lo prepara y te lo deja en <b>Por aprobar</b>. Aquí no tienes nada que hacer.'
-      : `<b>Lo envía Nova sola</b> (${esc(cuando)}, en el horario de la secuencia). No tienes que hacer nada.`;
-    return `<div class="cp-taskbar cp-taskbar--slim">
-      <div class="cp-taskbar__top">
-        <span class="cp-taskbar__ico">${NI('mail')}</span>
-        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || 'Email')}</span><span class="cp-taskbar__meta">Siguiente paso${seq.nombre ? ` · ${esc(seq.nombre)}` : ''}</span></div>
-        <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()">‹ Tareas</button>
-      </div>
-      ${_cpSameHtml(cid, st)}
-      <div class="cp-cmt__crit">${que}</div>
-      <div class="cp-taskbar__foot"><span class="cp-taskbar__sp"></span><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.seqDoSkip()">Siguiente ›</button></div>
-    </div>`;
-  }
   function _cpTaskBar(cid) {
     if (!_cpTaskCtx) return '';
     if (_cpTaskCtx.approve) return _cpApproveBar(cid);
@@ -32588,7 +32564,6 @@ ${rhead}${foot}
     const eff = e ? _effIdx(steps, cid, (e.paso || 1) - 1) : -1;
     const st = eff >= 0 ? steps[eff] : null;
     if (!e || !st) return '';
-    if (!_pasoEsTareaManual(st, seqId)) return _cpEmailNovaBar(cid, seqId, e, st, eff, steps);
     _cpKey = cid + ':' + st.id;
     const c = _contacts.find(x => x.id === cid) || {};
     const src = c;
@@ -32971,8 +32946,6 @@ ${rhead}${foot}
   }
   async function seqDoDone() {
     if (!_cpTaskCtx || _cpBusy) return;
-    const actual = _cpCurStep(_cpTaskCtx.seqId, _contactView);
-    if (actual && !_pasoEsTareaManual(actual, _cpTaskCtx.seqId)) return;   // email de Nova: no se marca a mano
     if (!seqDoConfirmMissing()) return;
     const seqId = _cpTaskCtx.seqId, cid = _contactView;
     const btn = document.getElementById('seqdo-done'); if (btn) btn.disabled = true;

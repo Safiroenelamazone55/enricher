@@ -4,6 +4,7 @@
 // («suyo» = su último mensaje cuando el último de la conversación es tuyo).
 
 const { clasificaMensajeLi } = require('./metricas');
+const normalizaTelefono = require('./telefono');
 
 // Con estos estados ya decidiste tú: se anota lo que pasó, pero no se cambia el estado
 const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
@@ -179,13 +180,13 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
       if (!cid) continue;
       const { rows: [pedida] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo IN ('contacto_pedido','contacto_perfil') AND slug=$2 LIMIT 1`, [a.id, 'c:' + cid]);
       if (!pedida) continue;
-      const { rows: [k] } = await pool.query(`SELECT k.id, k.telefono, k.movil, k.email, k.email_personal, c.dominio FROM lm_contacts k LEFT JOIN lm_companies c ON c.id=k.company_id WHERE k.id=$1 AND k.user_id=$2`, [cid, a.user_id]);
+      const { rows: [k] } = await pool.query(`SELECT k.id, k.telefono, k.movil, k.email, k.email_personal, k.pais, k.ciudad, c.dominio FROM lm_contacts k LEFT JOIN lm_companies c ON c.id=k.company_id WHERE k.id=$1 AND k.user_id=$2`, [cid, a.user_id]);
       if (!k) continue;
       const tel = [].concat(it.telefonos || []).map(t => String(t || '').trim().slice(0, 40)).find(t => t.replace(/\D/g, '').length >= 6);
       const correos = [].concat(it.emails || []).map(e => String(e || '').trim().toLowerCase()).filter(e => CORREO_VALIDO.test(e));
       const sets = [], vals = [cid, a.user_id], puesto = [];
       const poner = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
-      if (tel && sinTel(k)) { poner('telefono', tel); puesto.push('teléfono ' + tel); }
+      if (tel && sinTel(k)) { const num = normalizaTelefono(tel, k.pais, k.ciudad); poner('telefono', num); puesto.push('teléfono ' + num); }
       // Principal: el de la empresa que contactas. Secundario (email_personal; Nova solo lo usa si el principal falta o rebota):
       // otro correo de trabajo o, si no hay, el personal.
       const hayPrincipal = String(k.email || '').trim().toLowerCase();
