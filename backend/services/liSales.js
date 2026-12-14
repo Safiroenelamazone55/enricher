@@ -85,6 +85,8 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
           // si ya contaba como respondido, el mensaje nuevo es conversación: no suma otra respuesta en los informes
           const { rows: [antes] } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo IN ('respuesta','reunion') LIMIT 1`, [a.user_id, k.id]);
           await actividad(a.user_id, k.id, antes ? 'conversacion' : 'respuesta', nota, suyo.fecha);
+          // vuelve a escribir y la pelota está en tu lado: tiene que salir como pendiente, igual que la primera respuesta
+          if (!h.ultimo.mio) await pedirRevision(a.user_id, k.id, nota, suyo.fecha);
         }
         else { await aplicar(a.user_id, k.id, { disposition: 'respondio', canal: 'linkedin', nota, fecha_real: new Date(Number(suyo.fecha)).toISOString() }); k.disposition = 'respondio'; }
       }
@@ -99,6 +101,12 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     if (pedirFichas) out.pedir = await fichasPorPedir(a, pares);
     return out;
   }
+
+  const pedirRevision = (uid, cid, nota, fecha) => pool.query(
+    `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado)
+     SELECT $1,$2,(SELECT outbound_client_id FROM lm_contacts WHERE id=$2),'revisar_respuesta','linkedin',$3,$4,'pendiente'
+     WHERE NOT EXISTS (SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente')`,
+    [uid, cid, 'Revisar respuesta del contacto — ' + nota, new Date(Number(fecha)).toISOString()]);
 
   // Solo las tareas de revisión que vienen de LinkedIn, o anteriores a tu mensaje (una respuesta por email posterior sigue pendiente)
   const cerrarRevision = (uid, cid, fecha) => pool.query(
