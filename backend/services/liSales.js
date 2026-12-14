@@ -9,7 +9,7 @@ const { clasificaMensajeLi } = require('./metricas');
 const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
 const DIAS_MAX = 45;          // conversaciones más antiguas no se registran
 const PEDIR_MAX = 5;          // fichas de contacto que se piden por lectura (poco a poco)
-const PEDIR_DIA = 20;         // tope de fichas de contacto por cuenta en 24 horas
+const PEDIR_DIA = 30;         // tope de fichas de contacto por cuenta en 24 horas
 const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx|zoho|yandex)\.[a-z.]{2,}$/i;
 const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
