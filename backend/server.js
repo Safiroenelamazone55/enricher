@@ -12718,7 +12718,9 @@ app.post('/api/sequences/:id/steps/reorder', requireAuth, async (req, res) => {
     const { rows } = await pool.query('SELECT id FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2', [req.params.id, req.workspaceOwnerId]);
     const mine = new Set(rows.map(r => r.id));
     if (!ids.length || ids.some(i => !mine.has(i))) return res.status(400).json({ error: 'Pasos inválidos' });
-    for (let i = 0; i < ids.length; i++) await pool.query('UPDATE sequence_steps SET orden=$1 WHERE id=$2', [i + 1, ids[i]]);
+    await conPasosEstables(pool, parseInt(req.params.id), async () => {
+      for (let i = 0; i < ids.length; i++) await pool.query('UPDATE sequence_steps SET orden=$1 WHERE id=$2', [i + 1, ids[i]]);
+    });
     res.json({ ok: true });
   } catch (e) { console.error('[steps reorder]', e.message); res.status(500).json({ error: 'No se pudo reordenar' }); }
 });
@@ -12741,7 +12743,7 @@ app.post('/api/sequences/:id/steps/shift', requireAuth, async (req, res) => {
     }
     // un paso no puede quedar antes del anterior: se limita el retroceso a la espera actual
     const d = Math.max(delta, prevDia - rows[i].dia);
-    if (d) for (let k = i; k < rows.length; k++) { const q = path(rows[k]); if (k === i || under(q) || !q.length) await pool.query('UPDATE sequence_steps SET dia=GREATEST(1, dia + $1) WHERE id=$2', [d, rows[k].id]); }
+    if (d) await conPasosEstables(pool, parseInt(req.params.id), async () => { for (let k = i; k < rows.length; k++) { const q = path(rows[k]); if (k === i || under(q) || !q.length) await pool.query('UPDATE sequence_steps SET dia=GREATEST(1, dia + $1) WHERE id=$2', [d, rows[k].id]); } });
     res.json({ ok: true, delta: d });
   } catch (e) { console.error('[steps shift]', e.message); res.status(500).json({ error: 'No se pudo cambiar la espera' }); }
 });
@@ -12888,6 +12890,7 @@ app.get('/api/lm/deliverability', requireAuth, async (req, res) => {
     });
   } catch (e) { console.error('[deliverability]', e.message); res.status(500).json({ error: 'No se pudo cargar la entregabilidad' }); }
 });
+const { conPasosEstables } = require('./services/pasosEstables');
 app.get('/api/sequence-steps', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(`SELECT * FROM sequence_steps WHERE user_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [req.workspaceOwnerId]);
@@ -12902,10 +12905,10 @@ app.post('/api/sequence-steps', requireAuth, async (req, res) => {
     const { rows: before } = await pool.query(
       `SELECT id FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [b.sequence_id]);
     const oldCount = before.length;
-    const { rows } = await pool.query(`
+    const { rows } = await conPasosEstables(pool, parseInt(b.sequence_id), () => pool.query(`
       INSERT INTO sequence_steps (user_id,sequence_id,dia,canal,titulo,plantilla,variants,variant_mode,variant_field,orden,hora,cond,cond_step_id,accion,asunto,cc_off,reply_to_prev,post_dias,reaccion,reply_to_step_id,conds,cond_dias)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb,$22) RETURNING *
-    `, [req.workspaceOwnerId, b.sequence_id, parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, JSON.stringify(_sanConds(b.conds)), _sanCondDias(b.cond_dias)]);
+    `, [req.workspaceOwnerId, b.sequence_id, parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, JSON.stringify(_sanConds(b.conds)), _sanCondDias(b.cond_dias)]));
 
     // Si el paso nuevo quedó AL FINAL de la secuencia, los contactos que ya estaban
     // "terminado" (no había más pasos cuando acabaron el suyo) se quedarían atascados
@@ -12979,9 +12982,11 @@ app.put('/api/sequence-steps/:id', requireAuth, async (req, res) => {
   const b = req.body || {};
   const canal = STEP_CANALES.includes(b.canal) ? b.canal : 'email';
   try {
-    const { rows } = await pool.query(`
+    const { rows: [deSeq] } = await pool.query('SELECT sequence_id FROM sequence_steps WHERE id=$1 AND user_id=$2', [req.params.id, req.workspaceOwnerId]);
+    if (!deSeq) return res.status(404).json({ error: 'Paso no encontrado' });
+    const { rows } = await conPasosEstables(pool, deSeq.sequence_id, () => pool.query(`
       UPDATE sequence_steps SET dia=$1,canal=$2,titulo=$3,plantilla=$4,variants=$5,variant_mode=$6,variant_field=$7,orden=$8,hora=$9,cond=$10,cond_step_id=$11,accion=$12,asunto=$13,cc_off=$14,reply_to_prev=$15,post_dias=$16,reaccion=$17,reply_to_step_id=$20,conds=COALESCE($21::jsonb, conds),cond_dias=COALESCE($22::int, cond_dias) WHERE id=$18 AND user_id=$19 RETURNING *
-    `, [parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), req.params.id, req.workspaceOwnerId, (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, b.conds === undefined ? null : JSON.stringify(_sanConds(b.conds)), b.cond_dias === undefined ? null : _sanCondDias(b.cond_dias)]);
+    `, [parseInt(b.dia) || 1, canal, b.titulo || '', b.plantilla || '', JSON.stringify(Array.isArray(b.variants) ? b.variants : []), b.variant_mode || 'off', b.variant_field || '', parseInt(b.orden) || 0, _sanHora(b.hora), _sanCond(b.cond), b.cond_step_id ? parseInt(b.cond_step_id) : null, _sanAccion(b.accion), String(b.asunto || '').slice(0, 500), !!b.cc_off, !!b.reply_to_prev, _sanPostDias(b.post_dias), _sanReaccion(b.reaccion), req.params.id, req.workspaceOwnerId, (b.reply_to_prev && b.reply_to_step_id) ? (parseInt(b.reply_to_step_id) || null) : null, b.conds === undefined ? null : JSON.stringify(_sanConds(b.conds)), b.cond_dias === undefined ? null : _sanCondDias(b.cond_dias)]));
     if (!rows.length) return res.status(404).json({ error: 'Paso no encontrado' });
 
     // Los borradores por aprobar de este paso toman el copy nuevo (ver syncStepDrafts: no toca lo aprobado, programado, enviado ni lo editado a mano).
@@ -12991,8 +12996,9 @@ app.put('/api/sequence-steps/:id', requireAuth, async (req, res) => {
 });
 app.delete('/api/sequence-steps/:id', requireAuth, async (req, res) => {
   try {
-    const { rowCount } = await pool.query(`DELETE FROM sequence_steps WHERE id=$1 AND user_id=$2`, [req.params.id, req.workspaceOwnerId]);
-    if (!rowCount) return res.status(404).json({ error: 'Paso no encontrado' });
+    const { rows: [deSeq] } = await pool.query('SELECT sequence_id FROM sequence_steps WHERE id=$1 AND user_id=$2', [req.params.id, req.workspaceOwnerId]);
+    if (!deSeq) return res.status(404).json({ error: 'Paso no encontrado' });
+    await conPasosEstables(pool, deSeq.sequence_id, () => pool.query(`DELETE FROM sequence_steps WHERE id=$1 AND user_id=$2`, [req.params.id, req.workspaceOwnerId]));
     res.json({ ok: true });
   } catch (err) { console.error('[step] DELETE error:', err.message); res.status(500).json({ error: 'Error al eliminar paso' }); }
 });
