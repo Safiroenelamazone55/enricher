@@ -424,7 +424,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     return true;
   }
 
-  const sales = require('./liSales')({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre });
+  const sales = require('./liSales')({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre, evidInvite: SQL_EVID_INVITE });
 
   // Resultado de una lectura de la extensión: aceptaciones, respuestas, interacciones
   async function procesarChequeo(a, tipo, datos) {
@@ -1398,8 +1398,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     if (!a.li_slug || String(b.li_slug || '').toLowerCase() !== a.li_slug) return res.json({ ok: false, motivo: 'cuenta_distinta' });
     // Cuenta en pausa o restringida: no se le pide nada a LinkedIn
     if (a.estado !== 'activa') return res.json({ ok: false, motivo: 'cuenta_' + a.estado });
-    if (salesOcupada.has(a.id)) return res.json({ ok: false, motivo: 'ocupada' });
-    salesOcupada.add(a.id);
+    const abierto = !!b.perfil;   // un perfil abierto no espera a la lectura de la bandeja
+    if (!abierto && salesOcupada.has(a.id)) return res.json({ ok: false, motivo: 'ocupada' });
+    if (!abierto) salesOcupada.add(a.id);
     try {
       if (a.outbound_client_id) {
         const { rows: [no] } = await pool.query(`SELECT 1 FROM campaigns WHERE outbound_client_id=$1 AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`, [a.outbound_client_id]);
@@ -1409,9 +1410,11 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if (Array.isArray(b.contactos)) return res.json({ ok: true, ...(await sales.guardarContactos(a, b.contactos)) });
       // Tras un captcha o un cierre de sesión, una semana sin pedir fichas de contacto
       const { rows: [aviso] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle ~ '^[a-z_]+: https?:' AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id]);
+      if (b.siguiente) return res.json({ ok: true, ...(aviso ? { pedir: [] } : await sales.siguienteFicha(a)) });
+      if (abierto) return res.json({ ok: true, ...(await sales.procesarPerfil(a, b.perfil, { pedirFichas: !aviso })) });
       res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: !aviso })) });
     } catch (e) { console.error('[li] sales', e.message); res.status(500).json({ error: 'Error' }); }
-    finally { salesOcupada.delete(a.id); }
+    finally { if (!abierto) salesOcupada.delete(a.id); }
   });
 
   app.post('/api/li/ext/event', liAuth, async (req, res) => {

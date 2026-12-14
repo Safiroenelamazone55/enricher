@@ -32,8 +32,16 @@ const iniciarAlarmas = () => { armar(); chrome.alarms.create('poll_safe', { peri
 chrome.runtime.onInstalled.addListener(iniciarAlarmas);
 // La lectura amplia de conexiones va por grupos, uno en cada revisión (hay al menos una hora entre revisiones), nunca todo de golpe
 const GRUPOS_CONEXIONES = [35, 70, 100];
-async function metaConexiones() { const g = await chrome.storage.local.get({ conexPendiente: false, conexGrupo: 0 }); return g.conexPendiente ? GRUPOS_CONEXIONES[g.conexGrupo] || 100 : 0; }
+async function metaConexiones() { const g = await chrome.storage.local.get({ conexPendiente: false, conexGrupo: 0 }); if (g.conexPendiente) return GRUPOS_CONEXIONES[g.conexGrupo] || 100;
+  return (await desdeConexiones()) ? 100 : 0;
+}
+const PARON_MS = 12 * 3600e3;
+async function desdeConexiones() {   // fecha de la última lectura si hubo un parón; si no, vacío
+  const { ultimaConex } = await chrome.storage.local.get({ ultimaConex: 0 });
+  return ultimaConex && Date.now() - ultimaConex > PARON_MS ? new Date(ultimaConex - 86400e3).toISOString().slice(0, 10) : '';
+}
 async function avanzaConexiones() {
+  await chrome.storage.local.set({ ultimaConex: Date.now() });
   const g = await chrome.storage.local.get({ conexPendiente: false, conexGrupo: 0 });
   if (g.conexPendiente) await chrome.storage.local.set(g.conexGrupo + 1 < GRUPOS_CONEXIONES.length ? { conexGrupo: g.conexGrupo + 1 } : { conexPendiente: false, conexGrupo: 0 });
 }
@@ -165,6 +173,7 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (m.cmd === 'nova_forgot') { novaFetch('/auth/forgot', { method: 'POST', body: JSON.stringify({ email: String((m.datos || {}).email || '').trim() }) }).then(r => send(r.status === 200 ? { ok: true } : { error: (r.data && r.data.error) || 'No se pudo enviar el enlace' })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_logout') { novaFetch('/auth/logout').then(() => send({ ok: true })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_login') { novaLogin(m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
+  if (m.cmd === 'perfil_abierto') { (async () => { if (_s.tab) await perfilAbierto(_s.tab.id, m.datos || {}); })().finally(() => send({ ok: true })); return true; }
   if (m.cmd === 'pausa_cuenta') { pausaCuenta().then(send).catch(() => send(null)); return true; }
   if (m.cmd === 'par_estado') { parEstado().then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'par_vincular') { parVincular(m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
@@ -396,19 +405,55 @@ function traducir(m) {
   return ({ cola_vacia: 'cola vacía', fuera_de_horario: 'fuera de horario', dia_no_laborable: 'día sin envíos', espera_entre_acciones: 'espera entre acciones', tope_total_dia: 'tope diario', tope_invite_dia: 'tope de invitaciones', tope_invitaciones_semana: 'tope semanal', tope_message_dia: 'tope de mensajes', tope_visit_dia: 'tope de visitas', tope_inmail_dia: 'tope de InMail', tope_notas_mes_cuenta_gratis: 'tope de notas', cuenta_pausada: 'cuenta en pausa', cuenta_restringida: 'cuenta restringida', cuenta_desconectada: 'cuenta desconectada', cuenta_distinta: 'OTRA CUENTA en este Chrome: revisa el token', pausa_hasta: 'pausa activa', pausa_descanso: 'descanso', accion_en_curso: 'acción en curso' })[m] || (m || '');
 }
 
+// Puesta al día: datos de quienes aceptaron, de una persona en una (cada 30-45 s) y solo con LinkedIn ya abierto. El tope diario lo pone Nova.
+const programarFicha = min => chrome.alarms.create('fichas', { delayInMinutes: min || 0.5 + Math.random() * 0.25 });
+async function siguienteFicha() {
+  let espera = 30;   // sin nada pendiente (o sin permiso) se vuelve a preguntar más tarde
+  try {
+    const { token, paused, identidad } = await get();
+    const [tab] = token && !paused ? await chrome.tabs.query({ url: 'https://www.linkedin.com/*' }) : [];
+    if (!tab) { espera = 2; return; }
+    const li_slug = identidad && identidad.slug;
+    const n = await api('/ext/sales', { li_slug, siguiente: true });
+    if (!n.pedir || !n.pedir.length) return;
+    const f = await chrome.tabs.sendMessage(tab.id, { cmd: 'sales_fichas', pedir: n.pedir, rapido: true });
+    if (f && f.contactos && f.contactos.length) await api('/ext/sales', { li_slug, contactos: f.contactos });
+    espera = 0;
+  } catch (e) { await logErr('aviso', 'sales', 'No pude traer la siguiente ficha: ' + String(e && e.message || e).slice(0, 150)); }
+  finally { programarFicha(espera); }
+}
+chrome.alarms.onAlarm.addListener(al => { if (al.name === 'fichas') siguienteFicha(); });
+chrome.alarms.get('fichas').then(al => { if (!al) programarFicha(); });
+
+// Perfil que la persona tiene abierto: Nova marca si ya aceptó y, si faltan datos, se piden en el momento
+async function perfilAbierto(tabId, datos) {
+  try {
+    const { token, paused, identidad } = await get();
+    if (!token || paused) return;
+    const li_slug = identidad && identidad.slug;
+    const n = await api('/ext/sales', { li_slug, perfil: datos });
+    if (!n.pedir || !n.pedir.length) return;
+    const f = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_fichas', pedir: n.pedir, rapido: true });
+    if (f && f.contactos && f.contactos.length) await api('/ext/sales', { li_slug, contactos: f.contactos });
+  } catch (e) { await logErr('aviso', 'sales', 'No pude leer el perfil abierto: ' + String(e && e.message || e).slice(0, 150)); }
+}
+
 // Sales Navigator: lee sus conversaciones en la pestaña indicada, las manda a Nova y le trae los datos de contacto que Nova pida
 let salesEnCurso = false;
 async function salesSync(tabId) {
   if (salesEnCurso) return;
   salesEnCurso = true;
   try {
+    const { ultimoSalesOk } = await chrome.storage.local.get({ ultimoSalesOk: 0 });
+    const amplio = Date.now() - ultimoSalesOk > PARON_MS;
     await chrome.storage.local.set({ ultimoSales: Date.now() });
     const { identidad } = await get();
     const permiso = await api('/ext/sales', { li_slug: identidad && identidad.slug, preguntar: true });
     if (!permiso.ok) return;   // cuenta en pausa o restringida en Nova: no se toca LinkedIn
-    const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer' });
+    const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer', amplio });
     if (!r || !r.hilos) return;   // sin Sales Navigator en esta cuenta, o LinkedIn pide esperar
     const n = await api('/ext/sales', { li_slug: r.slug, hilos: r.hilos });
+    await chrome.storage.local.set({ ultimoSalesOk: Date.now() });
     const pedir = (n.pedir || []).map(p => ({ contact_id: p.contact_id, perfil: p.perfil || r.perfiles[p.miembro] }));
     if (!pedir.length) return;
     const f = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_fichas', pedir });
@@ -474,7 +519,7 @@ async function ejecutarInner(a, modo, est) {
     }
     // Si la página no contesta (pestaña restaurada tras dormir el equipo, extensión recargada…), se vuelve a cargar FLOW en ella y se reintenta.
     for (let i = 0; i < 4; i++) {
-      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' ? await metaConexiones() : 0 }); break; }
+      try { r = await chrome.tabs.sendMessage(tab.id, { cmd: 'ejecutar', accion: a, asistido, config: await cfg(), profundo: a.tipo === 'check_connections' ? await metaConexiones() : 0, desde: a.tipo === 'check_connections' ? await desdeConexiones() : '' }); break; }
       catch (e) { if (i < 2) await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js', 'launcher.js'] }).catch(() => {}); await sleep(2500); }
     }
     if (a.tipo === 'inmail' && r && r.codigo === 'abierto') {

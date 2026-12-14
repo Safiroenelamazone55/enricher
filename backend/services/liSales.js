@@ -9,6 +9,7 @@ const { clasificaMensajeLi } = require('./metricas');
 const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion', 'derivado', 'no_es_persona', 'no_interesado', 'no_califica', 'no_contactar']);
 const DIAS_MAX = 45;          // conversaciones más antiguas no se registran
 const PEDIR_MAX = 5;          // fichas de contacto que se piden por lectura (poco a poco)
+const PERFIL_DIA = 100;       // freno de seguridad para los perfiles que abre la persona (no cuentan en PEDIR_DIA)
 const PEDIR_DIA = 30;         // tope de fichas de contacto por cuenta en 24 horas
 const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx|zoho|yandex)\.[a-z.]{2,}$/i;
 const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -23,7 +24,7 @@ const perfilDeUrl = url => {
   return m ? { id: m[1], tipo: m[2], token: m[3] } : null;
 };
 
-module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre }) {
+module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuenta, normNombre, evidInvite }) {
   const actividad = (uid, cid, tipo, nota, fecha) => pool.query(
     `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado)
      VALUES ($1,$2,(SELECT outbound_client_id FROM lm_contacts WHERE id=$2),$3,'linkedin',$4,$5,'hecha')`,
@@ -117,10 +118,10 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     `UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente' AND (nota ILIKE '%linkedin%' OR fecha <= $3)`,
     [uid, cid, new Date(fecha).toISOString()]);
 
-  async function fichasPorPedir(a, pares) {
+  async function fichasPorPedir(a, pares, max = PEDIR_MAX) {
     const pedir = [];
     const { rows: [hoy] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND created_at > NOW() - INTERVAL '24 hours'`, [a.id]);
-    const cupo = Math.min(PEDIR_MAX, PEDIR_DIA - ((hoy && hoy.n) || 0));
+    const cupo = Math.min(max, PEDIR_DIA - ((hoy && hoy.n) || 0));
     const anotar = async (id, extra) => {
       if (pedir.length < cupo && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', 14)) pedir.push({ contact_id: id, ...extra });
     };
@@ -128,7 +129,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     const { rows } = await pool.query(
       `SELECT id, linkedin_sales_nav FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)
           AND li_aceptado_at > NOW() - INTERVAL '30 days' AND linkedin_sales_nav LIKE '%/sales/%'
-          AND ((telefono='' AND movil='') OR email='') ORDER BY li_aceptado_at DESC LIMIT 40`,
+          AND ((telefono='' AND movil='') OR email='') ORDER BY li_aceptado_at DESC LIMIT 200`,
       [a.user_id, a.outbound_client_id || null]);
     for (const r of rows) {
       const perfil = perfilDeUrl(r.linkedin_sales_nav);
@@ -142,13 +143,40 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     return pedir;
   }
 
+  // Perfil que la persona tiene abierto: si es de 1er grado y se le invitó, consta que aceptó; y sus datos se piden en ese momento.
+  // No cuenta en el tope diario de la lectura de fondo; PERFIL_DIA es solo un freno de seguridad.
+  async function procesarPerfil(a, p, { pedirFichas = true } = {}) {
+    const url = String((p && p.url) || '');
+    const sales = perfilDeUrl(url);
+    const slug = ((url.match(/\/in\/([^\/?#]+)/) || [])[1] || '').toLowerCase();
+    if (!sales && !slug) return { pedir: [] };
+    const { rows } = await pool.query(
+      `SELECT id, nombre, apellido, linkedin, linkedin_sales_nav, disposition, telefono, movil, email, li_aceptado_at FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)`,
+      [a.user_id, a.outbound_client_id || null]);
+    let ks = rows.filter(k => sales ? String(k.linkedin_sales_nav || '').includes(sales.id + ',')
+      : String(k.linkedin || '').toLowerCase().split(/[?#]/)[0].replace(/\/+$/, '').endsWith('/in/' + slug));
+    const n = normNombre(p.nombre);
+    if (!ks.length && n.includes(' ')) ks = rows.filter(k => normNombre([k.nombre, k.apellido].join(' ')) === n);
+    if (ks.length !== 1) return { pedir: [] };
+    const k = ks[0];
+    if (/^1(st|\.º|\.er|º)$/i.test(String(p.grado || '')) && !k.li_aceptado_at && !k.disposition) {
+      const { rows: [inv] } = await pool.query(`SELECT 1 FROM activities ac WHERE ac.contact_id=$1 AND ac.estado='hecha' AND ${evidInvite} LIMIT 1`, [k.id]);
+      if (inv) await aplicar(a.user_id, k.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado al abrir su perfil: ya es contacto de 1er grado' });
+    }
+    const perfil = sales || perfilDeUrl(k.linkedin_sales_nav);
+    if (!pedirFichas || !perfil || !(sinTel(k) || sinCorreo(k))) return { pedir: [] };
+    const { rows: [hoy] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_events WHERE account_id=$1 AND tipo='contacto_perfil' AND created_at > NOW() - INTERVAL '24 hours'`, [a.id]);
+    if (((hoy && hoy.n) || 0) >= PERFIL_DIA || !(await eventoNuevo(a, 'contacto_perfil', 'c:' + k.id, 'ficha', 1))) return { pedir: [] };
+    return { pedir: [{ contact_id: k.id, perfil }] };
+  }
+
   // Solo rellena lo que está vacío, y solo en fichas que Nova pidió
   async function guardarContactos(a, items) {
     let guardados = 0;
     for (const it of (Array.isArray(items) ? items : []).slice(0, PEDIR_MAX)) {
       const cid = parseInt(it && it.contact_id, 10);
       if (!cid) continue;
-      const { rows: [pedida] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND slug=$2 LIMIT 1`, [a.id, 'c:' + cid]);
+      const { rows: [pedida] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo IN ('contacto_pedido','contacto_perfil') AND slug=$2 LIMIT 1`, [a.id, 'c:' + cid]);
       if (!pedida) continue;
       const { rows: [k] } = await pool.query(`SELECT k.id, k.telefono, k.movil, k.email, k.email_personal, c.dominio FROM lm_contacts k LEFT JOIN lm_companies c ON c.id=k.company_id WHERE k.id=$1 AND k.user_id=$2`, [cid, a.user_id]);
       if (!k) continue;
@@ -174,5 +202,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     return { guardados };
   }
 
-  return { procesarHilos, guardarContactos, contestadaClasica };
+  const siguienteFicha = async a => ({ pedir: await fichasPorPedir(a, [], 1) });
+
+  return { siguienteFicha, procesarHilos, procesarPerfil, guardarContactos, contestadaClasica };
 };

@@ -519,7 +519,7 @@
     return out;
   }
   // Normal: las primeras ~10 conexiones (las que acaban de aceptar), sin bajar de más. Profunda: hasta ~100, solo la primera vez que se vincula la cuenta.
-  async function leerConexiones(profundo) {
+  async function leerConexiones(profundo, desde) {
     await sleep(rnd(1500, 3000));
     const av0 = avisoLinkedIn(); if (av0) return porAviso(av0);
     const main0 = document.querySelector('main') || document.body, oculta = document.hidden;
@@ -528,7 +528,8 @@
     let ultimo = -1, igual = 0;
     for (let i = 0; i < (profundo ? 9 : 1) && igual < 2; i++) {
       const n = contar(); igual = n === ultimo ? igual + 1 : 0; ultimo = n;
-      if (n >= (profundo || 10)) break;   // en la lectura normal, si ya se ven 10 no se baja nada
+      if (n >= (profundo || 10)) break;
+      if (desde && parseConexiones(main0).some(c => c.fecha && c.fecha < desde)) break;   // ya se llegó a lo leído antes del parón   // en la lectura normal, si ya se ven 10 no se baja nada
       const mas = [...main0.querySelectorAll('button')].find(b => /^(show more results|ver más resultados|mostrar más resultados)$/i.test(String(b.innerText || '').trim()) && vis(b));
       if (mas) mas.click();
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: oculta ? 'auto' : 'smooth' });
@@ -673,14 +674,14 @@
   const perfilDeUrn = u => { const m = String(u || '').match(/\(([^,()]+),([^,()]+),([^,()]+)\)/); return m ? { id: m[1], tipo: m[2], token: m[3] } : null; };
   const mensajeDe = (m, miId) => ({ mio: (perfilDeUrn(m.author) || {}).id === miId, texto: String(m.body || '').slice(0, 400), fecha: Number(m.deliveredAt) || 0, tipo: m.type || '' });
 
-  async function salesLeer() {
+  async function salesLeer(amplio) {
     const guardado = await chrome.storage.local.get({ salesNo: 0, salesSuyo: {} });
     if (Date.now() < guardado.salesNo) return { hilos: null, motivo: 'en_espera' };
     const yo = await pedirLi('/voyager/api/me');
     const slug = String((yo.d && yo.d.miniProfile && yo.d.miniProfile.publicIdentifier) || '').toLowerCase();
     const miembroYo = String((yo.d && yo.d.plainId) || '');
     if (!slug || !miembroYo) return { hilos: null, motivo: 'sin_identidad' };
-    const l = await pedirLi('/sales-api/salesApiMessagingThreads?decoration=' + DECO_HILOS + '&count=20&filter=INBOX&pageStartsAt=' + Date.now() + '&q=filter');
+    const l = await pedirLi('/sales-api/salesApiMessagingThreads?decoration=' + DECO_HILOS + '&count=' + (amplio ? 40 : 20) + '&filter=INBOX&pageStartsAt=' + Date.now() + '&q=filter');
     if (!l.d) {
       // Sin Sales Navigator (403) o LinkedIn pide calma (429): no se insiste
       if (l.status === 403 || l.status === 429) await chrome.storage.local.set({ salesNo: Date.now() + (l.status === 429 ? 6 : 24) * 3600e3 });
@@ -702,7 +703,7 @@
       if (ultimo.mio && (t.totalMessageCount || 0) > 1) {
         const clave = t.id + '|' + ultimo.fecha;
         if (clave in guardado.salesSuyo) suyo = guardado.salesSuyo[clave];
-        else if (detalles < 4) {
+        else if (detalles < (amplio ? 10 : 4)) {
           detalles++;
           await sleep(rnd(900, 2200));
           const h = await pedirLi('/sales-api/salesApiMessagingThreads/' + encodeURIComponent(t.id) + '?decoration=' + DECO_HILOS + '&count=1&messageCount=10');
@@ -718,12 +719,12 @@
     return { hilos, perfiles, slug };
   }
 
-  async function salesFichas(pedir) {
+  async function salesFichas(pedir, rapido) {   // rapido: el perfil que tienes delante
     const contactos = [];
     for (const x of (pedir || []).slice(0, 5)) {
       const p = x.perfil;
       if (!p) continue;
-      await sleep(rnd(2000, 4500));
+      await sleep(rapido ? rnd(300, 900) : rnd(2000, 4500));
       const r = await pedirLi('/sales-api/salesApiProfiles/(profileId:' + encodeURIComponent(p.id) + ',authType:' + encodeURIComponent(p.tipo) + ',authToken:' + encodeURIComponent(p.token) + ')?decoration=%28entityUrn%2CcontactInfo%29');
       if (r.status !== 200) break;   // ante cualquier rechazo se deja de pedir
       const c = r.d && r.d.contactInfo;
@@ -739,11 +740,23 @@
   if (location.hostname === 'www.linkedin.com' && window === window.top) {
     const mirar = () => { if (vivo() && !document.hidden && location.pathname.startsWith('/sales/inbox')) { try { chrome.runtime.sendMessage({ cmd: 'sales_aqui' }, () => void chrome.runtime.lastError); } catch (_) {} } };
     setTimeout(mirar, 8000); setInterval(mirar, 60000);
+
+    // Al abrir un perfil (normal o de Sales Navigator) y quedarse unos segundos, se avisa una vez
+    let antes = '', enviado = '', intentos = 0;
+    setInterval(() => {
+      const ruta = location.pathname;
+      if (!vivo() || document.hidden || window.__novaEjecutando || !/^\/(sales\/(lead|people)|in)\/[^/]+/.test(ruta) || ruta === enviado) return;
+      if (ruta !== antes) { antes = ruta; intentos = 0; return; }
+      let p; try { p = leerPerfil(); } catch (_) { return; }
+      if (!p || !p.hayPerfil || (!p.grado && ++intentos < 4)) return;   // el grado puede tardar un poco en pintarse
+      enviado = ruta;
+      try { chrome.runtime.sendMessage({ cmd: 'perfil_abierto', datos: { url: p.sales ? p.salesUrl : location.origin + ruta, nombre: p.nombre, grado: p.grado } }, () => void chrome.runtime.lastError); } catch (_) {}
+    }, 700);
   }
 
   chrome.runtime.onMessage.addListener((m, _s, send) => {
-    if (m && m.cmd === 'sales_leer') { salesLeer().then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
-    if (m && m.cmd === 'sales_fichas') { salesFichas(m.pedir).then(send).catch(() => send({ contactos: [] })); return true; }
+    if (m && m.cmd === 'sales_leer') { salesLeer(m.amplio).then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
+    if (m && m.cmd === 'sales_fichas') { salesFichas(m.pedir, m.rapido).then(send).catch(() => send({ contactos: [] })); return true; }
     if (m && m.cmd === 'diagnostico') {
       (async () => { let bat = null; try { const b = await Promise.race([navigator.getBattery(), sleepLocal(600).then(() => null)]); if (b) bat = { nivel: Math.round(b.level * 100), cargando: b.charging }; } catch (_) {} send({ visibilidad: document.visibilityState, listo: document.readyState, bateria: bat, ejecutando: !!window.__novaEjecutando, traza: traza.slice(-10) }); })();
       return true;
@@ -765,7 +778,7 @@
           : a.tipo === 'follow' ? await seguir(a, m.asistido)
           : a.tipo === 'comment' ? await comentar(a, m.asistido)
           : a.tipo === 'inmail' ? await inmail(a, m.asistido)
-          : a.tipo === 'check_connections' ? await leerConexiones(Number(m.profundo) || 0)
+          : a.tipo === 'check_connections' ? await leerConexiones(Number(m.profundo) || 0, m.desde)
           : a.tipo === 'check_inbox' ? await leerBandeja()
           : a.tipo === 'check_notifications' ? await leerNotificaciones()
           : R('omitida', 'tipo_no_soportado', 'Esta versión no ejecuta ' + a.tipo);
