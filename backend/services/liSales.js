@@ -10,6 +10,7 @@ const GESTIONADO = new Set(['respondio', 'interesado', 'mas_adelante', 'reunion'
 const DIAS_MAX = 45;          // conversaciones más antiguas no se registran
 const PEDIR_MAX = 5;          // fichas de contacto que se piden por lectura (poco a poco)
 const PERFIL_DIA = 100;       // freno de seguridad para los perfiles que abre la persona (no cuentan en PEDIR_DIA)
+const SIN_REPETIR = 90;       // días: si ya se miró y no había correo o teléfono, no se vuelve a pedir
 const PEDIR_DIA = 30;         // tope de fichas de contacto por cuenta en 24 horas
 const CORREO_PERSONAL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx|zoho|yandex)\.[a-z.]{2,}$/i;
 const CORREO_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -71,7 +72,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
 
   async function procesarHilos(a, lista, { pedirFichas = false } = {}) {
     const out = { respuestas: 0, contestadas: 0, pedir: [] };
-    const hilos = (Array.isArray(lista) ? lista : []).slice(0, 40).filter(h => h && h.miembro && h.nombre && h.ultimo);
+    const hilos = (Array.isArray(lista) ? lista : []).slice(0, 200).filter(h => h && h.miembro && h.nombre && h.ultimo);
     const reciente = f => Number(f) > Date.now() - DIAS_MAX * 864e5 && Number(f) <= Date.now() + 864e5;
     const pares = hilos.length ? await emparejar(a, hilos) : [];
     for (const { h, k } of pares) {
@@ -123,7 +124,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     const { rows: [hoy] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_events WHERE account_id=$1 AND tipo='contacto_pedido' AND created_at > NOW() - INTERVAL '24 hours'`, [a.id]);
     const cupo = Math.min(max, PEDIR_DIA - ((hoy && hoy.n) || 0));
     const anotar = async (id, extra) => {
-      if (pedir.length < cupo && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', 14)) pedir.push({ contact_id: id, ...extra });
+      if (pedir.length < cupo && await eventoNuevo(a, 'contacto_pedido', 'c:' + id, 'ficha', SIN_REPETIR)) pedir.push({ contact_id: id, ...extra });
     };
     // 1) primero quien aceptó hace poco y tiene guardada su dirección de Sales Navigator
     const { rows } = await pool.query(
@@ -166,7 +167,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     const perfil = sales || perfilDeUrl(k.linkedin_sales_nav);
     if (!pedirFichas || !perfil || !(sinTel(k) || sinCorreo(k))) return { pedir: [] };
     const { rows: [hoy] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_events WHERE account_id=$1 AND tipo='contacto_perfil' AND created_at > NOW() - INTERVAL '24 hours'`, [a.id]);
-    if (((hoy && hoy.n) || 0) >= PERFIL_DIA || !(await eventoNuevo(a, 'contacto_perfil', 'c:' + k.id, 'ficha', 1))) return { pedir: [] };
+    if (((hoy && hoy.n) || 0) >= PERFIL_DIA || !(await eventoNuevo(a, 'contacto_perfil', 'c:' + k.id, 'ficha', 30))) return { pedir: [] };
     return { pedir: [{ contact_id: k.id, perfil }] };
   }
 

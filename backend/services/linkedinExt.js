@@ -1351,7 +1351,13 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
 
   // Alertas que la extensión ve en cualquier pestaña de LinkedIn (aunque no esté ejecutando nada): verificación, captcha, restricción, sesión cerrada.
   // Para el aviso del panel: hasta cuándo está en pausa ESTA cuenta (la del token). Solo lee.
-  app.post('/api/li/ext/pausa', liAuth, (req, res) => res.json({ estado: req.liAcc.estado, motivo: req.liAcc.motivo, pausa_hasta: req.liAcc.pausa_hasta }));
+  app.post('/api/li/ext/pausa', liAuth, async (req, res) => {
+    try {
+      // Tras un aviso de LinkedIn no se piden correos ni teléfonos durante 7 días: hasta cuándo
+      const { rows: [d] } = await pool.query(`SELECT MAX(created_at) + INTERVAL '7 days' AS hasta FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle ~ '^[a-z_-]+: https?:' AND created_at > NOW() - INTERVAL '7 days'`, [req.liAcc.id]);
+      res.json({ estado: req.liAcc.estado, motivo: req.liAcc.motivo, pausa_hasta: req.liAcc.pausa_hasta, datos_hasta: (d && d.hasta) || null });
+    } catch (e) { console.error('[li] pausa', e.message); res.status(500).json({ error: 'Error' }); }
+  });
 
   app.post('/api/li/ext/alert', liAuth, async (req, res) => {
     try {
@@ -1409,7 +1415,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if (b.preguntar) return res.json({ ok: true });
       if (Array.isArray(b.contactos)) return res.json({ ok: true, ...(await sales.guardarContactos(a, b.contactos)) });
       // Tras un captcha o un cierre de sesión, una semana sin pedir fichas de contacto
-      const { rows: [aviso] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle ~ '^[a-z_]+: https?:' AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id]);
+      const { rows: [aviso] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle ~ '^[a-z_-]+: https?:' AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id]);
       if (b.siguiente) return res.json({ ok: true, ...(aviso ? { pedir: [] } : await sales.siguienteFicha(a)) });
       if (abierto) return res.json({ ok: true, ...(await sales.procesarPerfil(a, b.perfil, { pedirFichas: !aviso })) });
       res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: !aviso })) });

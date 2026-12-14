@@ -19,13 +19,18 @@ async function pintarPausa() {
   const p = await msg('pausa_cuenta'), el = $('pausa-av');
   const { paused } = await chrome.storage.local.get({ paused: true });   // con FLOW activado, se reanuda sola al cumplirse el plazo
   const fin = p && p.pausa_hasta && /^(restringida|pausada)$/.test(p.estado) && !/^Cuenta distinta/.test(p.motivo || '') ? new Date(p.pausa_hasta) : null;
-  el.style.display = fin ? '' : 'none';
-  if (!fin) return;
-  const cuando = fin.toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  const titulo = p.estado === 'restringida' ? 'Pausa por un aviso de LinkedIn' : 'Cuenta en pausa';
+  const fecha = d => d.toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  const datos = p && p.datos_hasta && new Date(p.datos_hasta) > new Date() ? new Date(p.datos_hasta) : null;
+  const notaDatos = datos ? '<b>Protección de cuenta activa</b><br>El enriquecimiento de correos y teléfonos se reanuda el ' + esc(fecha(datos)) + '.' : '';
+  el.style.display = fin || datos ? '' : 'none';
+  if (!fin) { el.className = 'msg'; if (datos) el.innerHTML = avico('ok') + '<div>' + notaDatos + (paused ? '' : '<br>Todo lo demás funciona con normalidad.') + '</div>'; return; }
+  el.className = 'msg warn';
+  const cuando = fecha(fin);
+  const titulo = p.estado === 'restringida' ? 'Pausa preventiva de la cuenta' : 'Cuenta en pausa';
   el.innerHTML = avico('warn') + '<div><b>' + titulo + '</b><br>' + (fin > new Date()
     ? (paused ? 'Termina el ' + esc(cuando) + '.<br><b>No se activa sola:</b> ese día pulsa «Activar».' : '<b>Se activará sola</b> el ' + esc(cuando) + ', si Chrome está abierto.')
-    : 'La pausa terminó el ' + esc(cuando) + '. ' + (paused ? 'Revisa LinkedIn y pulsa «Activar».' : 'Se reanuda en unos minutos.')) + '</div>';
+    : 'La pausa terminó el ' + esc(cuando) + '. ' + (paused ? 'Revisa LinkedIn y pulsa «Activar».' : 'Se reanuda en unos minutos.'))
+    + (datos ? '<br>' + notaDatos : '') + '</div>';
 }
 async function pintarVinculada() {
   const { paused, estado } = await chrome.storage.local.get({ paused: true, estado: {} });
@@ -121,10 +126,8 @@ const abrirU = u => chrome.tabs.create({ url: u });
 $('e-lista').onclick = () => mostrarPestana('lista');
 $('e-err').onclick = () => mostrarPestana('errores');
 async function bienvenida() {
-  const r = await msg('par_estado'); const { estado, paused } = await chrome.storage.local.get({ estado: {}, paused: true });
-  const nombre = String((r && r.nombre) || '').trim().split(/\s+/)[0] || String(r && r.usuario || '').split(/[ @]/)[0];   // el mismo nombre que Nova usa contigo
-  $('hola-t').textContent = '¡Bienvenido' + (nombre ? ', ' + nombre.charAt(0).toUpperCase() + nombre.slice(1) : '') + '!';
-  $('hola-s').textContent = paused ? 'Actívala para que FLOW empiece a trabajar.' : 'FLOW trabaja con tus topes y horario.';
+  const r = await msg('par_estado');   const nombre = String((r && r.nombre) || '').trim().split(/\s+/)[0] || String(r && r.usuario || '').split(/[ @]/)[0];   // el mismo nombre que Nova usa contigo
+  $('hola-t').textContent = 'Hola' + (nombre ? ', ' + nombre.charAt(0).toUpperCase() + nombre.slice(1) : '') + '. Bienvenido a Flow';
 }
 function mostrarLogin(on) { const l = $('login-wrap'); if (l) l.hidden = !on; }
 window.addEventListener('message', ev => {
@@ -372,7 +375,6 @@ $('how-atras').onclick = () => { $('pag-how').hidden = true; };
 $('how-x').onclick = () => { $('pag-how').hidden = true; cerrarPanel(); };
 $('cf-no').onclick = () => { $('cf').hidden = true; };
 $('cf-si').onclick = () => { $('cf').hidden = true; $('pag-ajustes').hidden = true; $('desvincular').click(); };
-document.querySelectorAll('.at').forEach(b => { b.onclick = () => { const a = b.dataset.a; if (a === 'ajustes') abrirAjustes(); else abrirU(NOVA_LM); }; });
 
 // ── Pestaña «Prospecto»: quién es la persona que tienes abierta en LinkedIn y qué puedes hacer con ella en Nova ──
 let perfilActual = { hayPerfil: false };

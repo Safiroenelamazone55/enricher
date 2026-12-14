@@ -674,22 +674,38 @@
   const perfilDeUrn = u => { const m = String(u || '').match(/\(([^,()]+),([^,()]+),([^,()]+)\)/); return m ? { id: m[1], tipo: m[2], token: m[3] } : null; };
   const mensajeDe = (m, miId) => ({ mio: (perfilDeUrn(m.author) || {}).id === miId, texto: String(m.body || '').slice(0, 400), fecha: Number(m.deliveredAt) || 0, tipo: m.type || '' });
 
-  async function salesLeer(amplio) {
+  // La bandeja se baja de 20 en 20 hasta llegar a lo ya leído (máx. 10 tandas), como quien la revisa
+  async function salesLeer(desde) {
     const guardado = await chrome.storage.local.get({ salesNo: 0, salesSuyo: {} });
     if (Date.now() < guardado.salesNo) return { hilos: null, motivo: 'en_espera' };
     const yo = await pedirLi('/voyager/api/me');
     const slug = String((yo.d && yo.d.miniProfile && yo.d.miniProfile.publicIdentifier) || '').toLowerCase();
     const miembroYo = String((yo.d && yo.d.plainId) || '');
     if (!slug || !miembroYo) return { hilos: null, motivo: 'sin_identidad' };
-    const l = await pedirLi('/sales-api/salesApiMessagingThreads?decoration=' + DECO_HILOS + '&count=' + (amplio ? 40 : 20) + '&filter=INBOX&pageStartsAt=' + Date.now() + '&q=filter');
-    if (!l.d) {
-      // Sin Sales Navigator (403) o LinkedIn pide calma (429): no se insiste
-      if (l.status === 403 || l.status === 429) await chrome.storage.local.set({ salesNo: Date.now() + (l.status === 429 ? 6 : 24) * 3600e3 });
-      return { hilos: null, motivo: 'sales_' + l.status };
+    const conversaciones = new Map();
+    let cursor = Date.now(), completo = false;
+    for (let tanda = 0; tanda < 10 && !completo; tanda++) {
+      if (tanda) await sleep(rnd(1200, 3000));
+      const l = await pedirLi('/sales-api/salesApiMessagingThreads?decoration=' + DECO_HILOS + '&count=20&filter=INBOX&pageStartsAt=' + cursor + '&q=filter');
+      if (!l.d) {
+        // Sin Sales Navigator (403) o LinkedIn pide calma (429): no se insiste
+        if (l.status === 403 || l.status === 429) await chrome.storage.local.set({ salesNo: Date.now() + (l.status === 429 ? 6 : 24) * 3600e3 });
+        if (!tanda) return { hilos: null, motivo: 'sales_' + l.status };
+        break;   // lo ya leído se envía; la próxima vez se vuelve a bajar
+      }
+      const pagina = l.d.elements || [], antes = conversaciones.size;
+      let masAntiguo = cursor;
+      for (const t of pagina) {
+        conversaciones.set(t.id, t);
+        const f = Number(((t.messages || [])[0] || {}).deliveredAt) || 0;
+        if (f && f < masAntiguo) masAntiguo = f;
+      }
+      completo = pagina.length < 20 || conversaciones.size === antes || masAntiguo <= (desde || 0) || tanda === 9;
+      cursor = masAntiguo - 1;
     }
     const hilos = [], perfiles = {}, suyoCache = {};
     let detalles = 0;
-    for (const t of l.d.elements || []) {
+    for (const t of conversaciones.values()) {
       const gente = t.participantsResolutionResults || {};
       const otros = Object.values(gente).filter(p => p && String(p.objectUrn || '').split(':').pop() !== miembroYo);
       const yoAqui = Object.values(gente).find(p => p && String(p.objectUrn || '').split(':').pop() === miembroYo);
@@ -703,7 +719,7 @@
       if (ultimo.mio && (t.totalMessageCount || 0) > 1) {
         const clave = t.id + '|' + ultimo.fecha;
         if (clave in guardado.salesSuyo) suyo = guardado.salesSuyo[clave];
-        else if (detalles < (amplio ? 10 : 4)) {
+        else if (detalles < 10) {
           detalles++;
           await sleep(rnd(900, 2200));
           const h = await pedirLi('/sales-api/salesApiMessagingThreads/' + encodeURIComponent(t.id) + '?decoration=' + DECO_HILOS + '&count=1&messageCount=10');
@@ -716,7 +732,7 @@
       hilos.push({ miembro, nombre: otro.fullName || '', ultimo, suyo });
     }
     await chrome.storage.local.set({ salesSuyo: suyoCache });
-    return { hilos, perfiles, slug };
+    return { hilos, perfiles, slug, completo };
   }
 
   async function salesFichas(pedir, rapido) {   // rapido: el perfil que tienes delante
@@ -755,7 +771,7 @@
   }
 
   chrome.runtime.onMessage.addListener((m, _s, send) => {
-    if (m && m.cmd === 'sales_leer') { salesLeer(m.amplio).then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
+    if (m && m.cmd === 'sales_leer') { salesLeer(m.desde).then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
     if (m && m.cmd === 'sales_fichas') { salesFichas(m.pedir, m.rapido).then(send).catch(() => send({ contactos: [] })); return true; }
     if (m && m.cmd === 'diagnostico') {
       (async () => { let bat = null; try { const b = await Promise.race([navigator.getBattery(), sleepLocal(600).then(() => null)]); if (b) bat = { nivel: Math.round(b.level * 100), cargando: b.charging }; } catch (_) {} send({ visibilidad: document.visibilityState, listo: document.readyState, bateria: bat, ejecutando: !!window.__novaEjecutando, traza: traza.slice(-10) }); })();

@@ -445,15 +445,15 @@ async function salesSync(tabId) {
   salesEnCurso = true;
   try {
     const { ultimoSalesOk } = await chrome.storage.local.get({ ultimoSalesOk: 0 });
-    const amplio = Date.now() - ultimoSalesOk > PARON_MS;
+    const desde = ultimoSalesOk ? ultimoSalesOk - 3600e3 : Date.now() - 3 * 86400e3;   // hasta dónde bajar en la bandeja
     await chrome.storage.local.set({ ultimoSales: Date.now() });
     const { identidad } = await get();
     const permiso = await api('/ext/sales', { li_slug: identidad && identidad.slug, preguntar: true });
     if (!permiso.ok) return;   // cuenta en pausa o restringida en Nova: no se toca LinkedIn
-    const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer', amplio });
+    const r = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_leer', desde });
     if (!r || !r.hilos) return;   // sin Sales Navigator en esta cuenta, o LinkedIn pide esperar
     const n = await api('/ext/sales', { li_slug: r.slug, hilos: r.hilos });
-    await chrome.storage.local.set({ ultimoSalesOk: Date.now() });
+    if (r.completo) await chrome.storage.local.set({ ultimoSalesOk: Date.now() });
     const pedir = (n.pedir || []).map(p => ({ contact_id: p.contact_id, perfil: p.perfil || r.perfiles[p.miembro] }));
     if (!pedir.length) return;
     const f = await chrome.tabs.sendMessage(tabId, { cmd: 'sales_fichas', pedir });
