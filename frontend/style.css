@@ -21986,6 +21986,8 @@ body.ibx-lb-open{overflow:hidden}
 
 .cpm-addl { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; color: #213856; font-family: inherit; font-size:14px; cursor: pointer; padding: 2px 0 12px 4px;line-height:20px}
 .cpm-addl:hover { color: #2F6BFF; }
+.cpm-noemail { margin-left: 14px; color: #6C6862; }
+.cpm-noemail.is-on { color: #B45309; }
 .cpm-more[hidden] { display: none; }
 
 .cpm-boardbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }

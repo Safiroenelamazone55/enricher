@@ -30233,6 +30233,20 @@ ${rhead}${foot}
       _renderBody();
     } catch (e) { showBanner('Error: ' + e.message, 'error'); }
   }
+  function lmAskNoEmail(cid) {
+    _llModal('¿No tiene email?', `<p class="ll-m__p">Se saltarán sus pasos de email y seguirá con los demás (LinkedIn, llamada, WhatsApp o tarea).</p><p class="ll-m__p">Puedes deshacerlo o agregar el email más adelante.</p>`,
+      `<button class="ll-btn" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="ll-pri" onclick="LeadManagerModule.llModalClose();LeadManagerModule.lmSetNoEmail(${cid},true)">Sí, no tiene email</button>`, 420);
+  }
+  async function lmSetNoEmail(cid, value) {
+    try {
+      const r = await apiFetch(`${API}/lm/contacts/${cid}/no-email`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'No se pudo guardar');
+      const seqId = _cpTaskCtx && _cpTaskCtx.seqId;
+      if (seqId) await _cpRefresh(seqId); else await _reloadContacts();
+      showBanner(value ? '✓ Sin email: se saltan sus pasos de email' : '✓ Marca quitada', 'success');
+      openContactPage(cid, { seqId });
+    } catch (e) { showBanner('Error: ' + e.message, 'error'); }
+  }
   async function lmToggleBounced(cid) {
     const c = (_contacts || []).find(x => x.id === cid); const to = (c && c.email_status) === 'bounced' ? '' : 'bounced';
     try {
@@ -31627,6 +31641,7 @@ ${rhead}${foot}
       const c0 = (_contacts || []).find(x => x.id === cid);
       const en0 = c0 && (c0.sequences || []).find(s => s.id === st.sequence_id);
       if (en0 && String(en0.skip_canales || '').split(',').includes(st.canal)) return false;
+      if (st.canal === 'email' && c0 && c0.sin_email && !c0.email) return false;   // «No tiene email»: sus pasos de email se saltan
     }
     // Todas las condiciones del paso deben cumplirse a la vez (las externas de una rama anidada + la propia).
     for (const c of _stepConds(st)) {
@@ -45261,7 +45276,7 @@ ${rhead}${foot}
     const box = (label, inner) => `<div class="cpm-f"><span class="cpm-f__l">${label}</span>${inner}</div>`;
     const F = (f, label, val, ico, extra) => box(label, `<span class="cpm-f__box"><i>${_llI(_CPI[ico] || _CPI.user, 15)}</i><input data-f="${f}" value="${esc(val || '')}" placeholder="Añadir" onchange="LeadManagerModule.cpSave(${id})">${extra || ''}</span>`);
     const goBtn = (href, tip, svg) => `<a class="cpm-f__go" href="${esc(_goUrl(href))}" target="_blank" rel="noopener" title="${tip}" onclick="event.stopPropagation()">${svg}</a>`;
-    const emailBox = box('Emails', `<span class="cpm-f__box"><i>${_llI(_CPI.mail, 15)}</i><input data-f="email" value="${esc(c.email || '')}" placeholder="Añadir email" onchange="LeadManagerModule.cpSave(${id})">${c.email ? _infoCopyBtn(c.email, 'Copiar email') : ''}<span class="cpm-fxi">${_fxSearchIcons(c)}</span></span>`);
+    const emailBox = box('Emails', `<span class="cpm-f__box"><i>${_llI(_CPI.mail, 15)}</i><input data-f="email" value="${esc(c.email || '')}" placeholder="${c.sin_email && !c.email ? 'Sin email' : 'Añadir email'}" onchange="LeadManagerModule.cpSave(${id})">${c.email ? _infoCopyBtn(c.email, 'Copiar email') : ''}<span class="cpm-fxi">${_fxSearchIcons(c)}</span></span>`);
     const dt = c.created_at ? new Date(c.created_at) : null;
     const ago = dt && !isNaN(dt) ? (() => { const d = Math.floor((Date.now() - dt) / 864e5); return d <= 0 ? 'Hoy' : d === 1 ? 'Hace 1 día' : d < 30 ? `Hace ${d} días` : d < 365 ? `Hace ${Math.floor(d / 30)} mes${Math.floor(d / 30) > 1 ? 'es' : ''}` : `Hace ${Math.floor(d / 365)} año${Math.floor(d / 365) > 1 ? 's' : ''}`; })() : '';
     const dateBox = dt && !isNaN(dt) ? box('Fecha de añadido', `<span class="cpm-f__box cpm-f__box--ro"><i>${_llI(_CPI.cal, 15)}</i><span class="cpm-f__v">${dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}</span><em>${ago}</em></span>`) : '';
@@ -45273,7 +45288,10 @@ ${rhead}${foot}
       ${emailBox}
       <div class="cpm-more" ${c.email_personal ? '' : 'hidden'}>${F('email_personal', 'Email adicional', c.email_personal, 'mail', c.email_personal ? _infoCopyBtn(c.email_personal, 'Copiar email') : '')}</div>
       ${c.email_personal ? '' : `<button type="button" class="cpm-addl" onclick="var m=this.previousElementSibling;m.hidden=false;this.remove();m.querySelector('input').focus()">${_llI('<path d="M12 5v14M5 12h14"/>', 14)} Añadir email</button>`}
-      ${F('telefono', 'Teléfono principal', c.telefono, 'phone', c.telefono ? _infoCopyBtn(c.telefono, 'Copiar teléfono') : '')}
+      ${c.email ? '' : c.sin_email
+        ? `<button type="button" class="cpm-addl cpm-noemail is-on" onclick="LeadManagerModule.lmSetNoEmail(${id},false)" title="Quitar la marca: sus pasos de email vuelven a aplicar">Sin email · deshacer</button>`
+        : `<button type="button" class="cpm-addl cpm-noemail" onclick="LeadManagerModule.lmAskNoEmail(${id})" title="Saltar sus pasos de email">${_llI('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>', 14)} No tiene email</button>`}
+      ${F('telefono','Teléfono principal', c.telefono, 'phone', c.telefono ? _infoCopyBtn(c.telefono, 'Copiar teléfono') : '')}
       <div class="cpm-more" ${c.movil ? '' : 'hidden'}>${F('movil', 'Teléfono adicional (móvil)', c.movil, 'phone', c.movil ? _infoCopyBtn(c.movil, 'Copiar móvil') : '')}</div>
       ${c.movil ? '' : `<button type="button" class="cpm-addl" onclick="var m=this.previousElementSibling;m.hidden=false;this.remove();m.querySelector('input').focus()">${_llI('<path d="M12 5v14M5 12h14"/>', 14)} Añadir teléfono</button>`}
       ${F('nombre', 'Nombre', c.nombre, 'user')}${F('apellido', 'Apellido', c.apellido, 'user')}
@@ -48222,7 +48240,7 @@ ${rhead}${foot}
     reportPause, reportSkip, openViews, applyView, saveView, deleteView, clearAllViews, dashTab, dashSet, dashClear, dashGran, seqMetRange, wsLogoUpload, wsLogoDelete, dlNotaShare, puPublish, puToggle, puDel, portalLogoOpen, portalLogoClose, lgTrimExisting, lgFrame, lgReset, lgBg, lgSelect, lgUpload, lgDelete, lgSave, pcToggle, pcPick, pcSend, pcAttach, pcUnpend, portalCreate, portalReset, portalToggle, portalDel, portalSecs, portalSub, portalFlag, portalPreviewAviso, portalAccessOpen, portalAccessClose, reportOpen, reportClose, reportMode, reportActivate, reportSched, suOpen, suClose, suEdit, suToggleItem, suAddItem, suRmItem, suAddPhase, suRmPhase, suSave, reportAdd, reportAddInput, reportRm, reportLang, reportNote, reportPreview, reportSend, portalGen, portalEdit, portalEditSave, portalSec, portalNota, portalChatSend, portalCopy,
     taskSetView, taskSetFilter, calPrev, calNext, calToday,
     lmSetDisposition, seqDoDisposition, seqMarkAccepted, seqAskAccepted, cpSetStage,
-    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColSort, llThDragStart, llThDragOver, llThDragLeave, llThDrop, llThDragEnd, llColInfo, llColHide, cmDo, cmRun, cmSub, csAncho, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
+    llVarNew, llVarToken, llVarCreate, llVarCopy, llVarEdit, llColSort, llThDragStart, llThDragOver, llThDragLeave, llThDrop, llThDragEnd, llColInfo, llColHide, cmDo, cmRun, cmSub, csAncho, colDup, colDel, llColPanel, llDnsNew, csClose, csSet, csPick, csSel, csUsar, csPrompt, csVars, csIns, csProbar, csGuardar, nvElegir, nvPaint, nvIa, nvSet, nvIns, varPick, vpQ, vpTab, vpKey, vpPon, vpCrear, vuCrear, seqRunMenu, seqDoAccepted, seqDoInteraction, seqDoNoLinkedIn, seqDoBounced, seqDoNoWhatsapp, seqDoNoPhone, lmToggleNoLinkedIn, lmToggleNoWhatsapp, lmToggleNoPhone, lmAskNoEmail, lmSetNoEmail,lmToggleBounced, lmToggleManualEmail, ctToggleBounced,
     seqDoDataIssue, seqDoDataIssuePick, ctToggleDataIssue, lmResumeDataIssue, seqOpenMark,
     lmSetPageSize, ctGoPage, coGoPage, seqCtGoPage, seqCoGoPage, seqCtSetEstado, seqCtSetDisp, seqCtSetLang, seqCtSelToggle, seqCtSelAll, seqCtSelClear, seqCtSelAddToSeq, seqTaskSetCanal,
     ldSetResult, ldCopy, ldPdf, ldTogglePorCalificar, ldSetCli, ldSetSeq, ldSetCamp, ldSetQ, ldAddNote, ldMeet, ldToDeal, ldEditNote, ldExport,

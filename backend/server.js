@@ -6677,6 +6677,30 @@ app.post('/api/lm/contacts/:id/no-phone', requireAuth, async (req, res) => {
     res.json({ ok: true, no_phone: value });
   } catch (err) { console.error('[lm-nophone]', err.message); res.status(500).json({ error: 'Error al actualizar' }); }
 });
+// «No tiene email»: se saltan sus pasos de email (ver _condMatch) y quien estaba parado por faltarle el email vuelve a andar. value=false revierte.
+app.post('/api/lm/contacts/:id/no-email', requireAuth, async (req, res) => {
+  const uid = req.workspaceOwnerId, cid = req.params.id;
+  const value = !!(req.body || {}).value;
+  try {
+    const r = await pool.query(`UPDATE lm_contacts SET sin_email=$1, data_issue=CASE WHEN $1 AND data_issue='falta_email' THEN '' ELSE data_issue END, updated_at=NOW()
+      WHERE id=$2 AND user_id=$3 RETURNING outbound_client_id`, [value, cid, uid]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Contacto no encontrado' });
+    await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado) VALUES ($1,$2,$3,'nota',$4,NOW(),'hecha')`,
+      [uid, cid, r.rows[0].outbound_client_id || null, value ? 'Marcado «No tiene email» → salta sus pasos de email' : 'Quitada la marca «No tiene email»']);
+    let reanudadas = 0;
+    if (value) {
+      const { rows } = await pool.query(`UPDATE lm_contact_sequences cs SET estado='activo', paused_reason='', next_action_at=NOW()
+         FROM sequences s, lm_contacts k
+        WHERE s.id=cs.sequence_id AND k.id=cs.contact_id AND cs.user_id=$1 AND cs.contact_id=$2 AND cs.estado='pausado' AND cs.paused_reason IN ('sin_email','dato_falta_email')
+          AND COALESCE(k.disposition,'') NOT IN ('respondio','interesado','mas_adelante','reunion','derivado','no_es_persona','no_interesado','no_califica','no_contactar')
+        RETURNING s.nombre`, [uid, cid]);
+      reanudadas = rows.length;
+      for (const x of rows) await pool.query(`UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente' AND tipo='tarea' AND nota=$3`,
+        [uid, cid, `[${x.nombre}] Contacto sin email — agregar email para reanudar`]);
+    }
+    res.json({ ok: true, sin_email: value, reanudadas });
+  } catch (err) { console.error('[lm-noemail]', err.message); res.status(500).json({ error: 'Error al actualizar' }); }
+});
 // Estado manual del email: 'bounced' (rebotó — pausa sus secuencias para corregirlo),
 // 'manual' (ingresado/confirmado a mano → enviable) o '' (volver a "sin verificar").
 // Corregir el email de un contacto sin salir de Tareas: lo guarda como "sin verificar", reanuda las secuencias que se pausaron por email

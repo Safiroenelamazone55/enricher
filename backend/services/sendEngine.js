@@ -484,6 +484,11 @@ async function _condOne(pool, c, enr, mode) {
   return _NEG.has(c.cond) ? !val : val;
 }
 async function _condMatch(pool, step, enr, mode) {
+  // Contacto marcado «No tiene email»: sus pasos de email no le aplican (si luego se agrega uno, vuelven a aplicar).
+  if (step && step.canal === 'email') {
+    const { rowCount } = await pool.query(`SELECT 1 FROM lm_contacts WHERE id=$1 AND sin_email AND COALESCE(email,'')=''`, [enr.contact_id]);
+    if (rowCount) return false;
+  }
   await _ensureConds(pool, step);
   for (const c of _condList(step)) if (!(await _condOne(pool, c, enr, mode || 'live'))) return false;
   return true;

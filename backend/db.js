@@ -1696,6 +1696,8 @@ async function initDb() {
     // incorrecto (no ausente — la ausencia de dato ya se detecta sola sin necesitar esta marca).
     await pool.query(`ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS no_whatsapp BOOLEAN NOT NULL DEFAULT FALSE;`);
     await pool.query(`ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS no_phone    BOOLEAN NOT NULL DEFAULT FALSE;`);
+    // «No tiene email» (confirmado a mano, reversible): sus pasos de email no le aplican mientras no tenga uno.
+    await pool.query(`ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS sin_email   BOOLEAN NOT NULL DEFAULT FALSE;`);
     // Canales omitidos POR INSCRIPCIÓN (coma-separados). Antes los canales "no válidos" se omitían en TODAS las secuencias
     // del contacto; ahora la omisión es de la secuencia donde se marcó y el dato queda en el contacto como aviso.
     {
