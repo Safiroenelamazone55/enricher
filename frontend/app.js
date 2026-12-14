@@ -995,6 +995,15 @@ function renderHome() {
   }
 }
 function _renderHomeInner(grid) {
+  // Inicio = la sala de trabajo (la oficina en 3D). En pantallas angostas queda la cuadrícula de módulos.
+  if (window.innerWidth > 900) {
+    const pane = document.getElementById('pane-home');
+    if (!pane.querySelector('#sala-frame')) {
+      pane.querySelector('.home-page').style.display = 'none';
+      pane.insertAdjacentHTML('beforeend', '<iframe id="sala-frame" src="/sala/" title="Sala de trabajo" allow="local-network-access; loopback-network; local-network" style="display:block;width:100%;height:100%;border:0"></iframe>');
+    }
+    return;
+  }
   // Saludo y fecha (la pantalla de inicio de los módulos: sobria, sin adornos)
   try {
     const u = window._authUser || {}, h = new Date().getHours();
@@ -1074,8 +1083,10 @@ function _applyHomeMode(on) {
   document.querySelectorAll('.snav-mod').forEach(b => b.classList.remove('active'));
   // Header: logo de Nova en Home, icono+nombre del modulo dentro de un
   // modulo -- pedido explicito (referencia Odoo).
-  document.getElementById('gtb-brand')?.classList.toggle('hidden', !on);
-  document.getElementById('gtb-mod-brand')?.classList.toggle('hidden', !!on);
+  const sala = !!on && window.innerWidth > 900; // en la sala, el desplegable de módulos se queda a mano
+  document.getElementById('gtb-brand')?.classList.toggle('hidden', !on || sala);
+  document.getElementById('gtb-mod-brand')?.classList.toggle('hidden', !!on && !sala);
+  try { window.ModSwitch?.refresh(); } catch (_) {}
 }
 
 // "Ventana" de un proyecto puntual — pedido explícito 2026-09-02: entrar a un
@@ -1122,7 +1133,10 @@ const ModSwitch = (() => {
     const u = window._authUser || {}, datosOk = !!(u.isOwner || !u.permisos || (u.permisos.datos && u.permisos.datos.n > 0));
     return [...ORDER.map(id => HOME_MODULES.find(m => m.id === id)).filter(Boolean), ...HOME_MODULES.filter(m => !ORDER.includes(m.id))].filter(m => m.id !== 'cantera' || datosOk);
   };
-  const inner = mod => '<span class="msw-ic">' + icoOf(mod) + '</span><span class="msw-nm">' + esc(_MOD_TITLES[mod] || 'Módulos') + '</span>' + CHEV;
+  const inner = mod => {
+    const casa = document.getElementById('appShell')?.classList.contains('home-mode');
+    return '<span class="msw-ic">' + (casa ? HOME_ICO : icoOf(mod)) + '</span><span class="msw-nm">' + esc(casa ? 'Sala de trabajo' : _MOD_TITLES[mod] || 'Módulos') + '</span>' + CHEV;
+  };
   const refresh = () => document.querySelectorAll('.msw-btn').forEach(b => { b.innerHTML = inner(_activeModule); });
   let menu = null, anchor = null;
   const close = () => { if (!menu) return; menu.remove(); menu = null; if (anchor) anchor.classList.remove('open'); anchor = null; document.removeEventListener('mousedown', fuera, true); document.removeEventListener('keydown', tecla, true); window.removeEventListener('resize', close); };
@@ -1143,10 +1157,11 @@ const ModSwitch = (() => {
   };
   const open = btn => {
     close(); anchor = btn; btn.classList.add('open');
-    const items = [{ id: '__home', name: 'Inicio', desc: 'Todas tus aplicaciones' }, ...lista()];
+    const items = [{ id: '__home', name: 'Sala de trabajo', desc: 'Tu oficina virtual y tus pendientes' }, ...lista()];
     menu = document.createElement('div'); menu.className = 'msw-menu'; menu.setAttribute('role', 'menu');
     menu.innerHTML = '<ul>' + items.map(m => {
-      const on = m.id === _activeModule && !document.getElementById('appShell')?.classList.contains('home-mode');
+      const casa = document.getElementById('appShell')?.classList.contains('home-mode');
+      const on = casa ? m.id === '__home' : m.id === _activeModule;
       return '<li><a class="msw-item' + (on ? ' on' : '') + '" role="menuitem" tabindex="0" data-id="' + esc(m.id) + '"><span class="msw-tile">' + (m.id === '__home' ? HOME_ICO : icoOf(m.id)) + '</span><span class="msw-tx"><b>' + esc(m.name) + '</b><small>' + esc(m.desc || '') + '</small></span>' + (on ? '<span class="msw-ck">' + CHECK + '</span>' : '') + '</a></li>';
     }).join('') + '</ul>';
     document.body.appendChild(menu);
