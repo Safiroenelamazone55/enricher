@@ -7232,9 +7232,7 @@ app.get('/api/lm/mailboxes/:id/health', requireAuth, async (req, res) => {
 async function _rampStatus(mbId, uid, tz) {
   const { rows: [r] } = await pool.query(`
     SELECT mb.id, mb.daily_limit, mb.ramp_on, mb.ramp_auto, mb.ramp_techo, mb.ramp_start, mb.ramp_step, mb.ramp_target, to_char(mb.ramp_started_on,'YYYY-MM-DD') AS started_on,
-           (SELECT COUNT(*)::int FROM lm_messages mm JOIN sequences ss ON ss.id = mm.sequence_id
-             WHERE ss.outbound_client_id = mb.outbound_client_id AND mm.estado IN ('sent','replied','bounced')
-               AND (mm.sent_at AT TIME ZONE $3)::date = (NOW() AT TIME ZONE $3)::date) AS sent_today,
+           nv_mb_sent(mb.id, $3) AS sent_today,
            CASE WHEN mb.ramp_started_on IS NULL THEN 0 ELSE FLOOR(GREATEST(((NOW() AT TIME ZONE $3)::date - mb.ramp_started_on), 0)::numeric / 7)::int END AS semana
       FROM lm_mailboxes mb WHERE mb.id=$1 AND mb.user_id=$2`, [mbId, uid, tz]);
   if (!r) return null;
@@ -7314,16 +7312,15 @@ app.put('/api/lm/mailboxes/:id/ramp', requireAuth, async (req, res) => {
     const b = req.body || {};
     const clamp = (v, lo, hi, def) => { const n = parseInt(v); return isNaN(n) ? def : Math.min(hi, Math.max(lo, n)); };
     const limForm = (b.limit === '' || b.limit == null) ? null : clamp(b.limit, 1, 5000, null);
-    // al ACTIVAR el ajuste automático con un límite fijo escrito, ese número pasa a ser el punto de partida de la rampa
-    const nuevoAuto = auto && !(b.auto === undefined);
-    const on = auto ? true : !!b.on;
-    let start = clamp(b.start, 1, 200, 5), step = clamp(b.step, 1, 200, 5), target = clamp(b.target, start, 1000, 30);
-    if (nuevoAuto && !cur.ramp_auto && limForm) { start = Math.min(limForm, 200); target = Math.max(limForm, target); }
     const tz = await _tzOfUser(req.user && req.user.id);
     const { rows: [cur] } = await pool.query('SELECT ramp_on, ramp_started_on, ramp_auto FROM lm_mailboxes WHERE id=$1 AND user_id=$2', [req.params.id, req.workspaceOwnerId]);
     if (!cur) return res.status(404).json({ error: 'Buzón no encontrado' });
     // Ajuste automático: si está activo manda sobre el límite fijo (que queda apagado) y obliga a tener la rampa encendida
     const auto = b.auto === undefined ? !!cur.ramp_auto : !!b.auto;
+    const on = auto ? true : !!b.on;
+    let start = clamp(b.start, 1, 200, 5), step = clamp(b.step, 1, 200, 5), target = clamp(b.target, start, 1000, 30);
+    // al ACTIVAR el ajuste automático con un límite fijo escrito, ese número pasa a ser el punto de partida de la rampa
+    if (auto && !cur.ramp_auto && limForm) { start = Math.min(limForm, 200); target = Math.max(limForm, target); }
     // al encender (o si nunca tuvo fecha) la rampa arranca hoy; apagar y volver a encender la reinicia
     const restart = on && (!cur.ramp_on || !cur.ramp_started_on);
     await pool.query(`UPDATE lm_mailboxes SET ramp_on=$3, ramp_start=$4, ramp_step=$5, ramp_target=$6,
