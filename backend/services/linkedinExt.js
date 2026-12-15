@@ -582,11 +582,12 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanza
           FROM lm_contact_sequences cs
           JOIN sequences s ON s.id = cs.sequence_id AND s.estado = 'activa' AND s.linkedin_auto
           JOIN lm_contacts k ON k.id = cs.contact_id
+          LEFT JOIN lm_custom_field_labels pfl ON pfl.user_id = cs.user_id AND pfl.entity = 'contact' AND lower(trim(pfl.label)) = 'prioridad'
           JOIN LATERAL (SELECT * FROM sequence_steps ss WHERE ss.sequence_id = cs.sequence_id ORDER BY ss.dia ASC, ss.orden ASC, ss.id ASC OFFSET GREATEST(cs.paso - 1, 0) LIMIT 1) st ON TRUE
          WHERE cs.estado = 'activo' AND (cs.next_action_at IS NULL OR cs.next_action_at <= NOW()) AND st.canal = 'linkedin'
            AND st.accion IN ('invite_nota','invite','mensaje','visita','like','follow','comentario','inmail')
            AND NOT EXISTS (SELECT 1 FROM li_actions a WHERE a.contact_id = cs.contact_id AND a.step_id = st.id AND a.estado <> 'cancelled')   -- una acción cancelada (p. ej. al pausar la campaña) no cuenta: al reanudar, el paso vuelve a la cola
-         ORDER BY (cs.paso > 1) DESC, cs.next_action_at ASC NULLS FIRST LIMIT 40`);
+         ORDER BY (cs.paso > 1) DESC, (CASE lower(trim(COALESCE(NULLIF(CASE pfl.field_key WHEN 'campo1' THEN k.campo1 WHEN 'campo2' THEN k.campo2 WHEN 'campo3' THEN k.campo3 WHEN 'campo4' THEN k.campo4 WHEN 'campo5' THEN k.campo5 WHEN 'campo6' THEN k.campo6 WHEN 'campo7' THEN k.campo7 WHEN 'campo8' THEN k.campo8 WHEN 'campo9' THEN k.campo9 WHEN 'campo10' THEN k.campo10 END, ''), k.contact_priority, ''))) WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baja' THEN 2 ELSE 3 END) ASC, cs.next_action_at ASC NULLS FIRST LIMIT 40`);
       const se = sendEngine();
       const cupoEntrada = new Map();   // «contactos que entran por día» (drip): cuántos del primer paso caben todavía hoy en cada secuencia
       for (const e of pend) {

@@ -13226,6 +13226,9 @@ app.post('/api/activities', requireAuth, async (req, res) => {
         String(b.tipo).slice(0, 40), b.canal || '', b.nota || '', b.fecha || new Date().toISOString(), estado, b.sentimiento || '',
         String(b.variant || '').slice(0, 60), String(b.autor || '').slice(0, 120), !!b.portal_visible,
         b.enviado_texto ? String(b.enviado_texto).slice(0, 8000) : null, b.enviado_desde ? String(b.enviado_desde).slice(0, 200) : null]);
+    // Paso de LinkedIn hecho a mano: el perfil desde el que se envió queda como el de esa persona (los mensajes siguientes salen del mismo)
+    { const lc = parseInt(b.li_cuenta_id, 10), ct = parseInt(b.contact_id, 10);
+      if (lc > 0 && ct > 0) await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$3 WHERE id=$1 AND user_id=$2 AND EXISTS (SELECT 1 FROM li_accounts a WHERE a.id=$3 AND a.user_id=$2)`, [ct, req.workspaceOwnerId, lc]).catch(() => {}); }
     res.status(201).json(rows[0]);
   } catch (err) { console.error('[act] POST error:', err.message); res.status(500).json({ error: 'Error al crear actividad' }); }
 });

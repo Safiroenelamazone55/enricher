@@ -23382,6 +23382,7 @@ const LeadManagerModule = (() => {
     if (!_lmCustomFieldsLoaded) {
       _lmCustomFieldsLoaded = true;
       apiFetch(`${API}/lm/custom-fields`).then(r => r && r.ok && r.json().then(j => { _lmCustomFields = { company: j.company || [], contact: j.contact || [] }; _renderBody(); })).catch(() => {});
+      try { _tkLiCargar(); } catch (_) {}   // remitentes (perfiles de LinkedIn) para el filtro y el «Desde» de las tareas
     }
     try {
       const [lr, cr, cmr, sr, str, ar, cor, ctr, tplr, mbr, fer, fres] = await Promise.all([
@@ -31841,6 +31842,7 @@ ${rhead}${foot}
   }
   // Desde dónde sale lo que se envía a mano: el buzón del cliente (email) o, en LinkedIn, el perfil con el que se envió (lo anota FLOW si lo detecta)
   function _seqDesde(seqId, st) {
+    if (st.canal === 'linkedin') { const a = (_tkLi.lista || []).find(x => x.id === _cpLiDesde); return a ? 'LinkedIn · ' + (a.li_slug || _tkLiEtiqueta(a)) : null; }
     if (st.canal !== 'email') return null;
     const sq = _sequences.find(x => x.id === seqId), ob = _clients.find(x => x.id === (sq && sq.outbound_client_id)) || {};
     return (ob.from_email || '').trim() || null;
@@ -31854,7 +31856,7 @@ ${rhead}${foot}
     const tipoMap = { email: 'email_enviado', linkedin: 'linkedin_msg', call: 'llamada', whatsapp: 'nota', task: 'nota' };
     const _v = st ? _stepVariant(st, c) : null;
     const _vn = (_v && st && _stepVariants(st).length > 1) ? ` · Variante ${_v.nombre || '?'}` : '';
-    if (st) await apiFetch(`${API}/activities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, outbound_client_id: (c && c.outbound_client_id) || null, tipo: tipoMap[st.canal] || 'nota', canal: st.canal === 'whatsapp' ? (st.accion === 'llamada' ? 'whatsapp_llamada' : 'whatsapp_mensaje') : (st.canal || ''), nota: `Paso ${e.paso}: ${_stAcc(st)}${_vn}`, enviado_texto: (_seqDoText || '').trim() || null, enviado_desde: _seqDesde(seqId, st), fecha: _localISO(), estado: 'hecha', variant: (_v && _stepVariants(st).length > 1) ? String(_v.nombre || 'A') : '' }) });
+    if (st) await apiFetch(`${API}/activities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, outbound_client_id: (c && c.outbound_client_id) || null, tipo: tipoMap[st.canal] || 'nota', canal: st.canal === 'whatsapp' ? (st.accion === 'llamada' ? 'whatsapp_llamada' : 'whatsapp_mensaje') : (st.canal || ''), nota: `Paso ${e.paso}: ${_stAcc(st)}${_vn}`, enviado_texto: (_seqDoText || '').trim() || null, enviado_desde: _seqDesde(seqId, st), li_cuenta_id: (st.canal === 'linkedin' && _cpLiDesde) ? _cpLiDesde : null, fecha: _localISO(), estado: 'hecha', variant: (_v && _stepVariants(st).length > 1) ? String(_v.nombre || 'A') : '' }) });
     const nextEff = eff >= 0 ? _effIdx(steps, cid, eff + 1) : -1;   // siguiente paso que aplica al contacto
     const body = nextEff < 0 ? { estado: 'terminado' } : { paso: nextEff + 1 };
     await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -32756,8 +32758,24 @@ ${rhead}${foot}
     const otros = ['sn'].filter(k => !d || k !== d.kind).map(k => URL_[k]
       ? `<button type="button" class="cp-ch cp-ch--ic cp-ch--lisec" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${k}')" title="Abrir ${NOM[k]}" aria-label="Abrir ${NOM[k]}">${_LI_ICO[k]}</button>`
       : '').join('');
-    return main + (otros ? `<span class="cp-ch-grp">${otros}</span>` : '');
+    return main + (otros ? `<span class="cp-ch-grp">${otros}</span>` : '') + _cpLiDesdeHtml(cid, st);
   }
+  // «Desde»: perfil de LinkedIn con el que se envía este paso. Si la persona ya tiene perfil (le llegó la invitación desde ahí), ese; si no, el último que se usó con este cliente.
+  let _cpLiDesde = 0;
+  function _cpLiDesdeHtml(cid, st) {
+    if (!['invite_nota', 'invite', 'mensaje', 'inmail'].includes(st.accion)) { _cpLiDesde = 0; return ''; }
+    const sq = _sequences.find(x => x.id === st.sequence_id), cli = (sq && sq.outbound_client_id) || 0, L = _tkLiDelCliente(cli);
+    _tkLiCargar();
+    if (!L.length) return '';
+    const c = _contacts.find(x => x.id === cid) || {};
+    let sel = c.li_cuenta_id && L.some(a => a.id === c.li_cuenta_id) ? c.li_cuenta_id : 0;
+    if (!sel) { try { sel = parseInt(localStorage.getItem('lm_li_desde_' + cli) || '0', 10) || 0; } catch (_) {} }
+    if (!L.some(a => a.id === sel)) sel = L[0].id;
+    _cpLiDesde = sel;
+    const fijo = !!(c.li_cuenta_id && L.some(a => a.id === c.li_cuenta_id) && st.accion === 'mensaje');
+    return `<label class="cp-from" title="${fijo ? 'La invitación salió de este perfil: el mensaje debe salir del mismo' : 'Perfil de LinkedIn desde el que lo envías'}"><span>Desde</span><select onchange="LeadManagerModule.cpLiDesde(this.value,${cli})">${L.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(_tkLiEtiqueta(a))}</option>`).join('')}</select></label>`;
+  }
+  function cpLiDesde(v, cli) { _cpLiDesde = parseInt(v, 10) || 0; try { localStorage.setItem('lm_li_desde_' + cli, String(_cpLiDesde)); } catch (_) {} }
   const _LI_GUIA = {
     visita: 'Abre su <b>perfil</b> (no solo su actividad) y recórrelo un momento. Le saldrás en «Quién vio tu perfil» si tu visibilidad está en <b>Nombre y titular</b>; LinkedIn y Sales Navigator tienen cada uno su ajuste.',
     follow: 'Abre su perfil y pulsa <b>Seguir</b> (a veces está dentro de «Más»).',
@@ -33580,12 +33598,17 @@ ${rhead}${foot}
   // ═══════════ Tareas (réplica de Lemlist): vistas definidas por filtros, chips editables, filtro avanzado ═══════════
   const _tk = { view: 'mis', q: '', tree: null, filtOpen: true, classic: false, cols: null, cur: 'mis', seq: 0 };
   const _TK_VIEWS = [['mis', 'Mis tareas', 'M13 2 3 14h9l-1 8 10-12h-9l1-8z'], ['llamadas', 'Llamadas', 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'], ['revisar', 'Para revisar', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'], ['calientes', 'Prospectos calientes', 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z'], ['respuestas', 'Respuestas de prospectos', 'M9 14 4 9l5-5M20 20v-7a4 4 0 0 0-4-4H4'], ['todas', 'Todas las tareas', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
-  const _TK_COLS = [['titulo', 'Tipo de tarea y título', 1], ['due', 'Fecha de vencimiento'], ['campo', 'Campo asociado'], ['score', 'Puntuación del prospecto'], ['cargo', 'Título del puesto'], ['empresa', 'Empresa'], ['origen', 'Origen de la campaña'], ['perfil', 'Perfil de LinkedIn'], ['prioridad', 'Prioridad']];
+  const _TK_COLS = [['titulo', 'Tipo de tarea y título', 1], ['due', 'Fecha de vencimiento'], ['campo', 'Campo asociado'], ['score', 'Puntuación del prospecto'], ['cargo', 'Título del puesto'], ['empresa', 'Empresa'], ['origen', 'Origen de la campaña'], ['perfil', 'Remitente'], ['prioridad', 'Prioridad']];
   const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa', 'perfil'];
   // Perfiles de LinkedIn de la cuenta: se bajan una vez para la columna y el filtro «Perfil de LinkedIn» de Tareas
   const _tkLi = { lista: [], cargado: false };
   // «perfil · 74/100 esta semana»: invitaciones de la semana (las de FLOW y las que FLOW vio enviar a mano) frente al tope semanal del perfil
-  const _tkLiEtiqueta = a => { const n = String(a.nombre || ''); const i = n.lastIndexOf(' · '); const base = (i >= 0 ? n.slice(i + 3) : n) || a.li_slug || ('Perfil ' + a.id); const u = a.hoy && a.hoy.inv_semana, t = a.efectivos && a.efectivos.inv_semana; return (u != null && t) ? `${base} · ${u}/${t} esta semana` : base; };
+  const _tkLiEtiqueta = (a, conCliente) => { const n = String(a.nombre || ''); const i = n.lastIndexOf(' · '); const base = ((conCliente && i > 0 ? n.slice(0, i) + ' · ' : '') + ((i >= 0 ? n.slice(i + 3) : n) || a.li_slug || ('Perfil ' + a.id))); const u = a.hoy && a.hoy.inv_semana, t = a.efectivos && a.efectivos.inv_semana; return (u != null && t) ? `${base} · ${u}/${t} esta semana` : base; };
+  // Perfiles de LinkedIn (remitentes) asociados al cliente que se está viendo; sin cliente elegido, todos
+  function _tkLiDelCliente(cid) {
+    const c = cid || _gcli || 0;
+    return (_tkLi.lista || []).filter(a => a.estado !== 'pausada' || a.outbound_client_id).filter(a => !c || (Array.isArray(a.clientes) ? a.clientes.includes(c) : a.outbound_client_id === c));
+  }
   function _tkLiCargar() {
     if (_tkLi.cargado) return; _tkLi.cargado = true;
     apiFetch(`${API}/li/accounts`).then(r => r.ok ? r.json() : null).then(j => { const l = j && (j.accounts || j); if (Array.isArray(l)) { _tkLi.lista = l; if (_section === 'tasks' || document.getElementById('tk-body')) { try { _renderBody(); } catch (_) {} } } }).catch(() => {});
@@ -33619,7 +33642,8 @@ ${rhead}${foot}
       out.push({ kind: 'act', key, tipo: rev ? 'revisar' : (a.canal === 'llamada' || a.canal === 'call' || a.tipo === 'llamada' ? 'call' : ['email', 'linkedin', 'whatsapp', 'sms'].includes(a.canal) ? a.canal : 'task'), titulo: (a.nota || String(a.tipo || 'tarea').replace(/_/g, ' ')).slice(0, 120), due, hora: '', c, cid: a.contact_id, act: a, origen: '', campId: '', prio: _tkPrio(a.nota), resp: a.tipo === 'revisar_respuesta', estado: pend ? estOf(due) : 'hecho', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
     });
     if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && !_enEspera(a) && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'aprobar', titulo: 'Aprobar email: ' + (a.sin_previo ? '⚠ falta el email anterior · ' : '') + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
-    return out.sort((x, y) => x.due - y.due);
+    const _rk = r => ({ alto: 0, medio: 1, bajo: 2, muybajo: 3 }[r.score] ?? 4), _d0 = d => { const t = new Date(d); return isNaN(t) ? 0 : new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(); };
+    return out.sort((x, y) => (_d0(x.due) - _d0(y.due)) || (x.due - y.due && (x.hora || y.hora) ? x.due - y.due : 0) || (_rk(x) - _rk(y)) || (x.due - y.due));   // por día; el mismo día, la prioridad más alta primero
   }
   // ── Definición de los campos filtrables (los de Lemlist primero; después los propios de Nova) ──
   const _TK_IC = { A: 'M4 7V4h16v3M9 20h6M12 4v16', score: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z', check: 'M20 6 9 17l-5-5', estado: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3', alert: 'M12 8v4M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z', eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', cal: 'M3 4h18v18H3zM16 2v4M8 2v4M3 10h18', user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', send: 'm22 2-7 20-4-9-9-4zM22 2 11 13', tag: 'M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0l-7.17-7.17a2 2 0 0 1 0-2.83l7.17-7.17a2 2 0 0 1 2.83 0l7.17 7.17a2 2 0 0 1 0 2.83z', org: 'M4 2h16v20H4zM9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01' };
@@ -33638,7 +33662,7 @@ ${rhead}${foot}
     { k: 'origen', l: 'Origen de la campaña', ic: _TK_IC.send, t: 'sel', get: r => r.campId, opts: () => (_campaigns || []).map(c => [String(c.id), [c.codigo, c.nombre].filter(Boolean).join(' · ')]), grupo: 'Mis campañas' },
     // Propios de Nova
     { k: 'cli', l: 'Cliente outbound', ic: _TK_IC.org, t: 'sel', get: r => String((r.c || {}).outbound_client_id || ''), opts: () => (_clients || []).map(c => [String(c.id), c.nombre]), nova: 1 },
-    { k: 'perfil', l: 'Perfil de LinkedIn', ic: _TK_IC.user, t: 'sel', get: r => String((r.c || {}).li_cuenta_id || ''), opts: () => { _tkLiCargar(); return _tkLi.lista.filter(a => a.estado !== 'pausada' || a.outbound_client_id).map(a => [String(a.id), _tkLiEtiqueta(a)]); }, nova: 1 },
+    { k: 'perfil', l: 'Remitente', ic: _TK_IC.user, t: 'sel', get: r => String((r.c || {}).li_cuenta_id || '0'), opts: () => { _tkLiCargar(); const L = _tkLiDelCliente(); return [['0', 'Sin asignar (aún no se envió nada)'], ...L.map(a => [String(a.id), _tkLiEtiqueta(a, L.length && !_gcli)])]; }, nova: 1 },
     { k: 'secuencia', l: 'Secuencia', ic: _TK_IC.send, t: 'sel', get: r => String(r.seqId || ''), opts: () => (_sequences || []).map(x => [String(x.id), [x.codigo, x.nombre].filter(Boolean).join(' · ')]), nova: 1 },
     { k: 'accion', l: 'Paso / acción', ic: _TK_IC.check, t: 'sel', get: r => r.stepKey || '', nova: 1, opts: () => {
       const seen = new Map();
@@ -48416,7 +48440,7 @@ ${rhead}${foot}
     bulkVerifyEmails, connectGmail, sendCfgToggle, saveSendCfg,
     personalizeOne, bulkPersonalize, openAiDrafts, closeAiDrafts, aiGenerate,
     aiDraftSave, aiDraftStatus, aiDraftDelete, aiCfgToggle, saveAiCfg,
-    seqDoCopySubject, lmCopy, openWaFor, cpOpenMail, _goClientWa,
+    seqDoCopySubject, lmCopy, openWaFor, cpOpenMail, cpLiDesde, _goClientWa,
     openColsPicker, toggleCtCol, resetCtCols };
 })();
 

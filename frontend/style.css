@@ -23157,3 +23157,6 @@ button.nv-chip:hover{filter:brightness(.96)}
 .cpm-lk--mail { color: #55657D; } .cpm-lk--mail:hover { color: #2F6BFF; }
 .cpm-lk--wa { color: #55657D; } .cpm-lk--wa:hover { color: #2F6BFF; }   /* gris como los demás canales, no verde */
 .cpm-lk.is-off, .cpm-lk.is-off:hover { color: #B6BEC9; opacity: .55; cursor: not-allowed; filter: grayscale(1); }
+
+/* Paso de LinkedIn: perfil desde el que se envía */
+.cp-from { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: 13px; color: #55657D; } .cp-from select { height: 32px; border: 1px solid #E1E5EB; border-radius: 8px; background: #fff; padding: 0 8px; font-size: 13px; color: #213856; max-width: 220px; }

@@ -635,6 +635,10 @@ async function _advance(pool, enr, steps, curIdx) {
 }
 
 // Procesa UN workspace: devuelve true si envió un email (para logging).
+// Orden por «Prioridad» de la lista (campo personalizado de contacto, valores Alta / Media / Baja): a igual de fecha, Alta sale antes que Media y Media antes que Baja.
+// Si el contacto no tiene prioridad, se mira «contact_priority»; sin ninguna, va al final de su grupo.
+const _PRIO_JOIN = `LEFT JOIN lm_custom_field_labels pfl ON pfl.user_id = cs.user_id AND pfl.entity = 'contact' AND lower(trim(pfl.label)) = 'prioridad'`;
+const _PRIO_RANK = `(CASE lower(trim(COALESCE(NULLIF(CASE pfl.field_key WHEN 'campo1' THEN k.campo1 WHEN 'campo2' THEN k.campo2 WHEN 'campo3' THEN k.campo3 WHEN 'campo4' THEN k.campo4 WHEN 'campo5' THEN k.campo5 WHEN 'campo6' THEN k.campo6 WHEN 'campo7' THEN k.campo7 WHEN 'campo8' THEN k.campo8 WHEN 'campo9' THEN k.campo9 WHEN 'campo10' THEN k.campo10 END, ''), k.contact_priority, ''))) WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baja' THEN 2 ELSE 3 END)`;
 async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   const uid = cfg.user_id;
   // Nota: el día de la semana (wdIdx, usado más abajo contra send_days) se calcula en
@@ -671,6 +675,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
       JOIN sequences   s  ON s.id = cs.sequence_id AND s.estado = 'activa'
       JOIN lm_contacts k  ON k.id = cs.contact_id
       LEFT JOIN lm_companies co ON co.id = k.company_id
+      ${_PRIO_JOIN}
       -- Canal del paso ACTUAL del contacto (el paso-ésimo en el orden de la secuencia).
       LEFT JOIN LATERAL (
         SELECT ss.canal FROM sequence_steps ss
@@ -708,7 +713,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
            ) < s.daily_limit)
        -- Reparto justo: cada vuelta atiende UNA vez a cada secuencia (la de más atraso primero), no siempre a la misma.
        AND cs.sequence_id <> ALL($3::int[])
-     ORDER BY cs.next_action_at ASC NULLS FIRST
+     ORDER BY ${_PRIO_RANK} ASC, cs.next_action_at ASC NULLS FIRST
      LIMIT 1
   `, [uid, cfg.timezone || 'America/Lima', served]);
   if (!enr) return false;
@@ -1378,6 +1383,7 @@ async function _draftPreapprovedBatch(pool, seen, onlyContactId) {
       JOIN sequences s ON s.id = cs.sequence_id AND s.estado='activa' AND s.send_mode='preaprobado'
       JOIN lm_contacts k ON k.id = cs.contact_id
       LEFT JOIN lm_companies co ON co.id = k.company_id
+      ${_PRIO_JOIN}
      WHERE cs.estado='activo'
        AND (cs.next_action_at IS NULL OR cs.next_action_at <= NOW() + interval '3 days')
        AND NOT (cs.id = ANY($1::int[]))
@@ -1390,7 +1396,7 @@ async function _draftPreapprovedBatch(pool, seen, onlyContactId) {
        AND (SELECT st3.canal FROM sequence_steps st3 WHERE st3.sequence_id = cs.sequence_id ORDER BY st3.dia ASC, st3.orden ASC, st3.id ASC OFFSET GREATEST(COALESCE(cs.paso,1),1) - 1 LIMIT 1) = 'email'
        AND EXISTS (SELECT 1 FROM lm_mailboxes mb2 WHERE mb2.user_id = s.user_id AND mb2.outbound_client_id = s.outbound_client_id AND mb2.estado IN ('conectado','solo_envio'))
        AND NOT EXISTS (SELECT 1 FROM lm_messages w WHERE w.user_id = cs.user_id AND w.contact_id = cs.contact_id AND w.sequence_id = cs.sequence_id AND w.estado IN ('awaiting','approved'))
-     ORDER BY cs.next_action_at ASC NULLS FIRST
+     ORDER BY ${_PRIO_RANK} ASC, cs.next_action_at ASC NULLS FIRST
      LIMIT 500
   `, [seen, onlyContactId || null]);
   enrs.forEach(e => seen.push(e.enr_id));   // lo ya visto en esta pasada no vuelve a entrar al lote
