@@ -665,7 +665,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       }
     } catch (e) { console.error('[li] asignar perfiles', e.message); }
   }
-  setInterval(asignarPerfiles, 5 * 60 * 1000).unref(); setTimeout(asignarPerfiles, 25 * 1000).unref();
+  // Desactivado a pedido de Jenny (2026-12-15): Nova NO asigna perfil; ella usa el que tenga disponible y el perfil de cada contacto se registra al detectar lo que se hizo.
+  // setInterval(asignarPerfiles, 5 * 60 * 1000).unref();
   const tipo_de = e => e.accion === 'mensaje' ? 'message' : e.accion === 'inmail' ? 'inmail' : '';
   setInterval(puenteTick, 60 * 1000).unref();
   ensure(pool).catch(e => console.error('[li] esquema', e.message));
