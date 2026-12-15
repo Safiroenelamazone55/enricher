@@ -21995,7 +21995,9 @@ body.ibx-lb-open{overflow:hidden}
 
 .cpm-boardbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .cpm-bsel { height: 32px; padding: 0 12px; border: 1px solid #E6E6E6; border-radius: 10px; background: #fff; color: #213856; font-family: inherit; font-size:14px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;line-height:20px}
-.cpm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.cpm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+/* Las tarjetas de una misma fila (Campos / Última actividad) miden lo mismo */
+.cpm-gi { display: flex; flex-direction: column; min-width: 0; } .cpm-gi > .cpm-w { flex: 1 1 auto; }
 .cpm-gi--full { grid-column: 1 / -1; }
 @media (max-width: 1000px) { .cpm-gi--half { grid-column: 1 / -1; } }
 .cpm-bm { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; font-size:14px; color: #213856;line-height:20px}
