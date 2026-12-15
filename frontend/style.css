@@ -21964,7 +21964,10 @@ body.ibx-lb-open{overflow:hidden}
 .cpm-empty--big { padding: 70px 10px; } .cpm-empty--big i { width: 64px; height: 64px; border-radius: 16px; } .cpm-empty--big b { font-size:18px;line-height:24px}
 .cpm .cp-card { border-radius: 12px; border-color: #E6E6E6; }
 .cpm .cp-stepper { margin: 0; }
-@media (max-width: 1000px) { .cpm { grid-template-columns: 1fr; overflow-y: auto; } .cpm-two { grid-template-columns: 1fr; } }
+/* Ficha de contacto: la fila de la cuadrícula se ajusta a la altura de la pantalla; sin esto crecía con el contenido y el scroll interno nunca se activaba */
+.cpm { grid-template-rows: minmax(0, 1fr); }
+.cpm-l, .cpm-r { min-height: 0; }
+@media (max-width: 1000px) { .cpm { grid-template-columns: 1fr; grid-template-rows: none; overflow-y: auto; } .cpm-two { grid-template-columns: 1fr; } }
 
 .cpm-dr { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid #E6E6E6; border-radius: 10px; background: #fff; color: #55657D; }
 .cpm-dr input { border: none; outline: none; background: transparent; font-family: inherit; font-size:14px; color: #213856; width: 108px;line-height:20px}
