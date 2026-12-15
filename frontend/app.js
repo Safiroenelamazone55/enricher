@@ -24849,7 +24849,7 @@ const LeadManagerModule = (() => {
     if (!_LIM_FORM.includes(_lim.tab)) setTimeout(() => { if (!_lim.emb && document.getElementById('lim-modal')) _limLoad(_lim.id); }, 0);
   }
   function limBack() {
-    const e = _lim.emb; if (!e) { _limPaint(); return; }
+    const e = _lim.emb; if (!e || !e.isConnected) { _lim.emb = null; _limPaint(); return; }
     const x = e.querySelector('.fin-pi-x'); if (x) x.click();
     if (e.isConnected) e.remove();
   }
@@ -24859,7 +24859,7 @@ const LeadManagerModule = (() => {
       _lim.tab = t; _lim.emb.dataset.show = _LIM_SEC[t]; _limNav(); const h = document.querySelector('#lim-root > .lim2-t'); if (h) h.textContent = _limTitle(); const r = document.getElementById('lim-root'); if (r) r.scrollTop = 0; return;
     }
     _lim.tab = t;
-    if (_lim.emb) { const e = _lim.emb; _lim.emb = null; const x = e.querySelector('.fin-pi-x'); if (x) x.click(); if (e.isConnected) e.remove(); }
+    if (_lim.emb) { const e = _lim.emb; _lim.emb = null; const x = e.isConnected && e.querySelector('.fin-pi-x'); if (x) x.click(); if (e.isConnected) e.remove(); }
     _limNav();
     if (_LIM_FORM.includes(t)) { openClientDrawer(_lim.id); return; }   // el formulario se incrusta solo
     _limPaint();
