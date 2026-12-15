@@ -5878,12 +5878,15 @@ const _lmDispositionHandler = async (req, res) => {
       ).catch(() => {});
       let rerouted = 0;
       // yaAceptado evita re-enrutar dos veces si ya se había marcado antes.
-      if (!yaAceptado && !historico) {
+      // Quien ya respondió o salió de la secuencia (No califica, No interesado, Reunión…) no se reactiva ni recibe tarea por aceptar.
+      const _fueraDeSecuencia = ['respondio', 'interesado', ...LM_DISP_EXIT].includes(oldDisp);
+      if (!yaAceptado && !historico && !_fueraDeSecuencia) {
         const seqs = seqId
           ? [seqId]
           : (await pool.query(`SELECT sequence_id FROM lm_contact_sequences WHERE user_id=$1 AND contact_id=$2 AND estado IN ('activo','pausado')`, [uid, cid])).rows.map(r => r.sequence_id);
         for (const sq of seqs) {
-          const { rows: sqRow } = await pool.query(`SELECT preferred_channel, nombre FROM sequences WHERE id=$1 AND user_id=$2`, [sq, uid]);
+          const { rows: sqRow } = await pool.query(`SELECT preferred_channel, nombre, COALESCE(tarea_al_aceptar, FALSE) AS inmediato FROM sequences WHERE id=$1 AND user_id=$2`, [sq, uid]);
+          const _inmediato = !!sqRow[0]?.inmediato;   // solo las secuencias marcadas (hoy: 73 y 74 del radar de Novacentrax- Jenny)
           const pref = (sqRow[0]?.preferred_channel) || '';
           const seqName = sqRow[0]?.nombre || `#${sq}`;
           const steps = (await pool.query(`SELECT id, cond, conds, canal, titulo, dia FROM sequence_steps WHERE sequence_id=$1 AND user_id=$2 ORDER BY dia ASC, orden ASC, id ASC`, [sq, uid])).rows;
@@ -5914,8 +5917,9 @@ const _lmDispositionHandler = async (req, res) => {
           }
           const _cur = pasoPrev ? steps[pasoPrev - 1] : null;
           const _backSameDay = !!(fr >= 0 && _cur && _cur.cond === 'no_reply' && steps[fr].dia === _cur.dia && fr + 1 < pasoPrev);
-          if (fr >= 0 && (pasoPrev == null || fr + 1 > pasoPrev || _backSameDay)) {
-            const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=(NOW() AT TIME ZONE COALESCE(NULLIF((SELECT sz.timezone FROM sequences sz WHERE sz.id=lm_contact_sequences.sequence_id),''),'America/Lima'))::date, estado='activo', paused_reason='' WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq]);
+          // En las secuencias marcadas «tarea al aceptar», la tarea del mensaje sale YA (pedido de Jenny 2026-12-15), también si ya estaba en ese paso esperando su día.
+          if (fr >= 0 && (pasoPrev == null || fr + 1 > pasoPrev || (_inmediato && fr + 1 === pasoPrev) || _backSameDay)) {
+            const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=(NOW() AT TIME ZONE COALESCE(NULLIF((SELECT sz.timezone FROM sequences sz WHERE sz.id=lm_contact_sequences.sequence_id),''),'America/Lima'))::date, estado='activo', paused_reason='', next_action_at=CASE WHEN $5::boolean THEN NOW() ELSE next_action_at END WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq, _inmediato]);
             rerouted += r.rowCount;
             if (r.rowCount) {
               for (const c of ramaSinMail) await pool.query(`INSERT INTO lm_branch_decisions (contact_id, step_id, signal, value) VALUES ($1,$2,'opened',TRUE) ON CONFLICT DO NOTHING`, [cid, c.step_id]);
@@ -5928,6 +5932,33 @@ const _lmDispositionHandler = async (req, res) => {
                  `🔀 Re-enrutado en "${seqName}"${pasoPrev ? ` del paso ${pasoPrev}` : ''} al paso ${fr + 1} (${canalStr}${stTarget.titulo ? ' — ' + String(stTarget.titulo).slice(0, 60) : ''}) porque el contacto aceptó la conexión de LinkedIn${ramaSinMail.length ? ' y no tiene email (sigue por LinkedIn)' : ''}${pref ? ` · canal preferido: ${pref}` : ''}.`]
               ).catch(() => {});
             }
+          }
+          else if (_inmediato) {
+            // Aceptó cuando la secuencia ya había pasado el mensaje «si aceptó» (o hay correos por medio): no se mueve la secuencia,
+            // pero la tarea de escribirle por mensaje directo sale YA, con el texto de ese paso. Una sola vez por contacto y secuencia.
+            try {
+              const msgIdx = steps.findIndex(s2 => s2.canal === 'linkedin' && (s2.cond || '') === 'replied' && !(Array.isArray(s2.conds) && s2.conds.length));
+              const est = prevRow[0]?.estado;
+              if (msgIdx >= 0 && pasoPrev && msgIdx + 1 < pasoPrev && ['activo', 'pausado'].includes(est)) {
+                const stMsg = steps[msgIdx];
+                const marca = `[Aceptó · paso ${stMsg.id}]`;
+                const { rowCount: ya } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='linkedin_msg' AND nota LIKE $3 LIMIT 1`, [uid, cid, marca + '%']);
+                if (!ya) {
+                  let texto = '';
+                  try {
+                    const se = require('./services/sendEngine');
+                    const { rows: [pl] } = await pool.query(`SELECT plantilla, variants, variant_mode, variant_field FROM sequence_steps WHERE id=$1`, [stMsg.id]);
+                    const { rows: [kk] } = await pool.query(`SELECT k.*, k.id AS contact_id FROM lm_contacts k WHERE k.id=$1 AND k.user_id=$2`, [cid, uid]);
+                    const ctx = await se.attachCustom(pool, { ...kk, user_id: uid }, uid);
+                    const v = se.pickVariant({ id: stMsg.id, plantilla: pl.plantilla, variants: pl.variants, variant_mode: pl.variant_mode, variant_field: pl.variant_field }, ctx);
+                    texto = se.renderTemplate((v && v.cuerpo) || pl.plantilla || '', ctx).replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+                  } catch (e) { console.warn('[aceptado] texto del mensaje', e.message); }
+                  await pool.query(
+                    `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'linkedin_msg','linkedin',$4,NOW(),'pendiente')`,
+                    [uid, cid, obcId, `${marca} Aceptó tu invitación: escríbele por mensaje directo (${seqName})${texto ? ': «' + texto.slice(0, 1500) + '»' : ''}`]);
+                }
+              }
+            } catch (e) { console.warn('[aceptado] tarea de mensaje', e.message); }
           }
         }
       }
