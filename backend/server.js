@@ -9774,10 +9774,32 @@ app.post('/api/radar/cargar', async (req, res) => {
     const yaSet = new Set(ya.map(r => r.contact_id));
     const { rows: bloq } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(disposition,'') <> ''`, [ids]) : { rows: [] };
     const bloqSet = new Set(bloq.map(r => r.id));
-    const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id));
+    // Sin correo ni LinkedIn no hay forma de escribirles: no se enrolan.
+    const { rows: sinVia } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(email,'')='' AND COALESCE(email_personal,'')='' AND COALESCE(linkedin,'')=''`, [ids]) : { rows: [] };
+    const sinViaSet = new Set(sinVia.map(r => r.id));
+    const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id) && !sinViaSet.has(id));
     // Todo lo del día entra el día 1 (sin goteo); el ritmo real lo marcan los límites de cada buzón.
     await pool.query(`UPDATE sequences SET drip_per_day=0 WHERE id=$1 AND COALESCE(drip_per_day,0)<>0`, [seqId]);
     if (nuevos.length) await _lmAddMembershipCall(uid, 'sequence', nuevos, seqId);
+    // Los que no tienen correo empiezan en su primer paso de LinkedIn: se saltan los pasos de email del principio (lo mismo que «Saltar pasos de email»).
+    let sinCorreo = 0;
+    try {
+      const { advancePastStep } = require('./services/sendEngine');
+      const { rows: nm } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(email,'')='' AND COALESCE(email_personal,'')='' AND COALESCE(linkedin,'')<>''`, [ids]) : { rows: [] };
+      const { rows: pasos } = await pool.query(`SELECT id, canal FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [seqId]);
+      for (const { id: cid } of nm) {
+        for (let guard = 0; guard < 12; guard++) {
+          const { rows: [cs] } = await pool.query(`SELECT id, paso, estado, paused_reason FROM lm_contact_sequences WHERE user_id=$1 AND contact_id=$2 AND sequence_id=$3`, [uid, cid, seqId]);
+          if (!cs || !['activo', 'pausado'].includes(cs.estado)) break;
+          if (cs.estado === 'pausado' && !['sin_email', 'email_invalido', ''].includes(cs.paused_reason || '')) break;
+          const st = pasos[(cs.paso || 1) - 1];
+          if (!st || st.canal !== 'email') break;
+          await pool.query(`UPDATE lm_contact_sequences SET estado='activo', paused_reason='' WHERE id=$1`, [cs.id]);
+          if (!(await advancePastStep(pool, uid, cid, seqId, st.id))) break;
+          if (guard === 0) sinCorreo++;
+        }
+      }
+    } catch (e) { console.warn('[radar-cargar] saltar email:', e.message); }
     let activada = false;
     if (b.lanzar && (nuevos.length || yaSet.size)) {
       const bl = await _campBloqueaActivar(uid, seqId);
@@ -9788,7 +9810,7 @@ app.post('/api/radar/cargar', async (req, res) => {
         await pool.query(`UPDATE campaigns SET estado='activa' WHERE id=(SELECT campaign_id FROM sequences WHERE id=$1) AND estado='draft'`, [seqId]);
       }
     }
-    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
+    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, sin_via: sinViaSet.size, sin_correo_a_linkedin: sinCorreo, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
   } catch (e) { console.error('[radar-cargar]', e.message); res.status(500).json({ error: 'No se pudo cargar: ' + e.message }); }
 });
 
