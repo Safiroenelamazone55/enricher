@@ -9785,6 +9785,7 @@ app.post('/api/radar/cargar', async (req, res) => {
       if (sq.estado !== 'activa' || sq.send_mode !== 'auto') {
         await pool.query(`UPDATE sequences SET estado='activa', send_mode='auto', pausada_por_campana=FALSE WHERE id=$1`, [seqId]);
         activada = true;
+        await pool.query(`UPDATE campaigns SET estado='activa' WHERE id=(SELECT campaign_id FROM sequences WHERE id=$1) AND estado='draft'`, [seqId]);
       }
     }
     res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
