@@ -23263,8 +23263,10 @@ const _NI_LIB = {
   skip: '<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>',
 };
 function NI(name, size) {
-  const p = _NI_LIB[name]; if (!p) return '';
   const s = size || 15;
+  // El logo de WhatsApp es un glifo relleno (burbuja con teléfono): se pinta con el color del texto para que quede gris como el resto de iconos
+  if (name === 'whatsapp') return `<svg class="ni ni--wa" width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>`;
+  const p = _NI_LIB[name]; if (!p) return '';
   return `<svg class="ni" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 }
 
@@ -32215,7 +32217,7 @@ ${rhead}${foot}
     const ico = {
       li: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>',
       mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>',
-      wa: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>',
+      wa: NI('whatsapp', 16),
     };
     const on = (cls, tit, attrs, ic) => `<a class="cpm-lk ${cls}" ${attrs} title="${esc(tit)}" aria-label="${esc(tit)}">${ic}</a>`;
     const off = (cls, tit, ic) => `<span class="cpm-lk ${cls} is-off" title="${esc(tit)}" aria-label="${esc(tit)}">${ic}</span>`;
@@ -32670,14 +32672,12 @@ ${rhead}${foot}
     // WhatsApp real (wa.me, tu app/WhatsApp Web) para hacer una llamada de voz —
     // el chat interno de Nova no hace llamadas. "WhatsApp" sigue abriendo el chat
     // de Nova con el mensaje ya puesto, para escribir sin salir del sistema.
-    else if (st.canal === 'whatsapp' && wa) chanPrimary = `<a class="cp-ch cp-ch--primary" href="https://wa.me/${wa}" target="_blank" rel="noopener" title="Abre WhatsApp para llamar">${NI('phone')}<span>Llamar WhatsApp</span></a><button class="cp-ch cp-ch--primary" onclick="LeadManagerModule.openWaFor(${cid},'${waPrefillJs}')" title="Abre el WhatsApp de Nova con el mensaje ya puesto">${NI('whatsapp')}<span>WhatsApp</span></button>`;
+    else if (st.canal === 'whatsapp' && wa) chanPrimary = st.accion === 'llamada'
+      ? `<a class="cp-ch cp-ch--primary" href="https://wa.me/${wa}" target="_blank" rel="noopener" title="Abre WhatsApp para llamar">${NI('phone')}<span>Llamar por WhatsApp</span></a>`
+      : `<button class="cp-ch cp-ch--primary" onclick="LeadManagerModule.openWaFor(${cid},'${waPrefillJs}')" title="Abre el WhatsApp de Nova con el mensaje ya puesto">${NI('whatsapp')}<span>Escribir por WhatsApp</span></button>`;
     else if (st.canal === 'call' && _tel) chanPrimary = `<a class="cp-ch cp-ch--primary" href="tel:${esc(_tel.replace(/\s/g, ''))}" onclick="return LeadManagerModule.telClick(${c.id})" title="Llamar ${esc(_tel)}">${NI('phone')}<span>Llamar</span></a>`;
     else if (st.canal === 'linkedin') chanPrimary = _cpLiButtons(cid, st);
-    const chanIcons = [];
-    if (wa && st.canal !== 'whatsapp') chanIcons.push(`<button class="cp-ch cp-ch--ic" onclick="LeadManagerModule.openWaFor(${cid},'${waPrefillJs}')" title="WhatsApp — ${esc(_tel)}">${NI('whatsapp')}</button>`);
-    if (_tel && st.canal !== 'call') chanIcons.push(`<a class="cp-ch cp-ch--ic" href="tel:${esc(_tel.replace(/\s/g, ''))}" title="Llamar — ${esc(_tel)}">${NI('phone')}</a>`);
-    if (c.linkedin && st.canal !== 'linkedin') chanIcons.push(`<button class="cp-ch cp-ch--ic" onclick="LeadManagerModule.seqOpenLinkedIn(${cid})" title="Abrir el perfil de LinkedIn al costado">${NI('linkedin')}</button>`);
-    if (c.email && st.canal !== 'email' && st.canal !== 'linkedin') chanIcons.push(`<a class="cp-ch cp-ch--ic" href="${esc(_gmailUrl(c.email, subject || _emailSubjectFor(seqId, st, src, draft), rendered))}" target="_blank" rel="noopener" title="Gmail — ${esc(c.email)}">${NI('mail')}</a>`);
+    const chanIcons = [];   // los demás canales ya están, siempre, junto al nombre de la ficha: aquí solo la acción del paso
     const chanHtml = chanPrimary + (chanIcons.length ? `<span class="cp-ch-grp">${chanIcons.join('')}</span>` : '');
 
     _ensureProspectClock();
@@ -32745,10 +32745,10 @@ ${rhead}${foot}
     const main = d
       ? `<button type="button" class="cp-ch cp-ch--li${done ? ' is-done' : ''}" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${d.kind}')" title="${done ? 'Ya abierto: pulsa para volver a abrirlo' : 'Abre ' + NOM[d.kind] + ' al costado'}">${done ? NI('check', 14) : _LI_ICO[d.kind]}<span>${d.label}</span></button>`
       : `<span class="cp-ch cp-ch--li is-falta" title="Añade su URL de LinkedIn en la ficha">${_LI_ICO.li}<span>Sin LinkedIn en su ficha</span></span>`;
-    const otros = ['li', 'act', 'sn'].filter(k => !d || k !== d.kind).map(k => URL_[k]
+    const otros = ['sn'].filter(k => !d || k !== d.kind).map(k => URL_[k]
       ? `<button type="button" class="cp-ch cp-ch--ic cp-ch--lisec" onclick="LeadManagerModule.seqOpenLinkedIn(${cid},'${k}')" title="Abrir ${NOM[k]}" aria-label="Abrir ${NOM[k]}">${_LI_ICO[k]}</button>`
-      : `<span class="cp-ch cp-ch--ic cp-ch--lisec is-falta" title="${FALTA[k]}">${_LI_ICO[k]}</span>`).join('');
-    return main + `<span class="cp-ch-grp">${otros}</span>`;
+      : '').join('');
+    return main + (otros ? `<span class="cp-ch-grp">${otros}</span>` : '');
   }
   const _LI_GUIA = {
     visita: 'Abre su <b>perfil</b> (no solo su actividad) y recórrelo un momento. Le saldrás en «Quién vio tu perfil» si tu visibilidad está en <b>Nombre y titular</b>; LinkedIn y Sales Navigator tienen cada uno su ajuste.',
