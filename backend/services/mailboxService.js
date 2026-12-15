@@ -294,24 +294,32 @@ async function sendFromMailbox(mb, pass, msg) {
   const info = await _transport(mb, pass).sendMail({ envelope: { from: mb.email, to: rcpt }, raw });
   const prov = PROVIDERS[mb.provider];
   if (!(prov && prov.sentAuto)) {
-    try {
-      const client = await _imapConnect(mb, pass);
+    // En segundo plano: el proveedor (Zoho y otros) guarda su propia copia unos segundos DESPUÉS del envío SMTP. Si se comprueba al instante aún no está y se añadía una segunda copia idéntica.
+    // Se espera, se comprueba dos veces, y solo si el proveedor no la guardó se añade a mano. El envío ya salió: nada de esto retrasa ni afecta al correo.
+    (async () => {
+      const espera = ms => new Promise(r => setTimeout(r, ms));
       try {
-        let folder = mb.sent_folder || '';
-        if (!folder) {
-          const boxes = await client.list();
-          const sent = boxes.find(x => (x.specialUse || '') === '\\Sent') || boxes.find(x => /sent|enviado/i.test(x.path));
-          folder = sent ? sent.path : 'Sent';
-        }
-        // Zoho (y otros) ya guardan su propia copia al enviar por SMTP: si el mismo Message-ID ya está en Enviados, no se vuelve a añadir (antes quedaban dos copias idénticas).
-        let yaEsta = false;
+        const client = await _imapConnect(mb, pass);
         try {
-          const lock = await client.getMailboxLock(folder);
-          try { const hallados = await client.search({ header: { 'message-id': mid.replace(/[<>]/g, '') } }); yaEsta = !!(hallados && hallados.length); } finally { lock.release(); }
-        } catch (_) { /* si no se puede comprobar, se añade como antes */ }
-        if (!yaEsta) await client.append(folder, raw, ['\\Seen']);
-      } finally { await client.logout().catch(() => {}); }
-    } catch (e) { console.warn('[mailbox] append Enviados falló (el envío SÍ salió):', _friendlyErr(e)); }
+          let folder = mb.sent_folder || '';
+          if (!folder) {
+            const boxes = await client.list();
+            const sent = boxes.find(x => (x.specialUse || '') === '\\Sent') || boxes.find(x => /sent|enviado/i.test(x.path));
+            folder = sent ? sent.path : 'Sent';
+          }
+          const buscar = async () => {
+            const lock = await client.getMailboxLock(folder);
+            try { const h = await client.search({ header: { 'message-id': mid.replace(/[<>]/g, '') } }); return !!(h && h.length); } finally { lock.release(); }
+          };
+          let yaEsta = false;
+          for (const ms of [8000, 8000]) {
+            await espera(ms);
+            try { if (await buscar()) { yaEsta = true; break; } } catch (_) { /* si no se puede comprobar, se sigue */ }
+          }
+          if (!yaEsta) await client.append(folder, raw, ['\\Seen']);
+        } finally { await client.logout().catch(() => {}); }
+      } catch (e) { console.warn('[mailbox] copia en Enviados falló (el envío SÍ salió):', _friendlyErr(e)); }
+    })();
   }
   return { messageId: mid };
 }
