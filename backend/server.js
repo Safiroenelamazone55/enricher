@@ -6139,6 +6139,8 @@ app.post('/api/lm/contacts/:id/resume-sequence', requireAuth, async (req, res) =
 // sin duplicados entre categorías (respuestas > aprobaciones > vencidas > hoy).
 app.get('/api/lm/tasks/inbox', requireAuth, async (req, res) => {
   const uid = req.workspaceOwnerId;
+  // La Sala de trabajo pide solo lo de clientes y secuencias ACTIVOS (un cliente pausado o cerrado no debe aparecer)
+  const soloActivos = req.query.solo_activos === '1';
   try {
     // 0. Las «respuestas por revisar» que YA se atendieron se cierran solas: el contacto ya fue clasificado (cambió su resultado) o ya se le contestó después.
     await pool.query(`UPDATE activities a SET estado='hecha' FROM lm_contacts k
@@ -6163,6 +6165,7 @@ app.get('/api/lm/tasks/inbox', requireAuth, async (req, res) => {
                 ORDER BY cs2.created_at DESC NULLS LAST, cs2.id DESC LIMIT 1) AS paso
         FROM activities a JOIN lm_contacts k ON k.id=a.contact_id
        WHERE a.user_id=$1 AND a.tipo='revisar_respuesta' AND a.estado='pendiente'
+         ${soloActivos ? "AND EXISTS (SELECT 1 FROM outbound_clients oc WHERE oc.id=k.outbound_client_id AND oc.estado='activo') AND EXISTS (SELECT 1 FROM lm_contact_sequences cs3 JOIN sequences s3 ON s3.id=cs3.sequence_id WHERE cs3.contact_id=k.id AND s3.estado='activa')" : ''}
        ORDER BY a.fecha ASC`, [uid]);
 
     // Contactos ya representados en respuestas (para no duplicarlos en otras cats).
@@ -8152,6 +8155,37 @@ app.post('/api/lm/inbox/note', requireAuth, async (req, res) => {
       [req.workspaceOwnerId, cid, memberId, autor, texto]);
     res.json({ ok: true, nota });
   } catch (err) { console.error('[inbox] NOTE', err.message); res.status(500).json({ error: 'No se pudo guardar la nota' }); }
+});
+
+// ── Borradores de respuesta preparados por el gestor de cuenta (la oficina los deja aquí; la Sala de trabajo los muestra para aprobar con un clic) ──
+// Enviar un borrador de email = POST /api/lm/inbox/reply (mismo hilo y buzón). Aquí solo se listan y se marcan como atendidos.
+app.get('/api/lm/reply-drafts', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT ON (d.contact_id) d.id, d.contact_id, d.canal, d.cuerpo, d.resumen, d.agente, d.created_at
+         FROM lm_reply_drafts d
+        WHERE d.user_id=$1 AND d.estado='pendiente'
+          AND EXISTS (SELECT 1 FROM activities a WHERE a.contact_id=d.contact_id AND a.user_id=$1 AND a.tipo='revisar_respuesta' AND a.estado='pendiente')
+        ORDER BY d.contact_id, d.created_at DESC`, [req.workspaceOwnerId]);
+    res.json({ items: rows });
+  } catch (e) { console.error('[reply-drafts] GET', e.message); res.status(500).json({ error: 'No se pudieron leer los borradores' }); }
+});
+app.post('/api/lm/reply-drafts/atendido', requireAuth, async (req, res) => {
+  try {
+    const uid = req.workspaceOwnerId, b = req.body || {}, cid = parseInt(b.contact_id, 10);
+    if (!cid) return res.status(400).json({ error: 'Falta el contacto' });
+    const { rows: [k] } = await pool.query('SELECT id FROM lm_contacts WHERE id=$1 AND user_id=$2', [cid, uid]);
+    if (!k) return res.status(404).json({ error: 'Contacto no encontrado' });
+    await pool.query(`UPDATE activities SET estado='hecha' WHERE user_id=$1 AND contact_id=$2 AND tipo='revisar_respuesta' AND estado='pendiente'`, [uid, cid]);
+    await pool.query(`UPDATE lm_reply_drafts SET estado='atendido', updated_at=NOW() WHERE user_id=$1 AND contact_id=$2 AND estado='pendiente'`, [uid, cid]);
+    if (!b.enviado) {
+      // Atendido a mano (fuera de Nova): queda anotado y la oficina no vuelve a pedir la respuesta
+      const canal = ['linkedin', 'whatsapp', 'email'].includes(b.canal) ? b.canal : 'email';
+      if (canal === 'linkedin') await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'linkedin_msg','linkedin','Le respondiste por LinkedIn (marcado como atendido)',NOW(),'hecha')`, [uid, cid]);
+      else await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'nota',$3,'Respuesta atendida a mano (marcada desde la Sala de trabajo)',NOW(),'hecha')`, [uid, cid, canal]);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error('[reply-drafts] atendido', e.message); res.status(500).json({ error: 'No se pudo marcar como atendido' }); }
 });
 
 // Responder desde el buzón del cliente (threading real con In-Reply-To).

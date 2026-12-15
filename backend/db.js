@@ -2457,6 +2457,9 @@ async function initDb() {
     await pool.query(`ALTER TABLE wa_chat_meta ADD COLUMN IF NOT EXISTS prioridad TEXT NOT NULL DEFAULT '';`);
     await pool.query(`ALTER TABLE lm_messages ADD COLUMN IF NOT EXISTS con_firma BOOLEAN NOT NULL DEFAULT FALSE;`);
     await pool.query(`ALTER TABLE lm_messages ADD COLUMN IF NOT EXISTS firma_html TEXT NOT NULL DEFAULT '';`);
+    // Borradores de respuesta que deja el gestor de cuenta para que se aprueben con un clic desde la Sala de trabajo
+    await pool.query(`CREATE TABLE IF NOT EXISTS lm_reply_drafts (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, contact_id INTEGER NOT NULL REFERENCES lm_contacts(id) ON DELETE CASCADE, clave TEXT NOT NULL, canal TEXT NOT NULL DEFAULT 'email', cuerpo TEXT NOT NULL, resumen TEXT NOT NULL DEFAULT '', agente TEXT NOT NULL DEFAULT '', estado TEXT NOT NULL DEFAULT 'pendiente', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (user_id, clave))`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS lm_reply_drafts_contact_idx ON lm_reply_drafts (user_id, contact_id, estado)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS wa_messages_contact_idx ON wa_messages (contact_id) WHERE contact_id IS NOT NULL;`);
     // Código legible y ESTABLE de cada registro (columna generada: sale solo de su id, no se puede editar y todo alta futuro lo trae).
     await pool.query(`ALTER TABLE lm_companies ADD COLUMN IF NOT EXISTS codigo TEXT GENERATED ALWAYS AS ('EMP-' || CASE WHEN id < 100000 THEN lpad(id::text, 5, '0') ELSE id::text END) STORED`).catch(e => console.warn('[db] codigo empresas', e.message));
