@@ -303,7 +303,13 @@ async function sendFromMailbox(mb, pass, msg) {
           const sent = boxes.find(x => (x.specialUse || '') === '\\Sent') || boxes.find(x => /sent|enviado/i.test(x.path));
           folder = sent ? sent.path : 'Sent';
         }
-        await client.append(folder, raw, ['\\Seen']);
+        // Zoho (y otros) ya guardan su propia copia al enviar por SMTP: si el mismo Message-ID ya está en Enviados, no se vuelve a añadir (antes quedaban dos copias idénticas).
+        let yaEsta = false;
+        try {
+          const lock = await client.getMailboxLock(folder);
+          try { const hallados = await client.search({ header: { 'message-id': mid.replace(/[<>]/g, '') } }); yaEsta = !!(hallados && hallados.length); } finally { lock.release(); }
+        } catch (_) { /* si no se puede comprobar, se añade como antes */ }
+        if (!yaEsta) await client.append(folder, raw, ['\\Seen']);
       } finally { await client.logout().catch(() => {}); }
     } catch (e) { console.warn('[mailbox] append Enviados falló (el envío SÍ salió):', _friendlyErr(e)); }
   }
