@@ -9757,11 +9757,15 @@ app.post('/api/radar/cargar', async (req, res) => {
     if (filas.length < 2) return res.json({ filas: 0, nuevos: 0, mensaje: 'El archivo no trae contactos.' });
     // Nova reconoce a un contacto por su correo; sin correo se duplicaría en cada carga. Los que ya existen (mismo LinkedIn) se enrolan tal cual y no se vuelven a importar.
     const hdr = (filas[0] || []).map(h => String(h).trim().toLowerCase()), iE = hdr.indexOf('email'), iL = hdr.indexOf('linkedin');
-    const existentes = new Set(), restantes = [filas[0]];
+    const existentes = new Set(), restantes = [filas[0]], vistoLi = new Set(); let descartados = 0;
+    const normLi = (u) => String(u || '').trim().toLowerCase().split('?')[0].replace(/\/+$/, '');
     for (const r of filas.slice(1)) {
-      const em = iE >= 0 ? String(r[iE] || '').trim() : '', li = iL >= 0 ? String(r[iL] || '').trim().toLowerCase() : '';
-      if (!em && li) {
-        const { rows: [x] } = await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND lower(linkedin)=$2 AND COALESCE(email,'')='' ORDER BY id LIMIT 1`, [uid, li]);
+      const em = iE >= 0 ? String(r[iE] || '').trim() : '', li = iL >= 0 ? normLi(r[iL]) : '';
+      if (!em && !li) { descartados++; continue; }   // sin correo ni LinkedIn no hay cómo escribirles: ni se importan
+      if (!em) {
+        if (vistoLi.has(li)) { descartados++; continue; }
+        vistoLi.add(li);
+        const { rows: [x] } = await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND lower(regexp_replace(split_part(linkedin,'?',1),'/+$',''))=$2 AND COALESCE(email,'')='' ORDER BY id LIMIT 1`, [uid, li]);
         if (x) { existentes.add(x.id); continue; }
       }
       restantes.push(r);
@@ -9822,7 +9826,7 @@ app.post('/api/radar/cargar', async (req, res) => {
         await pool.query(`UPDATE campaigns SET estado='activa' WHERE id=(SELECT campaign_id FROM sequences WHERE id=$1) AND estado='draft'`, [seqId]);
       }
     }
-    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, sin_via: sinViaSet.size, sin_correo_a_linkedin: sinCorreo, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
+    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, sin_via: descartados, sin_correo_a_linkedin: sinCorreo, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
   } catch (e) { console.error('[radar-cargar]', e.message); res.status(500).json({ error: 'No se pudo cargar: ' + e.message }); }
 });
 
