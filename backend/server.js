@@ -13199,11 +13199,12 @@ app.post('/api/activities', requireAuth, async (req, res) => {
   const estado = b.estado === 'pendiente' ? 'pendiente' : 'hecha';
   try {
     const { rows } = await pool.query(`
-      INSERT INTO activities (user_id,lead_id,contact_id,outbound_client_id,campaign_id,tipo,canal,nota,fecha,estado,sentimiento,variant,autor,portal_visible)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *
+      INSERT INTO activities (user_id,lead_id,contact_id,outbound_client_id,campaign_id,tipo,canal,nota,fecha,estado,sentimiento,variant,autor,portal_visible,enviado_texto,enviado_desde)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *
     `, [req.workspaceOwnerId, b.lead_id || null, b.contact_id || null, b.outbound_client_id || null, b.campaign_id || null,
         String(b.tipo).slice(0, 40), b.canal || '', b.nota || '', b.fecha || new Date().toISOString(), estado, b.sentimiento || '',
-        String(b.variant || '').slice(0, 60), String(b.autor || '').slice(0, 120), !!b.portal_visible]);
+        String(b.variant || '').slice(0, 60), String(b.autor || '').slice(0, 120), !!b.portal_visible,
+        b.enviado_texto ? String(b.enviado_texto).slice(0, 8000) : null, b.enviado_desde ? String(b.enviado_desde).slice(0, 200) : null]);
     res.status(201).json(rows[0]);
   } catch (err) { console.error('[act] POST error:', err.message); res.status(500).json({ error: 'Error al crear actividad' }); }
 });
@@ -13257,7 +13258,7 @@ app.get('/api/lm/contacts/:id/history', requireAuth, async (req, res) => {
     const [msgs, acts, inbox, enr] = await Promise.all([
       pool.query(`
         SELECT m.id, m.estado, m.sent_at, m.scheduled_at, m.created_at, m.asunto, m.cuerpo, m.variant, m.to_email,
-               s.id AS seq_id, s.nombre AS seq, s.estado AS seq_estado, oc.nombre AS cliente, st.canal, st.accion, st.titulo,
+               s.id AS seq_id, s.nombre AS seq, s.estado AS seq_estado, oc.nombre AS cliente, st.canal, st.accion, st.titulo, mbx.email AS desde,
                (SELECT COUNT(*)::int FROM sequence_steps x WHERE x.sequence_id = st.sequence_id AND (x.dia, x.orden, x.id) <= (st.dia, st.orden, st.id)) AS paso,
                (SELECT COUNT(*)::int FROM lm_message_events e WHERE e.message_id = m.id AND e.tipo = 'open') AS opens,
                (SELECT COUNT(*)::int FROM lm_message_events e WHERE e.message_id = m.id AND e.tipo = 'click') AS clicks
@@ -13265,13 +13266,14 @@ app.get('/api/lm/contacts/:id/history', requireAuth, async (req, res) => {
           LEFT JOIN sequence_steps st ON st.id = m.step_id
           LEFT JOIN sequences s ON s.id = m.sequence_id
           LEFT JOIN outbound_clients oc ON oc.id = COALESCE(s.outbound_client_id, $3)
+          LEFT JOIN lm_mailboxes mbx ON mbx.id = m.mailbox_id
          WHERE m.user_id = $1 AND m.contact_id = $2 AND m.estado IN ('sent','replied','bounced','approved','awaiting','scheduled','failed')
          ORDER BY COALESCE(m.sent_at, m.scheduled_at, m.created_at)`, [uid, cid, null]),
       pool.query(`
-        SELECT a.id, a.tipo, a.nota, a.fecha, a.estado, a.canal, oc.nombre AS cliente
+        SELECT a.id, a.tipo, a.nota, a.fecha, a.estado, a.canal, a.enviado_texto, a.enviado_desde, oc.nombre AS cliente
           FROM activities a LEFT JOIN outbound_clients oc ON oc.id = a.outbound_client_id
          WHERE a.user_id = $1 AND a.contact_id = $2
-           AND a.tipo NOT IN ('revisar_respuesta', 'revisar_nurture', 'email_enviado', 'seguimiento_inactivo', 'contacto_esperando')
+           AND (a.tipo NOT IN ('revisar_respuesta', 'revisar_nurture', 'email_enviado', 'seguimiento_inactivo', 'contacto_esperando') OR (a.tipo = 'email_enviado' AND a.enviado_texto IS NOT NULL))
            AND NOT (a.nota LIKE '[Envío manual] Email enviado%' OR a.nota LIKE '[Aprobado] Email enviado%')
            AND NOT (a.tipo = 'email' AND (a.nota LIKE '[Aprobado]%' OR a.nota LIKE '[Inbox]%' OR a.nota LIKE '[Automático]%'))
            AND NOT (a.tipo = 'respuesta' AND (a.nota LIKE 'Disposición:%' OR a.nota LIKE 'Respondió a%'))
@@ -13311,14 +13313,15 @@ app.get('/api/lm/contacts/:id/history', requireAuth, async (req, res) => {
     const ev = [];
     msgs.rows.forEach(m => {
       const futuro = ['approved', 'awaiting', 'scheduled'].includes(m.estado);
-      ev.push({ kind: 'sent', id: m.id, fecha: m.sent_at || m.scheduled_at || m.created_at, futuro, estado: m.estado, paso: m.paso || null, canal: m.canal || 'email', accion: m.accion || '', titulo: m.titulo || '', seq: m.seq || '', seq_id: m.seq_id || null, seq_estado: m.seq_estado || '', cliente: m.cliente || '', variante: m.variant || '', asunto: m.asunto || '', cuerpo: clip(m.cuerpo), opens: m.opens || 0, clicks: m.clicks || 0, to: m.to_email || '' });
+      ev.push({ kind: 'sent', id: m.id, fecha: m.sent_at || m.scheduled_at || m.created_at, futuro, estado: m.estado, paso: m.paso || null, canal: m.canal || 'email', accion: m.accion || '', titulo: m.titulo || '', seq: m.seq || '', seq_id: m.seq_id || null, seq_estado: m.seq_estado || '', cliente: m.cliente || '', variante: m.variant || '', asunto: m.asunto || '', cuerpo: clip(m.cuerpo), opens: m.opens || 0, clicks: m.clicks || 0, to: m.to_email || '', desde: m.desde || '' });
     });
     acts.rows.forEach(a => {
       const pm = /^Paso (\d+)/.exec(a.nota || '');
       const vm = /Variante (.+)$/.exec(a.nota || '');
       const st = pm ? stepFor(+pm[1], a.canal || '', vm ? vm[1].trim() : '') : null;
       ev.push({ kind: 'act', id: a.id, fecha: a.fecha, tipo: a.tipo, nota: a.nota || '', estado: a.estado, canal: (a.canal || (st && st.canal) || ''), cliente: a.cliente || (st && st.cliente) || '', paso: pm ? +pm[1] : null,
-               accion: st ? st.accion || '' : '', seq: st ? st.seq : '', variante: vm ? vm[1].trim() : '', copy: st ? copyOf(st, vm ? vm[1].trim() : '') : null });
+               accion: st ? st.accion || '' : '', seq: st ? st.seq : '', variante: vm ? vm[1].trim() : '', copy: st ? copyOf(st, vm ? vm[1].trim() : '') : null,
+               texto: a.enviado_texto || '', desde: a.enviado_desde || '' });
     });
     inbox.rows.forEach(i => ev.push({ kind: 'inbox', id: i.id, fecha: i.received_at, tipo: i.tipo, asunto: i.asunto || '', cuerpo: clip(i.cuerpo), from: i.from_email || '' }));
     ev.push({ kind: 'created', id: 0, fecha: k.created_at, fuente: k.fuente || '' });

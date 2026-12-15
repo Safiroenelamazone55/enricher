@@ -2460,6 +2460,8 @@ async function initDb() {
     // Borradores de respuesta que deja el gestor de cuenta para que se aprueben con un clic desde la Sala de trabajo
     await pool.query(`CREATE TABLE IF NOT EXISTS lm_reply_drafts (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, contact_id INTEGER NOT NULL REFERENCES lm_contacts(id) ON DELETE CASCADE, clave TEXT NOT NULL, canal TEXT NOT NULL DEFAULT 'email', cuerpo TEXT NOT NULL, resumen TEXT NOT NULL DEFAULT '', agente TEXT NOT NULL DEFAULT '', estado TEXT NOT NULL DEFAULT 'pendiente', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (user_id, clave))`);
     await pool.query(`CREATE INDEX IF NOT EXISTS lm_reply_drafts_contact_idx ON lm_reply_drafts (user_id, contact_id, estado)`);
+    // Lo que se envió EXACTAMENTE y desde qué buzón / perfil de LinkedIn salió (historial del contacto)
+    await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS enviado_texto TEXT, ADD COLUMN IF NOT EXISTS enviado_desde TEXT`);
     // Secuencias donde, al detectar que aceptó la invitación de LinkedIn, la tarea del mensaje directo sale al momento
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS tarea_al_aceptar BOOLEAN NOT NULL DEFAULT FALSE`);
     await pool.query(`CREATE INDEX IF NOT EXISTS wa_messages_contact_idx ON wa_messages (contact_id) WHERE contact_id IS NOT NULL;`);

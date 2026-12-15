@@ -24552,10 +24552,12 @@ const LeadManagerModule = (() => {
   const _ACCIONES = {
     email:    [['inicial', 'Email inicial'], ['seguimiento', 'Email de seguimiento'], ['valor', 'Email con caso de éxito'], ['cierre', 'Email de cierre']],
     linkedin: [['invite_nota', 'Invitación con nota'], ['invite', 'Invitación sin nota'], ['mensaje', 'Mensaje directo'], ['inmail', 'InMail'], ['follow', 'Seguir el perfil'], ['comentario', 'Comentar una publicación'], ['like', 'Reaccionar a una publicación'], ['visita', 'Visitar el perfil']],
-    whatsapp: [['mensaje', 'Mensaje'], ['llamada', 'Llamada por WhatsApp']],
+    whatsapp: [['mensaje', 'Mensaje por WhatsApp'], ['llamada', 'Llamada por WhatsApp']],
     call:     [['llamada', 'Llamada'], ['voicemail', 'Llamada + voicemail']],
   };
   function _accionLabel(canal, a) { const x = (_ACCIONES[canal] || []).find(y => y[0] === a); return x ? x[1] : ''; }
+  // Lo que se muestra de un paso: SIEMPRE el nombre de la acción («Invitación con nota», «Email de seguimiento»…), nunca el nombre interno del paso
+  function _stAcc(st) { return _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || _TOUCH.email)[0]; }
   function _stepIcoPath(st) {
     if (st.canal === 'linkedin') {
       if (st.accion === 'comentario') return _TOUCH.whatsapp[2]; // burbuja de comentario
@@ -29474,7 +29476,7 @@ ${rhead}${foot}
     const done = e.estado === 'terminado';
     const paso = Math.min(Math.max(e.paso || 1, 1), Math.max(N, 1));
     const st = steps[paso - 1];
-    const stTitle = st ? (st.titulo || (_TOUCH[st.canal] || _TOUCH.email)[0]) : '—';
+    const stTitle = st ? _stAcc(st) : '—';
     const pct = done ? 100 : (N ? Math.round((paso - 1) / N * 100) : 0);
     const EST = { activo: ['Activo', '#F1EFEB', '#1E5FA8'], pausado: ['Pausado', '#F1EFEB', '#92400E'], terminado: ['Terminado', '#F1EFEB', '#15803D'], respondio: ['Respondió', '#F1EFEB', '#15803D'] };
     const em = EST[e.estado] || EST.activo;
@@ -29763,7 +29765,7 @@ ${rhead}${foot}
     m.innerHTML = `<div class="fin-pi-box seqdo-box">
       <div class="seqdo-hd seqdo-hd--co">
         <span class="seqdo-ico" style="background:${touch[1]}1a;color:${touch[1]}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-        <div class="seqdo-hd__tt"><div class="seqdo-hd__t">${esc((st && (st.titulo || _accionLabel(st.canal, st.accion))) || 'Conectar en LinkedIn')} <b style="color:${touch[1]}">${touch[0]}</b></div><div class="seqdo-hd__s">Empresa · Paso 1</div></div>
+        <div class="seqdo-hd__tt"><div class="seqdo-hd__t">${esc((st && _accionLabel(st.canal, st.accion)) || 'Conectar en LinkedIn')} <b style="color:${touch[1]}">${touch[0]}</b></div><div class="seqdo-hd__s">Empresa · Paso 1</div></div>
         <button class="fin-pi-x" onclick="LeadManagerModule.seqCoDoClose()">✕</button>
       </div>
       <div class="seqdo-body seqdo-body--co">
@@ -30110,7 +30112,7 @@ ${rhead}${foot}
         body: JSON.stringify({
           contact_id: cid, outbound_client_id: (c && c.outbound_client_id) || null,
           tipo: 'paso_omitido', canal: st ? st.canal : 'linkedin',
-          nota: `Paso ${e.paso}${st && st.titulo ? ': ' + st.titulo : ''} omitido — sin actividad reciente (el prospecto no tiene publicaciones con las que interactuar)`,
+          nota: `Paso ${e.paso}${st ? ': ' + _stAcc(st) : ''} omitido — sin actividad reciente (el prospecto no tiene publicaciones con las que interactuar)`,
           fecha: _localISO(), estado: 'hecha',
         }),
       });
@@ -31806,7 +31808,7 @@ ${rhead}${foot}
     const overdue = due < today; const isToday = due.getTime() === today.getTime();
     return `<div class="seq-task${overdue ? ' over' : ''}${isToday ? ' today' : ''}" onclick="LeadManagerModule.seqCoTaskOpen(${seqId},${row.company_sequence_id})">
       <span class="seq-task__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-      <div class="seq-task__body"><div class="seq-task__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || 'Conectar en LinkedIn')}<span class="seq-task__ch">${touch[0]}</span></div><div class="seq-task__who">${esc(row.nombre || row.dominio || '—')}${row.target_tier ? ` · ${esc(row.target_tier)}` : ''}</div></div>
+      <div class="seq-task__body"><div class="seq-task__t">${esc(_accionLabel(st.canal, st.accion) || 'Conectar en LinkedIn')}<span class="seq-task__ch">${touch[0]}</span></div><div class="seq-task__who">${esc(row.nombre || row.dominio || '—')}${row.target_tier ? ` · ${esc(row.target_tier)}` : ''}</div></div>
       ${_taskTimeHtml(st, seqId, null)}
       <span class="seq-task__go">Hacer tarea ›</span>
     </div>`;
@@ -31832,10 +31834,16 @@ ${rhead}${foot}
     const overdue = due < today; const isToday = due.getTime() === today.getTime();
     return `<div class="seq-task${overdue ? ' over' : ''}${isToday ? ' today' : ''}" onclick="LeadManagerModule.seqTaskOpen(${seqId},${e.contact_id})">
       <span class="seq-task__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-      <div class="seq-task__body"><div class="seq-task__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}<span class="seq-task__ch">${touch[0]}</span>${_canalAviso(e.contact_id, st.canal)}</div><div class="seq-task__who">${esc(full)}${e.company_nombre ? ` · ${esc(e.company_nombre)}` : ''}</div></div>
+      <div class="seq-task__body"><div class="seq-task__t">${esc(_stAcc(st))}<span class="seq-task__ch">${touch[0]}</span>${_canalAviso(e.contact_id, st.canal)}</div><div class="seq-task__who">${esc(full)}${e.company_nombre ? ` · ${esc(e.company_nombre)}` : ''}</div></div>
       ${_taskTimeHtml(st, seqId, e)}
       <span class="seq-task__go">Hacer tarea ›</span>
     </div>`;
+  }
+  // Desde dónde sale lo que se envía a mano: el buzón del cliente (email) o, en LinkedIn, el perfil con el que se envió (lo anota FLOW si lo detecta)
+  function _seqDesde(seqId, st) {
+    if (st.canal !== 'email') return null;
+    const sq = _sequences.find(x => x.id === seqId), ob = _clients.find(x => x.id === (sq && sq.outbound_client_id)) || {};
+    return (ob.from_email || '').trim() || null;
   }
   async function _seqCompleteStep(seqId, cid) {
     const e = (_seqContacts || []).find(x => x.contact_id === cid); if (!e) return;
@@ -31846,7 +31854,7 @@ ${rhead}${foot}
     const tipoMap = { email: 'email_enviado', linkedin: 'linkedin_msg', call: 'llamada', whatsapp: 'nota', task: 'nota' };
     const _v = st ? _stepVariant(st, c) : null;
     const _vn = (_v && st && _stepVariants(st).length > 1) ? ` · Variante ${_v.nombre || '?'}` : '';
-    if (st) await apiFetch(`${API}/activities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, outbound_client_id: (c && c.outbound_client_id) || null, tipo: tipoMap[st.canal] || 'nota', canal: st.canal === 'whatsapp' ? (st.accion === 'llamada' ? 'whatsapp_llamada' : 'whatsapp_mensaje') : (st.canal || ''), nota: `Paso ${e.paso}${st.titulo ? ': ' + st.titulo : ''}${_vn}`, fecha: _localISO(), estado: 'hecha', variant: (_v && _stepVariants(st).length > 1) ? String(_v.nombre || 'A') : '' }) });
+    if (st) await apiFetch(`${API}/activities`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contact_id: cid, outbound_client_id: (c && c.outbound_client_id) || null, tipo: tipoMap[st.canal] || 'nota', canal: st.canal === 'whatsapp' ? (st.accion === 'llamada' ? 'whatsapp_llamada' : 'whatsapp_mensaje') : (st.canal || ''), nota: `Paso ${e.paso}: ${_stAcc(st)}${_vn}`, enviado_texto: (_seqDoText || '').trim() || null, enviado_desde: _seqDesde(seqId, st), fecha: _localISO(), estado: 'hecha', variant: (_v && _stepVariants(st).length > 1) ? String(_v.nombre || 'A') : '' }) });
     const nextEff = eff >= 0 ? _effIdx(steps, cid, eff + 1) : -1;   // siguiente paso que aplica al contacto
     const body = nextEff < 0 ? { estado: 'terminado' } : { paso: nextEff + 1 };
     await apiFetch(`${API}/lm/sequences/${seqId}/contacts/${cid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -32608,7 +32616,7 @@ ${rhead}${foot}
     return `<div class="cp-taskbar cp-taskbar--slim">
       <div class="cp-taskbar__top">
         <span class="cp-taskbar__ico">${NI('mail')}</span>
-        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || 'Email')}</span><span class="cp-taskbar__meta">Siguiente paso${seq.nombre ? ` · ${esc(seq.nombre)}` : ''}</span></div>
+        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(_stAcc(st))}</span><span class="cp-taskbar__meta">Siguiente paso${seq.nombre ? ` · ${esc(seq.nombre)}` : ''}</span></div>
         <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()">‹ Tareas</button>
       </div>
       ${_cpSameHtml(cid, st)}
@@ -32685,7 +32693,7 @@ ${rhead}${foot}
     return `<div class="cp-taskbar cp-taskbar--slim${_cpBusy ? ' is-busy' : ''}${entra ? ' is-enter' : ''}">${_cpBusy ? _cpBusyHtml() : ''}
       <div class="cp-taskbar__top">
         <span class="cp-taskbar__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(st.titulo || _accionLabel(st.canal, st.accion) || touch[0])}</span><span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${!_cpFromTk && _seqTaskCanal ? ` · solo ${esc(_TOUCH[_seqTaskCanal][0])}` : ''}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
+        <div class="cp-taskbar__ttl"><span class="cp-taskbar__t">${esc(_stAcc(st))}</span><span class="cp-taskbar__meta">${queue.length ? `${_cpDone + 1} de ${_cpDone + queue.length}${_cpFromTk ? ' de tu filtro' : ' hoy'}` : `Día ${st.dia || 1}`}${!_cpFromTk && _seqTaskCanal ? ` · solo ${esc(_TOUCH[_seqTaskCanal][0])}` : ''}${seq ? ` · ${esc(seq.nombre)}` : ''}</span></div>
         <button type="button" class="cp-tb-more" onclick="LeadManagerModule.seqRunMenu(event,${seqId})" title="Opciones de la cola de tareas" aria-label="Opciones de la cola de tareas">⋮</button>
         <button class="cp-taskbar__exit" onclick="LeadManagerModule.seqDoExit()"${_cpFromTk ? ` title="«Siguiente» sale de tu filtro: ${esc(_tkRunLabel() || 'Todas tus tareas')}. Pulsa para volver y cambiarlo."` : ''}>‹ Tareas</button>
       </div>
@@ -32839,7 +32847,7 @@ ${rhead}${foot}
     m.innerHTML = `<div class="fin-pi-box seqdo-box">
       <div class="seqdo-hd">
         <span class="seqdo-ico" style="background:${touch[1]}1a;color:${touch[1]}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-        <div class="seqdo-hd__tt"><div class="seqdo-hd__t">${esc(st.titulo || touch[0])} <b style="color:${touch[1]}">${touch[0]}</b></div><div class="seqdo-hd__s">Día ${st.dia || 1}${queue.length ? ` · Tarea ${_cpDone + 1} de ${_cpDone + queue.length} para hoy` : ''}</div></div>
+        <div class="seqdo-hd__tt"><div class="seqdo-hd__t">${esc(_stAcc(st))} <b style="color:${touch[1]}">${touch[0]}</b></div><div class="seqdo-hd__s">Día ${st.dia || 1}${queue.length ? ` · Tarea ${_cpDone + 1} de ${_cpDone + queue.length} para hoy` : ''}</div></div>
         <button class="fin-pi-x" onclick="LeadManagerModule.seqDoClose()">✕</button>
       </div>
       <div class="seqdo-body">
@@ -32936,7 +32944,7 @@ ${rhead}${foot}
     const steps = _seqSteps(seqId), i = _effIdx(steps, cid, (e.paso || 1) - 1);
     return i >= 0 ? steps[i] : null;
   }
-  function _stepLbl(st) { return st ? (st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || ['Tarea'])[0]) : 'Tarea'; }
+  function _stepLbl(st) { return st ? _stAcc(st) : 'Tarea'; }
   // Requiere _seqContacts ya recargado para seqId.
   function _cpSameNext(seqId, cid, prev) {
     const today = _dayOf(new Date());
@@ -33506,7 +33514,7 @@ ${rhead}${foot}
     const overdue = due < today; const isToday = due.getTime() === today.getTime();
     return `<div class="seq-task${overdue ? ' over' : ''}${isToday ? ' today' : ''}" onclick="LeadManagerModule.seqTaskOpenG(${sq.id},${c.id})">
       <span class="seq-task__ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${touch[2]}</svg></span>
-      <div class="seq-task__body"><div class="seq-task__t">${esc(st.titulo || touch[0])}<span class="seq-task__ch">${touch[0]}</span></div><div class="seq-task__who">${esc(full)}${c.company_nombre ? ` · ${esc(c.company_nombre)}` : ''} · <span class="seq-task__seq">${esc(sq.nombre)}</span></div></div>
+      <div class="seq-task__body"><div class="seq-task__t">${esc(_stAcc(st))}<span class="seq-task__ch">${touch[0]}</span></div><div class="seq-task__who">${esc(full)}${c.company_nombre ? ` · ${esc(c.company_nombre)}` : ''} · <span class="seq-task__seq">${esc(sq.nombre)}</span></div></div>
       ${_taskTimeHtml(st, sq.id, c)}
       <span class="seq-task__go">Hacer tarea ›</span>
     </div>`;
@@ -33600,7 +33608,7 @@ ${rhead}${foot}
     // Las creadas a mano se ven desde el día anterior («Próximamente»). Los emails por aprobar, en cuanto existe el borrador.
     _allSeqTasks().filter(t => t.due <= eod).forEach(t => {
       const c = t.c, st = t.st, canal = st.canal === 'whatsapp' ? 'whatsapp' : (['email', 'linkedin', 'call', 'task', 'sms'].includes(st.canal) ? st.canal : 'task'), key = 's' + t.sq.id + '-' + c.id;
-      out.push({ kind: 'seq', key, tipo: canal, titulo: st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || [''])[0], due: t.due, hora: st.hora || '', c, cid: c.id, seqId: t.sq.id, origen: seqOf(t.sq.id).nombre || t.sq.nombre || '', campId: camp(t.sq.id), accion: _accionLabel(st.canal, st.accion) || '', stepKey: st.canal + '|' + (st.accion || ''), prio: 'ninguno', estado: estOf(t.due), lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
+      out.push({ kind: 'seq', key, tipo: canal, titulo: _stAcc(st), due: t.due, hora: st.hora || '', c, cid: c.id, seqId: t.sq.id, origen: seqOf(t.sq.id).nombre || t.sq.nombre || '', campId: camp(t.sq.id), accion: _accionLabel(st.canal, st.accion) || '', stepKey: st.canal + '|' + (st.accion || ''), prio: 'ninguno', estado: estOf(t.due), lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' });
     });
     (_activities || []).filter(a => a.contact_id && (!_gcli || byId.has(a.contact_id))).forEach(a => {
       if (/Contacto sin email|^\s*Rebote:|rebotó antes/i.test(a.nota || '')) return;   // avisos automáticos del sistema (viven en «Por corregir» de la vista clásica): no son tareas
@@ -41146,7 +41154,7 @@ ${rhead}${foot}
     const steps = _seqSteps(sq.id);
     const n = sq.paso || 1;
     const st = steps[n - 1];
-    return st ? `Paso ${n}${st.titulo ? ' · ' + st.titulo : ''}` : `Paso ${n}`;
+    return st ? `Paso ${n} · ${_stAcc(st)}` : `Paso ${n}`;
   }
   function _ldBase() {
     let list = _contacts.filter(c => c.disposition);
@@ -43968,7 +43976,7 @@ ${rhead}${foot}
   }
   async function confirmDeleteStep(id) {
     const st = _steps.find(x => x.id === id);
-    const ok = await novaConfirm({ title: '¿Eliminar este paso?', message: st ? `Día ${st.dia} · <b>${esc(st.titulo || _accionLabel(st.canal, st.accion) || (_TOUCH[st.canal] || _TOUCH.email)[0])}</b>. Los contactos que iban por este paso saltan al siguiente.` : '', ok: 'Eliminar', cancel: 'Cancelar', tone: 'danger' });
+    const ok = await novaConfirm({ title: '¿Eliminar este paso?', message: st ? `Día ${st.dia} · <b>${esc(_stAcc(st))}</b>. Los contactos que iban por este paso saltan al siguiente.` : '', ok: 'Eliminar', cancel: 'Cancelar', tone: 'danger' });
     if (!ok) return;
     try {
       const res = await apiFetch(`${API}/sequence-steps/${id}`, { method: 'DELETE' });
@@ -45484,8 +45492,7 @@ ${rhead}${foot}
   }
   function _cpSeguimientoHtml(c) {
     const id = c.id;
-    setTimeout(() => _cpHistLoad(id), 0);
-    return `<div class="cp-seg"><div class="cp-info cp-info--one cp-seg__l">
+    return `<div class="cp-seg" style="grid-template-columns:minmax(0,1fr)"><div class="cp-info cp-info--one cp-seg__l">
           ${_seqEnrollCard(c, id)}
           <div class="cp-card"><div class="cp-card__t">Resultado de la interacción</div><div class="cp-fields">
             <div class="cp-f cp-f--full"><div class="cp-dispo">${_DISPOS.map(d => `<button class="cp-dispo-b${c.disposition === d[0] ? ' on' : ''}" style="${c.disposition === d[0] ? `background:${d[3]};color:${d[2]};border-color:${d[2]}` : ''}" onclick="LeadManagerModule.ibResolveDisp(${id},'${c.disposition === d[0] ? '' : d[0]}')">${d[1]}</button>`).join('')}</div>${c.disposition === 'interesado' ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button class="cp-dispo-b cp-dispo-b--xs" onclick="LeadManagerModule.cpTouchOpen(${id})">Registrar conversación (llamada u otro canal)</button><span class="seq-drip-hint" style="margin:0">Reinicia el seguimiento automático de este Interesado.</span></div>` : ''}</div>
@@ -45494,7 +45501,7 @@ ${rhead}${foot}
             ${c.data_issue ? `<div class="cp-f cp-f--full"><span class="cp-f__l">Por corregir</span><div class="cp-dispo" style="align-items:center;gap:8px"><span class="client-badge" style="background:#FEF3C7;color:#B45309">⚠ ${_DATA_ISSUE_LBL[c.data_issue] || c.data_issue}</span><button class="cp-dispo-b" title="Marca el dato como corregido y reanuda sus secuencias pausadas" onclick="LeadManagerModule.lmResumeDataIssue(${id})">✓ Corregido — reanudar</button></div></div>` : ''}
           </div></div>
 </div>
-<div class="cp-card cp-hist" id="cp-hist">${_cpHistHtml()}</div></div>`;
+</div>`;
   }
   // ── Historial del contacto: cada paso (con el copy enviado, secuencia, cliente y fecha), sus respuestas, notas y cambios de estado ──
   let _cpHist = null, _cpHistFor = null, _cpHistF = 'todo';
@@ -45534,7 +45541,7 @@ ${rhead}${foot}
           <div class="cp-hist__t"><b>${e.paso ? `Paso ${e.paso} · ` : ''}${esc(nombre)}</b>${st[0] ? ` <span class="cp-hist__st cp-hist__st--${st[1]}">${st[0]}</span>` : ''}${e.opens ? ` <span class="cp-hist__tag" title="Veces que abrió el correo">Abrió ×${e.opens}</span>` : ''}${e.clicks ? ` <span class="cp-hist__tag" title="Clics en enlaces">Clic ×${e.clicks}</span>` : ''}</div>
           ${(e.asunto || e.cuerpo) ? `<div class="cp-hist__copy${open ? '' : ' is-clamp'}">${e.asunto ? `<div class="cp-hist__subj">${esc(e.asunto)}</div>` : ''}<div class="cp-hist__txt">${esc(e.cuerpo)}</div></div>${String(e.cuerpo || '').length > 260 ? `<button type="button" class="cp-hist__more" onclick="LeadManagerModule.cpHistToggle('${key}')">${open ? 'Mostrar menos' : 'Ver mensaje completo'}</button>` : ''}` : ''}
           <div class="cp-hist__m">${e.paso ? '' : ''}${e.seq ? `<span class="cp-hist__tag cp-hist__tag--seq">${esc(e.seq)}</span>` : ''}${e.cliente ? `<span class="cp-hist__tag">${esc(e.cliente)}</span>` : ''}${e.variante ? `<span class="cp-hist__tag" title="Variante del mensaje">Variante ${esc(e.variante)}</span>` : ''}</div>
-          <div class="cp-hist__d">${e.futuro ? 'Saldrá ' : ''}${esc(fd(e.fecha))}${e.to ? ` · a ${esc(e.to)}` : ''}</div>
+          <div class="cp-hist__d">${e.futuro ? 'Saldrá ' : 'Enviado el '}${esc(fd(e.fecha))}${e.desde ? ` · <b>desde ${esc(e.desde)}</b>` : ''}${e.to ? ` · a ${esc(e.to)}` : ''}</div>
         </div></div>`;
       }
       if (e.kind === 'inbox') {
@@ -45560,13 +45567,15 @@ ${rhead}${foot}
       const titulo = isStep && cn ? (an ? `${cn} · ${an}` : `${cn} · ${m[0].replace(/^LinkedIn |^Email |^WhatsApp /i, '')}`) : m[0];
       const open = _cpHistOpen.has(key);
       let copyTxt = '';
-      if (isStep && e.copy) { const ct = (_contacts || []).find(x => x.id === _cpHistFor) || {}; try { copyTxt = _seqRenderTpl(e.copy.cuerpo || '', ct); } catch (_) { copyTxt = e.copy.cuerpo || ''; } }
+      if (isStep && e.texto) copyTxt = e.texto;   // lo que se envió EXACTAMENTE
+      else if (isStep && e.copy) { const ct = (_contacts || []).find(x => x.id === _cpHistFor) || {}; try { copyTxt = _seqRenderTpl(e.copy.cuerpo || '', ct); } catch (_) { copyTxt = e.copy.cuerpo || ''; } }
       return `<div class="cp-hist__ev"><span class="cp-hist__ic" style="background:${ic ? ic[1] : m[1]}">${ic ? ic[0] : isState ? '✓' : e.tipo === 'nota' ? '✎' : '•'}</span><div class="cp-hist__b">
         <div class="cp-hist__t"><b>${esc(titulo)}</b>${isStep ? ` <span class="cp-hist__st cp-hist__st--ok">Hecho</span>` : ''}</div>
         ${isStep && (copyTxt || (e.copy && e.copy.asunto)) ? `<div class="cp-hist__copy${open ? '' : ' is-clamp'}">${e.copy && e.copy.asunto ? `<div class="cp-hist__subj">${esc(e.copy.asunto)}</div>` : ''}<div class="cp-hist__txt">${esc(copyTxt)}</div></div>${copyTxt.length > 260 ? `<button type="button" class="cp-hist__more" onclick="LeadManagerModule.cpHistToggle('${key}')">${open ? 'Mostrar menos' : 'Ver mensaje completo'}</button>` : ''}` : (isStep ? '<div class="cp-hist__d">El texto de este mensaje no quedó guardado.</div>' : '')}
         ${isStep ? `<div class="cp-hist__m"><span class="cp-hist__tag">Paso ${e.paso}</span>${e.variante ? `<span class="cp-hist__tag" title="Variante del mensaje">Variante ${esc(e.variante)}</span>` : ''}${e.cliente ? `<span class="cp-hist__tag">${esc(e.cliente)}</span>` : ''}${e.seq ? `<span class="cp-hist__tag cp-hist__tag--seq">${esc(e.seq)}</span>` : ''}</div>` : (e.cliente ? `<div class="cp-hist__m"><span class="cp-hist__tag">${esc(e.cliente)}</span></div>` : '')}
         ${e.nota && !isStep ? `<div class="${e.tipo === 'nota' ? 'cp-hist__q cp-hist__q--note' : 'cp-hist__n'}">${esc(e.nota)}</div>` : ''}
-        <div class="cp-hist__d">${esc(fd(e.fecha))}${e.estado === 'pendiente' ? ' · pendiente' : ''}</div>
+        ${e.texto && !isStep ? `<div class="cp-hist__copy${open ? '' : ' is-clamp'}"><div class="cp-hist__txt">${esc(e.texto)}</div></div>${e.texto.length > 260 ? `<button type="button" class="cp-hist__more" onclick="LeadManagerModule.cpHistToggle('${key}')">${open ? 'Mostrar menos' : 'Ver mensaje completo'}</button>` : ''}` : ''}
+        <div class="cp-hist__d">${esc(fd(e.fecha))}${e.desde ? ` · <b>desde ${esc(e.desde)}</b>` : ''}${e.estado === 'pendiente' ? ' · pendiente' : ''}</div>
       </div></div>`;
     }).join('');
     return head + `<div class="cp-hist__chips">${chip('todo', 'Todo', all.length)}${chip('envios', 'Envíos', cnt('envios'))}${chip('respuestas', 'Respuestas', cnt('respuestas'))}${chip('notas', 'Notas', cnt('notas'))}</div>`
@@ -45808,8 +45817,9 @@ ${rhead}${foot}
       const list = acts.filter(a => a.estado === 'pendiente');
       return `<div class="cpm-wh"><b>Tareas pendientes</b><button class="cpm-btn" onclick="LeadManagerModule.cpActOpen('tarea')">Crear tarea</button></div>${list.length ? `<div class="cp-card">${list.map(a => _cpAct(a, true)).join('')}</div>` : `<div class="cpm-empty cpm-empty--big"><i>${_llI('<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>', 26)}</i><b>¡Todo claro por ahora!</b><span>Las nuevas tareas creadas se mostrarán aquí.</span><button class="cpm-primary" onclick="LeadManagerModule.cpActOpen('tarea')">Crear tarea</button></div>`}`;
     }
-    const _fa = acts.filter(a => (!_cpActType || a.tipo === _cpActType) && (!_cpActFrom || String(a.fecha).slice(0, 10) >= _cpActFrom) && (!_cpActTo || String(a.fecha).slice(0, 10) <= _cpActTo));
-    return `<div class="cpm-wh"><div class="cpm-dr" title="Rango de fechas">${_llI('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>', 14)}<input type="date" value="${_cpActFrom}" onchange="LeadManagerModule.cpActRange('from',this.value)" aria-label="Desde"><span>→</span><input type="date" value="${_cpActTo}" onchange="LeadManagerModule.cpActRange('to',this.value)" aria-label="Hasta"></div><span style="flex:1"></span><button class="cpm-ib${_cpActType ? ' is-on' : ''}" title="Filtrar por tipo" aria-label="Filtrar" onclick="LeadManagerModule.cpActFilterMenu(event)" style="margin-right:8px">${_llI('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>', 15)}</button><button class="cpm-btn" onclick="LeadManagerModule.cpAddMenu(event)">Añadir ${_llI('<path d="m6 9 6 6 6-6"/>', 13)}</button></div>${_fa.length ? `<div class="cp-card">${_fa.map(a => _cpAct(a)).join('')}</div>` : `<div class="cpm-empty cpm-empty--big"><i>${_llI('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 26)}</i><b>No hay actividades por ahora</b><span>La actividad se mostrará aquí tan pronto suceda algo.</span></div>`}`;
+    // Actividades = el historial completo del contacto: cada envío con su fecha, desde qué buzón o perfil salió y el texto exacto, además de respuestas, notas y cambios de estado
+    setTimeout(() => _cpHistLoad(c.id), 0);
+    return `<div class="cpm-wh"><span style="flex:1"></span><button class="cpm-btn" onclick="LeadManagerModule.cpAddMenu(event)">Añadir ${_llI('<path d="m6 9 6 6 6-6"/>', 13)}</button></div><div class="cp-card cp-hist" id="cp-hist">${_cpHistHtml()}</div>`;
   }
   function _cpAct(a, isTask) {
     const m = _actMeta(a.tipo);
@@ -47446,7 +47456,7 @@ ${rhead}${foot}
       const best = stats.filter(x => x.enviados >= MIN_AB_N).sort((x, y) => y.rate - x.rate)[0];
       const winner = (best && best.rate > 0 && stats.filter(x => x.enviados >= MIN_AB_N).length > 1) ? best.n : null;
       const maxRate = Math.max(...stats.map(x => x.rate), 0.0001);
-      html += `<div class="ab-step"><div class="ab-step__t">Día ${s.dia || 1} · ${esc(s.titulo || 'Email')}</div>
+      html += `<div class="ab-step"><div class="ab-step__t">Día ${s.dia || 1} · ${esc(_stAcc(s))}</div>
         ${stats.map(x => `
         <div class="ab-row${winner === x.n ? ' win' : ''}">
           <span class="ab-row__v">${esc(x.n)}${winner === x.n ? ` <span class="ab-win">${NI('trophy')} ganando</span>` : ''}</span>
@@ -47539,7 +47549,7 @@ ${rhead}${foot}
     seqs.forEach(sq => {
       const steps = _steps.filter(s => s.sequence_id === sq.id && s.canal === 'email')
                           .sort((a, b) => (a.dia || 0) - (b.dia || 0) || (a.orden || 0) - (b.orden || 0));
-      steps.forEach((s, i) => opts.push({ stepId: s.id, seqId: sq.id, label: `${esc(sq.nombre)} · Día ${s.dia || i + 1}: ${esc(s.titulo || 'Email')}` }));
+      steps.forEach((s, i) => opts.push({ stepId: s.id, seqId: sq.id, label: `${esc(sq.nombre)} · Día ${s.dia || i + 1}: ${esc(_stAcc(s))}` }));
     });
     return opts;
   }

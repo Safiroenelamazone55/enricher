@@ -337,6 +337,7 @@ function parseNotificacion(txt) {
   return { nombre: m[1].trim(), tipo, detalle };
 }
 
+const ETQ_ACCION = { invite_nota: 'Invitación con nota', invite: 'Invitación sin nota', mensaje: 'Mensaje directo', inmail: 'InMail', follow: 'Seguir el perfil', comentario: 'Comentar una publicación', like: 'Reaccionar a una publicación', visita: 'Visitar el perfil' };
 function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanzarPaso }) {
   const aplicar = async (uid, cid, body) => { try { return applyDisposition ? await applyDisposition(uid, cid, body) : null; } catch (e) { console.error('[li] disposición', e.message); return null; } };
   const sendEngine = () => require('./sendEngine');
@@ -1508,6 +1509,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanza
       if (!tipo) return res.status(400).json({ error: 'Tipo no válido' });
       const slug = slugDe(b.url) || '';
       const nombre = String(b.nombre || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const texto = String(b.texto || '').replace(/\r/g, '').trim().slice(0, 5000);
+      const desde = 'LinkedIn · ' + (a.li_slug || (a.nombre || '').split(' · ').pop());
       const clientes = await clientesDe(a);
       let k = null;
       if (clientes.length && slug) {
@@ -1533,8 +1536,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanza
           const st = eff >= 0 ? steps[eff] : null;
           const coincide = st && st.canal === 'linkedin' && (tipo === 'invite' ? ['invite', 'invite_nota'].includes(st.accion) : st.accion === 'mensaje');
           if (!coincide) continue;
-          await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'linkedin_msg','linkedin',$4,NOW(),'hecha')`,
-            [a.user_id, k.id, k.outbound_client_id || null, `Paso ${e.paso}${st.titulo ? ': ' + st.titulo : ''} · enviado desde LinkedIn (${(a.nombre || '').split(' · ').pop()})`]);
+          await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado, enviado_texto, enviado_desde) VALUES ($1,$2,$3,'linkedin_msg','linkedin',$4,NOW(),'hecha',$5,$6)`,
+            [a.user_id, k.id, k.outbound_client_id || null, `Paso ${e.paso}: ${ETQ_ACCION[st.accion] || 'LinkedIn'}`, texto || null, desde]);
           // siguiente paso que le aplica a la persona (saltando ramas): mismo cálculo que al marcar «Tarea hecha»
           const sig = await se.nextEffIdx(pool, steps, { contact_id: k.id, disposition: k.disposition, li_aceptado_at: k.li_aceptado_at }, eff + 1, 'look');
           await avanzarPaso(a.user_id, e.sequence_id, k.id, sig < 0 ? { estado: 'terminado' } : { paso: sig + 1 });
@@ -1542,6 +1545,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanza
           break;
         }
       }
+      if (!hecho) await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado, enviado_texto, enviado_desde) VALUES ($1,$2,$3,'linkedin_msg','linkedin',$4,NOW(),'hecha',$5,$6)`,
+        [a.user_id, k.id, k.outbound_client_id || null, tipo === 'invite' ? (b.con_nota ? 'Invitación con nota enviada a mano' : 'Invitación enviada a mano') : 'Mensaje directo enviado a mano', texto || null, desde]);
       res.json({ ok: true, contacto: true, tarea_hecha: hecho });
     } catch (e) { console.error('[li] enviado', e.message); res.status(500).json({ error: 'Error' }); }
   });
