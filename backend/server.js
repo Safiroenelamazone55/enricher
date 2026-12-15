@@ -6309,7 +6309,20 @@ app.get('/api/lm/tasks/inbox', requireAuth, async (req, res) => {
     //  · deals abiertos que llevan días sin ninguna interacción («deals»)
     // Lo demás (vencidas, hoy, aprobaciones, fallos, datos faltantes…) vive en su propia sección.
     const list = [];
-    for (const r of reps)  list.push(mk(r, 'respuestas',    'review_reply', 'reply_pending'));
+    // Texto completo de lo último que escribió el contacto por email (la tarea solo guarda un extracto cortado)
+    const _ultimoMsg = new Map();
+    if (reps.length) {
+      try {
+        const { rows: ms } = await pool.query(`SELECT DISTINCT ON (contact_id) contact_id, cuerpo FROM lm_inbox_messages WHERE user_id=$1 AND contact_id = ANY($2::int[]) AND tipo='reply' ORDER BY contact_id, received_at DESC`, [uid, reps.map(r => r.contact_id)]);
+        for (const m of ms) {
+          let t = String(m.cuerpo || '').replace(/\r/g, '');
+          t = t.split(/\n\s*(?:On .{5,200}wrote:|El .{5,200}escribi[oó]:|-{2,}\s*Original Message|De:\s.+\n\s*Enviado)/i)[0];
+          t = t.split('\n').filter(l => !/^\s*>/.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+          if (t) _ultimoMsg.set(m.contact_id, t.slice(0, 900));
+        }
+      } catch (e) { console.warn('[tasks/inbox] ultimo mensaje', e.message); }
+    }
+    for (const r of reps)  { const it = mk(r, 'respuestas', 'review_reply', 'reply_pending'); const ult = _ultimoMsg.get(r.contact_id); if (ult && !/linkedin/i.test(r.reason || '')) it.mensaje = ult; list.push(it); }
     for (const r of nurture) list.push(mk(r, 'nutricion', 'retomar_nurture', 'nurture_due'));
     for (const r of seguimiento) if (!respContactIds.has(r.contact_id)) list.push(mk(r, 'seguimiento', 'manual_touch', 'inactivity'));
 
