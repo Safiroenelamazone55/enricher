@@ -34688,6 +34688,20 @@ ${rhead}${foot}
     const dd = Math.floor(h / 24); if (dd < 7) return `en ${dd}d`;
     return 'el ' + new Date(d).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' });
   }
+  // Toda conversación lleva una etiqueta visible junto al nombre, aunque aún no tenga estado de lead
+  // (antes solo la tenía la que ya estaba calificada y el resto parecía «sin nada»).
+  function _ibTag(t, cat) {
+    const mk = (txt, bg, fg, tip) => `<span class="cp-dispo-badge" style="background:${bg};color:${fg}" title="${tip}">${txt}</span>`;
+    if (cat === 'reb') return mk('Rebotó', '#FEE2E2', '#B91C1C', 'El correo no llegó');
+    const inAt = t.last_in_at ? new Date(t.last_in_at).getTime() : 0, outAt = t.last_out_at ? new Date(t.last_out_at).getTime() : 0;
+    if (inAt && inAt >= outAt) {
+      if (t.last_in_tipo === 'ooo') return t.ooo_hasta
+        ? mk('Fuera de oficina', '#F1F5F9', '#475569', 'Respuesta automática de ausencia: no es una respuesta real')
+        : mk('Respuesta automática', '#F1F5F9', '#475569', 'Respuesta automática (acuse de recibo o ausencia): no es una respuesta real y no pausa la secuencia');
+      return mk('Sin clasificar', '#FEF3C7', '#B45309', 'Respondió y aún no tiene estado: clasifícalo');
+    }
+    return mk(t.sent_count ? 'Enviado' : 'Programado', '#EEF2F7', '#64748B', 'Todavía sin respuesta');
+  }
   function _ibRow(t) {
     const cat = _ibCat(t);
     const nm = [t.nombre, t.apellido].filter(Boolean).join(' ') || t.email;
@@ -34709,7 +34723,7 @@ ${rhead}${foot}
     // tracking (lm_messages.opens), ahora visible fila por fila sin cambiar de vista.
     const eyeIco = cat === 'env' && t.sent_count ? `<span class="ibx-row__eye" title="${t.abierto ? 'Abrió el último correo' : 'Todavía no abre el último correo'} (historial de todos: menú ⋮)" style="color:${t.abierto ? '#22C55E' : 'var(--muted,#918C85)'}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span>` : '';
     return `<div class="ibx-row${_ibActive === t.contact_id ? ' active' : ''}${t.unread > 0 ? ' unread' : ''}" onclick="LeadManagerModule.ibOpen(${t.contact_id})" oncontextmenu="LeadManagerModule.ibRowMenu(event,${t.contact_id})">
-      <div class="ibx-row__l1"><span class="ibx-row__nm">${t.unread > 0 ? '<span class="ibx-dot"></span>' : ''}<span class="ibx-row__nm-txt">${esc(nm)}</span>${t.disposition ? _dispoBadge(t.disposition) : ''}</span><span style="display:flex;align-items:center;gap:5px;flex:0 0 auto"><span class="ibx-row__t">${when}</span>${eyeIco}</span></div>
+      <div class="ibx-row__l1"><span class="ibx-row__nm">${t.unread > 0 ? '<span class="ibx-dot"></span>' : ''}<span class="ibx-row__nm-txt">${esc(nm)}</span>${t.disposition ? _dispoBadge(t.disposition) : _ibTag(t, cat)}</span><span style="display:flex;align-items:center;gap:5px;flex:0 0 auto"><span class="ibx-row__t">${when}</span>${eyeIco}</span></div>
       <div class="ibx-row__sn">${esc(String(snippet).slice(0, 90))}</div>
       <div class="ibx-row__meta"><span class="ibx-row__meta-txt">${esc(t.buzon || '')}${t.cliente ? ` · ${esc(t.cliente)}` : ''}</span>${(badge || schedBadge) ? `<span class="ibx-row__meta-badges">${badge}${schedBadge}</span>` : ''}</div>
       <button type="button" class="ibx-row__mn" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.ibRowMenu(event,${t.contact_id})"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
@@ -42443,6 +42457,8 @@ ${rhead}${foot}
       // "Reunión" no es una etapa guardada: si venía de Propuesta/Negociación vuelve a "Respondió"; si no, se queda como está.
       if (estado === 'reunion') { if (_DL_STAGES.includes(c.estado)) await cpSetStage(cid, 'respondio', true); }
       else if (estado && estado !== c.estado) await cpSetStage(cid, estado, true);
+      // Crear o guardar un deal es una decisión tuya: si seguía en «Respondió» (sin calificar), pasa a «Interesado» y sale de «Por calificar».
+      if (c.disposition === 'respondio' && estado !== 'perdido') { try { await _lmSetDispositionCore(cid, 'interesado', null, ''); } catch (_) {} }
       dlClose();
       if (_section === 'deals') _dlPaint(); else if (_section === 'leads') _ldPaint(); else if (_section === 'contact-view') _renderBody();
       showBanner('✓ Deal guardado', 'success');
