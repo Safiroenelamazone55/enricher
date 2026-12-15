@@ -40192,6 +40192,39 @@ ${rhead}${foot}
         <div class="cp-card"><div class="cp-card__t">Disposiciones</div>${dispCounts.length ? `<div class="rep-chart rep-chart--sm"><canvas id="rep-dispo"></canvas></div>` : `<div class="rep-empty">Marca disposiciones (Respondió, No contactar…) y verás aquí su distribución.</div>`}</div>
       </div>`;
   }
+  // ── Claves de Apify (búsquedas del radar): se guardan cifradas; aquí solo se ven las 4 últimas letras ──
+  function _apifyCard() {
+    setTimeout(_apifyLoad, 0);
+    return `<div class="cp-card"><div class="cp-card__t">${NI('zap')} Apify · búsquedas del radar</div><div id="lm-apify"><div class="cp-empty2" style="padding:14px">Cargando…</div></div></div>`;
+  }
+  async function _apifyLoad(aviso) {
+    const box = document.getElementById('lm-apify'); if (!box) return;
+    try {
+      const r = await apiFetch(`${API}/lm/apify`), d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+      box.innerHTML = `<p class="lm-cfg-f__h" style="margin:0 0 10px">Hasta 3 claves. El radar usa la primera que tenga crédito. La clave está en Apify → Settings → API &amp; Integrations. Apify no permite que una misma persona tenga varias cuentas gratis.</p>`
+        + d.claves.map(k => `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><b style="width:62px">Clave ${k.slot}</b>`
+          + (k.puesta
+            ? `<span style="flex:1;min-width:220px">Guardada ····${esc(k.last4)} · ${k.error ? `<span style="color:var(--danger)">${esc(k.error)}</span>` : `quedan <b>US$ ${k.queda}</b> de ${k.max} este mes`}</span><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.apifyDel(${k.slot})">Quitar</button>`
+            : `<input id="lm-apify-${k.slot}" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí la clave" class="form-input" style="flex:1;min-width:220px;height:34px"><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.apifySave(${k.slot})">Guardar</button>`)
+          + `</div>`).join('')
+        + `<div id="lm-apify-msg" class="lm-cfg-f__h">${aviso ? esc(aviso) : ''}</div>`;
+    } catch (e) { box.innerHTML = `<div class="lm-cfg-f__h">No se pudo cargar: ${esc(e.message)}</div>`; }
+  }
+  async function apifySave(slot) {
+    const inp = document.getElementById('lm-apify-' + slot), msg = document.getElementById('lm-apify-msg');
+    const token = (inp && inp.value || '').trim(); if (!token) { if (msg) msg.textContent = 'Pega primero la clave.'; return; }
+    if (msg) msg.textContent = 'Comprobando la clave con Apify…';
+    try {
+      const r = await apiFetch(`${API}/lm/apify/${slot}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+      await _apifyLoad('✓ Clave guardada');
+    } catch (e) { if (msg) msg.textContent = 'No se pudo guardar: ' + e.message; }
+  }
+  async function apifyDel(slot) {
+    if (!confirm('¿Quitar la clave ' + slot + '?')) return;
+    const r = await apiFetch(`${API}/lm/apify/${slot}`, { method: 'DELETE' });
+    await _apifyLoad(r.ok ? 'Clave quitada' : 'No se pudo quitar');
+  }
   function _vSettings() {
     const views = _lmViewsGet();
     return `<div class="lm-sec-head"><div>${_cfgBack ? `<button type="button" class="lm-back" onclick="LeadManagerModule.settingsBack()">${'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>'} Volver a ${esc((_NAV.find(n => n.k === _cfgBack) || {}).l || 'Cantera')}</button>` : ''}<h2 class="lm-sec-title">Configuración</h2></div></div>
@@ -40204,6 +40237,7 @@ ${rhead}${foot}
       ${_cfFieldsCard()}
       ${_wsLogoCard()}
       <div class="cp-card" id="lm-set-cantera"><div class="cp-card__t">Cantera · motores de investigación y claves de IA</div><div id="lm-set-cantera-body"></div></div>
+      ${_apifyCard()}
       <div class="cp-card"><div class="cp-card__t">${NI('zap')} Envío automático (Gmail)</div><div id="lm-send-cfg">${_sendCfg ? _sendCfgHtml() : '<div class="cp-empty2" style="padding:14px">Cargando configuración…</div>'}</div></div>
       <div class="cp-card"><div class="cp-card__t">${NI('sparkles')} Personalización con IA (Fable 5 · Haiku)</div><div id="lm-ai-cfg">${_aiCfg ? _aiCfgHtml() : '<div class="cp-empty2" style="padding:14px">Cargando…</div>'}</div></div>
       <div class="cp-card"><div class="cp-card__t">${NI('sparkles')} Conectar Claude (MCP de Outreach)</div><div id="sg-connect"></div></div>
@@ -48256,7 +48290,7 @@ ${rhead}${foot}
     } catch (e) { showBanner('Error: ' + e.message, 'error'); }
   }
 
-  return { openCriterios, criteriosBack, openCanteraSettings, settingsBack, gcClient: () => ({ id: _gcli, name: gcName() }), dgEmbed, setEmbed, callsTab, callsSearch, telClick, telCall, telConfigOpen, telSaveCfg, telAddLine, telRefreshLine, telDelLine, telCopyHook, telMute, telHang, telPickRes, telResolve, telSaveRes, ibDestSuggest, ibDestPick, rcpInput, rcpKey, rcpBlur, rcpPaste, rcpDel, waContactBadge, waResolveMenu, waResolveDo, _cmpCcSuggest, _cmpCcPick, _cmpCcKey, _cmpCcTidy, tiMore, tiDone, tiDealDone, fuQuick, _waUnmount, _coBack, gcSet, gcOpen, gcLeave, exFilter, exClearFilters, exDeleteFiltered, exSet, exFile, exSave, exDelete, exMap, exClearFile, exTextCommit, exToggle, exToggleAll, exDeleteSel, exDeleteAll, load, filter, setFilter, setView, go, openClient, clientTab, lmSetLayout, clSetQ, clSetEst, kbDragStart, kbDrop, _clientGoTab, clientQuickMenu,
+  return { apifySave, apifyDel, openCriterios, criteriosBack, openCanteraSettings, settingsBack, gcClient: () => ({ id: _gcli, name: gcName() }), dgEmbed, setEmbed, callsTab, callsSearch, telClick, telCall, telConfigOpen, telSaveCfg, telAddLine, telRefreshLine, telDelLine, telCopyHook, telMute, telHang, telPickRes, telResolve, telSaveRes, ibDestSuggest, ibDestPick, rcpInput, rcpKey, rcpBlur, rcpPaste, rcpDel, waContactBadge, waResolveMenu, waResolveDo, _cmpCcSuggest, _cmpCcPick, _cmpCcKey, _cmpCcTidy, tiMore, tiDone, tiDealDone, fuQuick, _waUnmount, _coBack, gcSet, gcOpen, gcLeave, exFilter, exClearFilters, exDeleteFiltered, exSet, exFile, exSave, exDelete, exMap, exClearFile, exTextCommit, exToggle, exToggleAll, exDeleteSel, exDeleteAll, load, filter, setFilter, setView, go, openClient, clientTab, lmSetLayout, clSetQ, clSetEst, kbDragStart, kbDrop, _clientGoTab, clientQuickMenu,
     openImportPicker, closeImportPicker, openImport, closeImport, impFile, impToggleHeader, impToggleUpdateExisting, impSetObc, impNewClient, impRun, exportCsv,
     cbxOpen, cbxFilter, cbxPick, cbxBlur,
     _seqPrefHint, mbHealthOpen, mbHealthClose, mbHealthRun, mbhCopy, mbhCopyAdmin, mbRampSave, _cpBack, _cpDelRun, openContact, closeContact, saveContact, deleteContact, filterContacts, ctSetClient, toggleCt, toggleCtAll, clearCtSel, toggleCtSelMode, ctMoreMenu, lmSetValueOp, bulkDeleteContacts, bulkAddOpen, bulkAddDo, _bulkAddAfterCreate, bulkRemoveSeqOpen, bulkRemoveSeqDo, openContactPage, cpTab, cpSave, cpUndo, cpDelete, cpActOpen, cpTouchOpen, cpTouchSave, cpActSave, cpActToggle, cpActDel, ctQFSet, ctQFClear,
