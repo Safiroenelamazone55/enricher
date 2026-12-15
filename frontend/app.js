@@ -34593,7 +34593,8 @@ ${rhead}${foot}
     const inAt  = t.last_in_at  ? new Date(t.last_in_at).getTime()  : 0;
     const outAt = t.last_out_at ? new Date(t.last_out_at).getTime() : 0;
     if (t.bounces > 0 && !inAt) return 'reb';
-    if (inAt && inAt >= outAt) return t.last_in_tipo === 'ooo' ? 'auto' : 'sin';   // una respuesta automática (fuera de oficina) no pide respuesta tuya: tiene su propia pestaña, nunca queda escondida
+    // Margen de 60 s: el correo trae la hora (Date) sin milésimas y una respuesta automática llega «antes» de que Nova marque su propio envío; sin margen quedaba ordenada primero y contada como «Enviado».
+    if (inAt && inAt >= outAt - 60000) return t.last_in_tipo === 'ooo' ? 'auto' : 'sin';   // una respuesta automática (fuera de oficina) no pide respuesta tuya: tiene su propia pestaña, nunca queda escondida
     if (inAt) return 'resp';
     return 'env';
   }
@@ -34694,7 +34695,7 @@ ${rhead}${foot}
     const mk = (txt, bg, fg, tip) => `<span class="cp-dispo-badge" style="background:${bg};color:${fg}" title="${tip}">${txt}</span>`;
     if (cat === 'reb') return mk('Rebotó', '#FEE2E2', '#B91C1C', 'El correo no llegó');
     const inAt = t.last_in_at ? new Date(t.last_in_at).getTime() : 0, outAt = t.last_out_at ? new Date(t.last_out_at).getTime() : 0;
-    if (inAt && inAt >= outAt) {
+    if (inAt && inAt >= outAt - 60000) {
       if (t.last_in_tipo === 'ooo') return t.ooo_hasta
         ? mk('Fuera de oficina', '#F1F5F9', '#475569', 'Respuesta automática de ausencia: no es una respuesta real')
         : mk('Respuesta automática', '#F1F5F9', '#475569', 'Respuesta automática (acuse de recibo o ausencia): no es una respuesta real y no pausa la secuencia');
