@@ -32209,6 +32209,25 @@ ${rhead}${foot}
   // botón solo respeta esa asignación. Si el cliente todavía no tiene ninguno
   // conectado, en vez de fallar en silencio ofrece las MISMAS dos opciones que
   // ya existen en esa pantalla (conectar uno nuevo / usar uno existente).
+  // Canales de la persona, SIEMPRE los cuatro junto al nombre: los disponibles se abren con un clic; los que no, quedan apagados (grises) con el motivo.
+  function _cpCanales(c, id) {
+    const li = _httpUrl(c.linkedin), sn = _httpUrl(c.linkedin_sales_nav), mail = String(c.email || '').trim(), wa = _waDigits(c) && !c.no_whatsapp;
+    const ico = {
+      li: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>',
+      mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>',
+      wa: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>',
+    };
+    const on = (cls, tit, attrs, ic) => `<a class="cpm-lk ${cls}" ${attrs} title="${esc(tit)}" aria-label="${esc(tit)}">${ic}</a>`;
+    const off = (cls, tit, ic) => `<span class="cpm-lk ${cls} is-off" title="${esc(tit)}" aria-label="${esc(tit)}">${ic}</span>`;
+    return `<span class="cpm-chs">`
+      + (li ? on('cpm-lk--li', 'Abrir su perfil de LinkedIn', `href="${esc(_goUrl(c.linkedin))}" target="_blank" rel="noopener"`, ico.li) : off('cpm-lk--li', 'Sin perfil de LinkedIn en su ficha', ico.li))
+      + (sn ? on('cpm-lk--sn', 'Abrir en Sales Navigator', `href="${esc(_goUrl(c.linkedin_sales_nav))}" target="_blank" rel="noopener"`, _SN_ICO) : off('cpm-lk--sn', 'Sin Sales Navigator en su ficha', _SN_ICO))
+      + (mail ? on('cpm-lk--mail', 'Abrir la conversación por email con ' + mail, `href="javascript:void(0)" onclick="LeadManagerModule.cpOpenMail(${id})"`, ico.mail) : off('cpm-lk--mail', 'Sin email en su ficha', ico.mail))
+      + (wa ? on('cpm-lk--wa', 'Abrir la conversación de WhatsApp', `href="javascript:void(0)" onclick="LeadManagerModule.openWaFor(${id})"`, ico.wa) : off('cpm-lk--wa', 'Sin número de WhatsApp en su ficha', ico.wa))
+      + `</span>`;
+  }
+  // Email: abre su conversación en la Bandeja de entrada del cliente
+  function cpOpenMail(cid) { try { go('inbox'); ibOpen(cid); } catch (_) {} }
   async function openWaFor(cid, prefill) {
     const c = _contacts.find(x => x.id === cid);
     if (!c) return;
@@ -33732,6 +33751,7 @@ ${rhead}${foot}
     const custom = _tkViews();
     const strip = `<div class="vw">${_TK_VIEWS.map(([k, l, d]) => `<button class="vw-t${_tk.view === k ? ' on' : ''}" onclick="LeadManagerModule.tkView('${k}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${l}</span><i>${cnt(k)}</i></button>`).join('')}${custom.map(v => `<button class="vw-t${_tk.view === 'c:' + v.id ? ' on' : ''}" onclick="LeadManagerModule.tkView('c:${v.id}')"><span>${esc(v.nombre)}</span><span class="vw-x" onclick="event.stopPropagation();LeadManagerModule.tkViewDel('${v.id}')">✕</span></button>`).join('')}<button class="vw-t vw-plus" title="Nueva vista" onclick="LeadManagerModule.tkNewView()">${I('<path d="M12 5v14M5 12h14"/>', 15)}</button></div>`;
     const first = all[0], nF = _tkCount(_tk.tree), nAp = all.filter(r => r.kind === 'ap').length;
+    const vAp = _tk.view === 'revisar' && nAp > 0;   // «Aprobar todos» solo en la vista «Para revisar»; en las demás, «Iniciar N tareas»
     const apIds = new Set(all.filter(r => r.kind === 'ap').map(r => r.apId)), apBloq = nAp > 0 && (_apList || []).filter(a => apIds.has(a.id)).every(a => a.sin_buzon);
     const sc = { alto: ['Alto', '#DC2626'], medio: ['Medio', '#F59E0B'], bajo: ['Bajo', '#2F6BFF'], muybajo: ['Muy bajo', '#98A1AC'] }, pr = { alto: ['Alto', '#DC2626'], medio: ['Medio', '#F59E0B'], baja: ['Baja', '#2F6BFF'] };
     const cell = (k, r) => {
@@ -33760,8 +33780,8 @@ ${rhead}${foot}
       <div class="ll__bar"><label class="ll-search">${I('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 15)}<input id="tk-q" placeholder="Buscar una tarea…" value="${esc(_tk.q)}" autocomplete="off" oninput="LeadManagerModule.tkSearch(this.value)"></label>
         <button class="ll-btn${nF ? ' is-on' : ''}" onclick="LeadManagerModule.tkFiltToggle()">${I('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${nF ? ` <i class="ll-n">${nF}</i>` : ''}</button>${_tk.filtOpen ? _tkFilterBar() : '<span class="sp"></span>'}
         <button class="ll-ico" id="tk-more" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.tkMoreMenu(event)">${I('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>', 16)}</button>
-        ${nAp ? '' : `<button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>`}
-        ${nAp ? `<button class="ll-pri tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" ${apBloq ? 'disabled' : ''} onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>`
+        ${vAp ? '' : `<button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>`}
+        ${vAp ? `<button class="ll-pri tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" ${apBloq ? 'disabled' : ''} onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>`
         : `<button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button>`}</div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${_tkVacio(rows)}</td></tr>`}</tbody></table></div>
       <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span>${_apEspera(_apEsperaN())}</div></div>`;
@@ -45342,8 +45362,7 @@ ${rhead}${foot}
     <div class="cp cpm" id="lm-cp">
       <aside class="cpm-l">
         <div class="cpm-hd"><span class="cpm-av" style="background:${_llAvColor(full)}">${esc(ini)}</span><b class="cpm-nm" title="${esc(full)}">${esc(full)}</b>
-          ${c.linkedin ? `<a class="cpm-lk" href="${esc(_goUrl(c.linkedin))}" target="_blank" rel="noopener" title="Abrir perfil de LinkedIn"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg></a>` : ''}
-          ${c.linkedin_sales_nav ? `<a class="cpm-lk cpm-lk--sn" href="${esc(_goUrl(c.linkedin_sales_nav))}" target="_blank" rel="noopener" title="Abrir en Sales Navigator">${_SN_ICO}</a>` : ''}
+          ${_cpCanales(c, id)}
           <span style="flex:1"></span>
           <button type="button" class="cpm-ib cpm-ib--bare" title="Más acciones" aria-label="Más acciones" onclick="LeadManagerModule.cpMenu(event,${id})"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></div>
         <div class="cpm-sub">${c.cargo ? esc(c.cargo) : ''}${emp ? `${c.cargo ? ' en ' : ''}<button type="button" class="cpm-co" ${c.company_id ? `onclick="LeadManagerModule.openCompanyPage(${c.company_id})"` : ''}><span class="cpm-co__av" style="background:${_llAvColor(emp)}">${esc(emp[0].toUpperCase())}</span>${esc(emp)}</button>` : ''}</div>
@@ -48387,7 +48406,7 @@ ${rhead}${foot}
     bulkVerifyEmails, connectGmail, sendCfgToggle, saveSendCfg,
     personalizeOne, bulkPersonalize, openAiDrafts, closeAiDrafts, aiGenerate,
     aiDraftSave, aiDraftStatus, aiDraftDelete, aiCfgToggle, saveAiCfg,
-    seqDoCopySubject, lmCopy, openWaFor, _goClientWa,
+    seqDoCopySubject, lmCopy, openWaFor, cpOpenMail, _goClientWa,
     openColsPicker, toggleCtCol, resetCtCols };
 })();
 

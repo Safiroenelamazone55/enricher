@@ -23148,3 +23148,9 @@ button.nv-chip:hover{filter:brightness(.96)}
 .tk-opt > span { min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
 .tk-opt input { flex: none; }
 .tk-optl { overflow-x: hidden; }
+
+/* Ficha de contacto: los cuatro canales junto al nombre (LinkedIn, Sales Navigator, email, WhatsApp). Apagados si la persona no tiene ese dato. */
+.cpm-chs { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
+.cpm-lk--mail { color: #55657D; } .cpm-lk--mail:hover { color: #2F6BFF; }
+.cpm-lk--wa { color: #1FA855; } .cpm-lk--wa:hover { color: #14833F; }
+.cpm-lk.is-off, .cpm-lk.is-off:hover { color: #B6BEC9; opacity: .55; cursor: not-allowed; filter: grayscale(1); }
