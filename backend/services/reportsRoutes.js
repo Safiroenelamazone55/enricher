@@ -204,7 +204,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         const cap = async () => {
           const [mb, li, wa, per, wl] = await Promise.all([
             Q(`SELECT mb.id, mb.email, mb.estado, mb.daily_limit, mb.ramp_on, mb.ramp_target FROM lm_mailboxes mb WHERE mb.user_id=$1${client ? ` AND mb.outbound_client_id=${client}` : ''}`),
-            Q(`SELECT id, nombre, estado, total_dia FROM li_accounts WHERE user_id=$1${client ? ` AND outbound_client_id=${client}` : ''}`).catch(() => []),
+            Q(`SELECT id, nombre, estado, total_dia FROM li_accounts WHERE user_id=$1${client ? ` AND (outbound_client_id=${client} OR EXISTS (SELECT 1 FROM li_account_clients lac WHERE lac.account_id=li_accounts.id AND lac.outbound_client_id=${client}))` : ''}`).catch(() => []),
             Q(`SELECT w.id FROM wa_connections w WHERE w.user_id=$1 AND w.archivada_at IS NULL${client ? ` AND w.outbound_client_id=${client}` : ''}`).catch(() => []),
             Q(`SELECT ${KIND} AS kind, COUNT(*)::int AS n ${base} AND ${OUT} AND ${inR('a.fecha', from, to)} GROUP BY 1`),
             Q(`SELECT COUNT(*)::int AS n FROM (SELECT 1) t WHERE FALSE`),

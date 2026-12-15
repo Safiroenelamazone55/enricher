@@ -24702,9 +24702,12 @@ const LeadManagerModule = (() => {
   }
   function _liPaint() { const r = document.getElementById('li-root'); if (r) r.innerHTML = _liInner(); }
   function _liBar(n, max, warn) { const p = max ? Math.min(100, Math.round(n / max * 100)) : 0; return `<span class="li-bar"><i style="width:${p}%"${p >= 100 ? ' class="full"' : ''}></i></span><span class="li-bar__t">${n}/${max}</span>`; }
+  // Una cuenta de LinkedIn puede trabajar para varios clientes outbound (a.clientes); a.outbound_client_id es el principal.
+  function _liClientes(a) { return a && a.clientes && a.clientes.length ? a.clientes : (a && a.outbound_client_id ? [a.outbound_client_id] : []); }
+  function _liDeCli(a, id) { return _liClientes(a).includes(id); }
   function _liCard(a) {
     const e = _LI_EST[a.estado] || _LI_EST.pausada, h = a.hoy || {}, f = a.efectivos || {};
-    const cli = (_clients.find(c => c.id === a.outbound_client_id) || {}).nombre;
+    const cli = _liClientes(a).map(cid => (_clients.find(c => c.id === cid) || {}).nombre).filter(Boolean).join(', ');
     return `<div class="li-card">
       <div class="li-card__hd"><div><b>${esc(a.nombre)}</b>${a.li_slug ? ` <span class="li-sub">· linkedin.com/in/${esc(a.li_slug)}</span>` : ''}<div class="li-sub">${cli ? esc(cli) + ' · ' : ''}${a.conectada ? '<span class="li-dot on"></span>Extensión conectada' : '<span class="li-dot"></span>Extensión sin conexión'}${a.ext_version ? ' · v' + esc(a.ext_version) : ''}</div></div>
         <span class="li-pill" style="color:${e[1]};background:${e[2]}">${e[0]}</span></div>
@@ -24780,7 +24783,7 @@ const LeadManagerModule = (() => {
     const root = document.getElementById('snd-root'); if (!root) return;
     if (!_snd.data) await _sndCargar();
     const h3 = document.querySelector('#snd-modal .fin-pi-box__hd h3'); if (h3 && _snd.data.cliente) h3.textContent = 'Remitentes · ' + _snd.data.cliente.nombre;
-    const d = _snd.data, id = _snd.id, accs = (_li.accs || []).filter(a => a.outbound_client_id === id), ids = new Set(accs.map(a => a.id));
+    const d = _snd.data, id = _snd.id, accs = (_li.accs || []).filter(a => _liDeCli(a, id)), ids = new Set(accs.map(a => a.id));
     const chip = (t, ok) => `<span class="cc-chip ${ok ? 'ok' : 'warn'}">${esc(t)}</span>`;
     const fila = (ic, tipo, nombre, sub, est, ok, btn) => `<div class="cc-snd"><span class="cc-snd__ic cc-snd__ic--${tipo}">${ic}</span><span class="cc-row__t"><b>${esc(nombre)}</b><small>${esc(sub)}</small></span>${chip(est, ok)}${btn}</div>`;
     const okEm = x => ['ok', 'conectado', 'activo', 'verificado'].includes(String(x.estado || '').toLowerCase());
@@ -24871,7 +24874,7 @@ const LeadManagerModule = (() => {
   // Acordeones como «Configuración de envío» de lemlist: Email, LinkedIn, WhatsApp, SMS y llamadas
   function _limAccPaint() {
     const host = document.getElementById('lim-acc'); if (!host) return;
-    const d = _snd.data || { email: [], whatsapp: [] }, id = _lim.id, acc = (_li.accs || []).filter(a => a.outbound_client_id === id);
+    const d = _snd.data || { email: [], whatsapp: [] }, id = _lim.id, acc = (_li.accs || []).filter(a => _liDeCli(a, id));
     const open = k => !!(_lim.acc || { email: true })[k];
     const chev = '<svg class="lim2-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
     const IC = {
@@ -24909,7 +24912,7 @@ const LeadManagerModule = (() => {
       const em = emR.ok ? await emR.json() : { email: [] };
       _lim.mail = em.email || []; _lim.wapps = em.whatsapp || [];
       _lim.es = esR && esR.ok ? await esR.json().catch(() => null) : null;
-      _lim.li = (_li.accs || []).filter(a => a.outbound_client_id === clientId);
+      _lim.li = (_li.accs || []).filter(a => _liDeCli(a, clientId));
       await Promise.all([
         ..._lim.mail.map(async mb => { try { const r = await apiFetch(`${API}/lm/mailboxes/${mb.id}/ramp`); _lim.ramp[mb.id] = r.ok ? await r.json() : null; } catch (_) { _lim.ramp[mb.id] = null; } }),
         ..._lim.wapps.map(async w => { try { const r = await apiFetch(`${API}/wa/connections/${w.id}/cola?ligero=1`); const d = r.ok ? await r.json() : null; _lim.wa[w.id] = d && d.ajustes ? d.ajustes : null; } catch (_) { _lim.wa[w.id] = null; } }),
@@ -25117,14 +25120,14 @@ const LeadManagerModule = (() => {
     try {
       const r = await apiFetch(`${API}/li/accounts/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Error');
-      await _liLoad(); _lim.li = (_li.accs || []).filter(x => x.outbound_client_id === _lim.id); _cap.data = null; _limPaint();
+      await _liLoad(); _lim.li = (_li.accs || []).filter(x => _liDeCli(x, _lim.id)); _cap.data = null; _limPaint();
       const m2 = document.getElementById(`lim-li-msg-${id}`); if (m2) m2.textContent = '✓ Guardado';
     } catch (e) { if (errEl) errEl.textContent = e.message; }
   }
   async function limLiRestart(id) {
     if (!(await novaConfirm({ title: 'Reiniciar el calentamiento', message: 'La cuenta volverá al día 1: empezará con pocas acciones y subirá de nuevo hasta sus límites.', ok: 'Reiniciar' }))) return;
     await apiFetch(`${API}/li/accounts/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'reiniciar_calentamiento' }) });
-    await _liLoad(); _lim.li = (_li.accs || []).filter(x => x.outbound_client_id === _lim.id); _cap.data = null; _limPaint();
+    await _liLoad(); _lim.li = (_li.accs || []).filter(x => _liDeCli(x, _lim.id)); _cap.data = null; _limPaint();
   }
   // ── Conectar una cuenta de LinkedIn como «Iniciar sesión con Google»: Nova habla con la extensión, se ve qué LinkedIn hay abierto, se pide permiso y listo ──
   const _liw = { client: '', nombre: '', reconectar: 0, timer: null, estado: '' };
@@ -25256,7 +25259,7 @@ const LeadManagerModule = (() => {
     _liModal(`<div class="fin-pi-box__hd"><h3>Topes y horario · ${esc(a.nombre)}</h3><button class="fin-pi-x" onclick="document.getElementById('li-modal').remove()">✕</button></div>
       <div class="fin-pi-form li-form">
         <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Nombre</span><input class="form-input" id="li-f-nombre" value="${esc(a.nombre)}"></label>
-        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Plan de LinkedIn de esta cuenta</span><select class="form-input" id="li-f-plan"><option value="gratis"${a.plan !== 'premium' ? ' selected' : ''}>Gratuito (solo 3 invitaciones con nota por mes)</option><option value="premium"${a.plan === 'premium' ? ' selected' : ''}>Premium / Sales Navigator (sin tope de notas)</option></select></label>
+        <label class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Plan de LinkedIn de esta cuenta</span><select class="form-input" id="li-f-plan"><option value="gratis"${a.plan !== 'premium' ? ' selected' : ''}>Gratuito (solo 3 invitaciones con nota por mes)</option><option value="premium"${a.plan === 'premium' ? ' selected' : ''}>Premium / Sales Navigator (sin tope de notas)</option></select></label><div class="fin-cfg-field fin-pi-full"><span class="fin-cfg-lbl">Clientes que usan esta cuenta</span><div id="li-f-clis" style="display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto;padding:8px 10px;border:1px solid var(--border,#E3E7EE);border-radius:10px">${_clients.map(c => `<label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" class="li-cl" value="${c.id}"${_liClientes(a).includes(c.id) ? ' checked' : ''}>${esc(c.nombre)}</label>`).join('') || '<span class="li-sub">Aún no hay clientes outbound.</span>'}</div><small class="li-sub">Una misma cuenta puede trabajar para varios clientes. Los topes diarios son de la cuenta y se reparten entre todos.</small></div>
         ${f('inv_dia', 'Invitaciones por día', 40, 'Recomendado: 20')}${f('inv_semana', 'Invitaciones por semana (7 días)', 150, 'Recomendado: ~100')}${f('msg_dia', 'Mensajes por día', 60, 'Recomendado: 30')}${f('vis_dia', 'Visitas por día', 60, 'Recomendado: 30')}${f('total_dia', 'Acciones totales por día', 150, 'Recomendado: 100')}${f('inmail_dia', 'InMail por día', 30, 'Recomendado: 5')}
         ${f('hora_ini', 'Desde la hora', 23)}${f('hora_fin', 'Hasta la hora', 24)}${f('gap_min', 'Espera mínima entre acciones (s)', 3600)}${f('gap_max', 'Espera máxima entre acciones (s)', 7200)}
         <label class="fin-cfg-field"><span class="fin-cfg-lbl">Zona horaria</span><input class="form-input" id="li-f-tz" value="${esc(a.tz)}"></label>
@@ -25268,7 +25271,8 @@ const LeadManagerModule = (() => {
   }
   async function liSave(id) {
     const g = k => document.getElementById('li-f-' + k).value;
-    const body = { nombre: g('nombre'), plan: g('plan'), tz: g('tz'), ramp_activo: g('ramp') === '1', dias: [...document.querySelectorAll('.li-d:checked')].map(x => Number(x.value)) };
+    const cur0 = (_li.accs || []).find(x => x.id === id) || {}; let cl0 = [...document.querySelectorAll('.li-cl:checked')].map(x => Number(x.value)); if (cur0.outbound_client_id && cl0.includes(cur0.outbound_client_id)) cl0 = [cur0.outbound_client_id, ...cl0.filter(x => x !== cur0.outbound_client_id)];
+    const body = { clientes: cl0, nombre: g('nombre'), plan: g('plan'), tz: g('tz'), ramp_activo: g('ramp') === '1', dias: [...document.querySelectorAll('.li-d:checked')].map(x => Number(x.value)) };
     ['inv_dia', 'inv_semana', 'msg_dia', 'vis_dia', 'total_dia', 'inmail_dia', 'hora_ini', 'hora_fin', 'gap_min', 'gap_max'].forEach(k => { body[k] = Number(g(k)); });
     const r = await apiFetch(`${API}/li/accounts/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { document.getElementById('li-e').textContent = (await r.json()).error || 'Error'; return; }
@@ -26163,7 +26167,7 @@ const LeadManagerModule = (() => {
   function _lzHtml(id) {
     const s = _sequences.find(x => x.id === id) || {}, steps = _seqSteps(id), rows = _llRows(id), launched = (s.estado || 'draft') !== 'draft';
     const states = steps.length ? _stepStates(steps) : [];
-    const acc = (_li.accs || []).find(a => a.outbound_client_id === s.outbound_client_id) || null;
+    const acc = (_li.accs || []).find(a => _liDeCli(a, s.outbound_client_id)) || null;
     const all = _llFiltered(id, rows).map(r => Object.assign({}, r, { prob: _lzProblemas(r, steps) }));
     const val = all.filter(r => r.prob.length), cur = all.filter(r => !r.prob.length);
     const list = _lzTab === 'validar' ? val : cur, nSel = _llSel.size;

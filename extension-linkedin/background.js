@@ -601,7 +601,7 @@ async function parEstado() {
 }
 async function parVincular(d) {
   const slug = (await sesionIniciada()) ? await leerIdentidadUnica() : '';
-  const body = d.account_id ? { account_id: d.account_id, li_slug: slug } : { nueva: { nombre: d.nombre || 'Cuenta LinkedIn', outbound_client_id: d.cliente_id || null }, li_slug: slug };
+  const body = d.account_id ? { account_id: d.account_id, li_slug: slug, ...(Array.isArray(d.clientes) ? { clientes: d.clientes } : {}) } : { nueva: { nombre: d.nombre || 'Cuenta LinkedIn', outbound_client_id: d.cliente_id || null }, li_slug: slug, ...(Array.isArray(d.clientes) ? { clientes: d.clientes } : {}) };
   const r = await novaFetch('/li/pair', { method: 'POST', body: JSON.stringify(body) });
   if (r.status !== 200 || !r.data.token) return { error: (r.data && r.data.error) || ('HTTP ' + r.status) };
   await chrome.storage.local.set({ token: r.data.token, paused: true, conexPendiente: true, conexGrupo: 0, estado: { msg: 'Cuenta vinculada. Pulsa Activar cuando quieras empezar.', nivel: 'ok', t: Date.now(), slug }, identidad: { slug, t: Date.now() } });

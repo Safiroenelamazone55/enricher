@@ -12274,7 +12274,7 @@ app.get('/api/campaigns/list-meta', requireAuth, async (req, res) => {
       pool.query('SELECT id, nombre FROM campaign_folders WHERE user_id=$1 ORDER BY nombre', [uid]),
       pool.query('SELECT id, outbound_client_id, COALESCE(created_by, user_id) AS creador FROM campaigns WHERE user_id=$1', [uid]),
       pool.query('SELECT id, email AS nombre, outbound_client_id FROM lm_mailboxes WHERE user_id=$1', [uid]),
-      pool.query('SELECT id, nombre, outbound_client_id FROM li_accounts WHERE user_id=$1', [uid]).catch(() => ({ rows: [] })),
+      pool.query("SELECT a.id, a.nombre, a.outbound_client_id, COALESCE((SELECT array_agg(lac.outbound_client_id) FROM li_account_clients lac WHERE lac.account_id=a.id), '{}') AS extras FROM li_accounts a WHERE a.user_id=$1", [uid]).catch(() => ({ rows: [] })),
       pool.query(`SELECT id, COALESCE(NULLIF(nombre,''), numero) AS nombre, outbound_client_id FROM wa_connections WHERE user_id=$1 AND archivada_at IS NULL`, [uid]).catch(() => ({ rows: [] })),
       pool.query('SELECT campaign_id, tipo, ref_id, activo FROM campaign_senders WHERE user_id=$1', [uid]),
     ]);
@@ -12287,7 +12287,7 @@ app.get('/api/campaigns/list-meta', requireAuth, async (req, res) => {
       const ok = (tipo, id) => { if (!mine.length) return true; const r = mine.find(x => x.tipo === tipo && x.ref_id === id); return r ? r.activo : false; };
       const out = [];
       mbs.rows.filter(x => x.outbound_client_id === c.outbound_client_id && ok('email', x.id)).forEach(x => out.push({ k: 'email:' + x.id, tipo: 'email', nombre: x.nombre }));
-      lis.rows.filter(x => x.outbound_client_id === c.outbound_client_id && ok('linkedin', x.id)).forEach(x => out.push({ k: 'linkedin:' + x.id, tipo: 'linkedin', nombre: x.nombre }));
+      lis.rows.filter(x => (x.outbound_client_id === c.outbound_client_id || (x.extras || []).includes(c.outbound_client_id)) && ok('linkedin', x.id)).forEach(x => out.push({ k: 'linkedin:' + x.id, tipo: 'linkedin', nombre: x.nombre }));
       was.rows.filter(x => x.outbound_client_id === c.outbound_client_id && ok('whatsapp', x.id)).forEach(x => out.push({ k: 'whatsapp:' + x.id, tipo: 'whatsapp', nombre: x.nombre }));
       remitentes[c.id] = out;
       creadores[c.id] = { id: c.creador, nombre: nm.get(c.creador) || 'Usuario' };

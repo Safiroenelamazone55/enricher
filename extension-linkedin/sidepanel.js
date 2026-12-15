@@ -135,7 +135,7 @@ window.addEventListener('message', ev => {
   mostrarLogin(false);
   if (ev.data.ok) { _gateOk = true; conectar(); }
 });
-let _gateOk = false, _cli = null, _ctx = { cuentas: [], clientes: [], slug: '' };
+let _gateOk = false, _clis = new Set(), _ctx = { cuentas: [], clientes: [], slug: '' };
 async function conectar() {
   $('err').textContent = ''; $('elegir').hidden = true; $('gate').hidden = true; $('accion-extra').hidden = true;
   $('pasos').innerHTML = paso(false, 'Buscando tu sesión de Nova y de LinkedIn…');
@@ -161,21 +161,26 @@ async function conectar() {
   $('slug').textContent = 'linkedin.com/in/' + r.li_slug; $('elegir-user').textContent = r.usuario || '';
   _ctx = { cuentas: r.cuentas || [], clientes: r.clientes || [], slug: r.li_slug };
   const propia = _ctx.cuentas.find(c => c.li_slug && c.li_slug === r.li_slug);
-  _cli = propia ? (propia.outbound_client_id || 0) : null;   // si este LinkedIn ya estaba conectado, se propone su mismo cliente
+  // si este LinkedIn ya estaba conectado, se proponen sus mismos clientes (puede tener varios)
+  _clis = new Set(propia ? ((propia.clientes && propia.clientes.length) ? propia.clientes : [propia.outbound_client_id || 0]) : []);
   $('cbuscar').value = ''; pintarClientes(); $('elegir').hidden = false;
 }
 function pintarClientes() {
   const q = $('cbuscar').value.trim().toLowerCase();
   const cl = _ctx.clientes.filter(c => !q || c.nombre.toLowerCase().includes(q));
-  const filaC = (id, nombre, sub) => '<div class="cli' + (_cli === id ? ' on' : '') + '" data-id="' + id + '"><i>' + esc((nombre || '?')[0].toUpperCase()) + '</i><div><b>' + esc(nombre) + '</b><small>' + esc(sub) + '</small></div><span class="ck"></span></div>';
+  const filaC = (id, nombre, sub) => '<div class="cli' + (_clis.has(id) ? ' on' : '') + '" data-id="' + id + '"><i>' + esc((nombre || '?')[0].toUpperCase()) + '</i><div><b>' + esc(nombre) + '</b><small>' + esc(sub) + '</small></div><span class="ck"></span></div>';
+  const delCli = (a, id) => (a.clientes && a.clientes.length ? a.clientes : [a.outbound_client_id]).includes(id);
   $('clist').innerHTML = cl.map(c => {
-    const ac = _ctx.cuentas.filter(a => a.outbound_client_id === c.id);
+    const ac = _ctx.cuentas.filter(a => delCli(a, c.id));
     return filaC(c.id, c.nombre, ac.length ? 'Cuenta de LinkedIn: ' + ac.map(a => a.li_slug ? '@' + a.li_slug : 'sin vincular').join(', ') : 'Aún sin cuenta de LinkedIn');
   }).join('') + (q ? '' : filaC(0, 'Sin cliente (solo pruebas)', 'No se liga a ningún cliente outbound')) || '<div class="vacio">No hay clientes que coincidan.</div>';
-  const sel = _cli ? _ctx.clientes.find(c => c.id === _cli) : null;
-  const otra = sel && _ctx.cuentas.find(a => a.outbound_client_id === sel.id && a.li_slug && a.li_slug !== _ctx.slug);
-  $('caviso').textContent = otra ? 'Este cliente ya tiene otra cuenta de LinkedIn conectada (@' + otra.li_slug + '). Esta será una segunda cuenta.' : '';
-  $('vincular').disabled = _cli === null;
+  const elegidos = [..._clis].filter(Boolean);
+  const otras = elegidos.map(id => _ctx.cuentas.find(a => delCli(a, id) && a.li_slug && a.li_slug !== _ctx.slug)).filter(Boolean);
+  const avisos = [];
+  if (elegidos.length > 1) avisos.push('Este mismo LinkedIn trabajará para ' + elegidos.length + ' clientes: los topes diarios son de la cuenta y se reparten entre todos.');
+  if (otras.length) avisos.push('Alguno de los clientes ya tiene otra cuenta de LinkedIn conectada (@' + otras[0].li_slug + '). Esta será una cuenta más.');
+  $('caviso').textContent = avisos.join(' ');
+  $('vincular').disabled = _clis.size === 0;
 }
 const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -265,17 +270,18 @@ async function pintar() {
 chrome.storage.local.get({ lanzadorOculto: false }, r => { $('vlanz').checked = !r.lanzadorOculto; });
 $('vlanz').onchange = () => chrome.storage.local.set({ lanzadorOculto: !$('vlanz').checked });
 $('cbuscar').oninput = pintarClientes;
-$('clist').onclick = ev => { const f = ev.target.closest('.cli'); if (!f) return; _cli = Number(f.dataset.id); pintarClientes(); };
+$('clist').onclick = ev => { const f = ev.target.closest('.cli'); if (!f) return; const id = Number(f.dataset.id); if (id === 0) { _clis = new Set([0]); } else { _clis.delete(0); if (_clis.has(id)) _clis.delete(id); else _clis.add(id); } pintarClientes(); };
 $('gate-ok').onclick = () => { _gateOk = true; conectar(); };
 $('gate-otro').onclick = async () => { $('gate-otro').disabled = true; await msg('nova_logout'); $('gate-otro').disabled = false; _gateOk = false; conectar(); };
 $('abrir').onclick = () => { if (accion) chrome.tabs.create({ url: accion }); };
 $('reintentar').onclick = conectar;
 $('vincular').onclick = async () => {
   const b = $('vincular'); b.disabled = true; b.textContent = 'Conectando…'; $('err').textContent = '';
-  const cli = _cli || null, nomCli = (_ctx.clientes.find(c => c.id === cli) || {}).nombre || '';
-  // la cuenta de ese cliente que aún no tiene LinkedIn (o ya es éste); si no hay, se crea una nueva (Nova no duplica el mismo LinkedIn)
-  const ya = cli ? _ctx.cuentas.find(a => a.outbound_client_id === cli && (!a.li_slug || a.li_slug === _ctx.slug)) : null;
-  const r = await msg('par_vincular', ya ? { account_id: ya.id } : { nombre: (nomCli ? nomCli + ' · ' : '') + _ctx.slug, cliente_id: cli });
+  const lista = [..._clis].filter(Boolean), cli = lista[0] || null, nomCli = (_ctx.clientes.find(c => c.id === cli) || {}).nombre || '';
+  const delCli = (a, id) => (a.clientes && a.clientes.length ? a.clientes : [a.outbound_client_id]).includes(id);
+  // este mismo LinkedIn si ya estaba conectado; si no, la cuenta de un cliente elegido que aún no tiene LinkedIn; si no hay, se crea una nueva (Nova no duplica el mismo LinkedIn)
+  const ya = _ctx.cuentas.find(a => a.li_slug && a.li_slug === _ctx.slug) || (lista.length ? _ctx.cuentas.find(a => lista.some(id => delCli(a, id)) && !a.li_slug) : null);
+  const r = await msg('par_vincular', ya ? { account_id: ya.id, clientes: lista } : { nombre: (nomCli ? nomCli + ' · ' : '') + _ctx.slug, cliente_id: cli, clientes: lista });
   if (!r || r.error || !r.ok) { b.disabled = false; b.textContent = 'Permitir y conectar'; $('err').textContent = (r && r.error) || 'No se pudo conectar'; return; }
   b.textContent = 'Permitir y conectar'; pintar();
 };
@@ -463,7 +469,7 @@ function pintarProspecto() {
     '<div class="pf-nm"><b>' + esc(p.nombre) + '</b><i class="vl">in</i></div></div>' +
     '<div class="pf-sub">' + (p.titular ? '<div class="t">' + esc(p.titular) + '</div>' : '') + (p.empresa ? '<span class="pf-chip"><i>' + esc(iniciales(p.empresa)) + '</i><span>' + esc(p.empresa) + '</span></span>' : '') + '</div>' +
     (p.ubicacion ? '<div class="pf-loc">' + esc(p.ubicacion) + (p.grado ? ' · ' + esc(p.grado) : '') + '</div>' : '') +
-    '<div class="pf-acts">' + btnCamp + '<button id="pf-save"' + (c ? ' class="hecho" disabled' : '') + '>' + (c ? IC.ok + 'Guardado en Nova' : IC.plus + 'Guardar contacto') + '</button></div>' +
+    (!c && pro && (pro.clientes || []).length > 1 ? '<div class="pf-cli" style="margin:0 0 8px"><label style="font-size:12px;opacity:.75">Guardar en el cliente</label><select id="pf-cli" style="width:100%;padding:6px 8px;border-radius:8px">' + pro.clientes.map(x => '<option value="' + x.id + '">' + esc(x.nombre) + '</option>').join('') + '</select></div>' : '') + '<div class="pf-acts">' + btnCamp + '<button id="pf-save"' + (c ? ' class="hecho" disabled' : '') + '>' + (c ? IC.ok + 'Guardado en Nova' : IC.plus + 'Guardar contacto') + '</button></div>' +
     (!c && pro && (pro.posibles || []).length ? '<div class="pf-pos"><b>¿Ya está en Nova?</b><p>Coincide el nombre, pero no pude confirmar la empresa. Revísalo antes de guardar para no duplicar.</p>' + pro.posibles.map(x => '<div class="pf-pos-f"><span><b>' + esc(x.nombre) + '</b><i>' + esc([x.empresa, x.cargo].filter(Boolean).join(' · ') || 'sin empresa') + '</i></span><button class="pf-es" data-id="' + x.id + '">Es esta persona</button></div>').join('') + '</div>' : '') +
     '<div id="pf-msg" class="pf-msg">' + htmlMsg() + '</div><div id="pf-pick"></div>' +
     (pro && pro.error ? '<div class="msg warn pf-msg">' + avico('warn') + '<div>No pude consultar a Nova (' + esc(pro.error) + '). Reintento solo.</div></div>' : '') +
@@ -694,7 +700,7 @@ const proNota = (id, t, nivel) => { const m = $(id); if (m) { m.className = 'pf-
 async function asegurarContacto() {
   if (pro && pro.contacto) return pro.contacto;
   const p = perfilActual;
-  const r = await msg('prospecto_guardar', { ...quien(), cargo: p.cargo || p.titular, empresa: p.empresa, ubicacion: p.ubicacion });
+  const r = await msg('prospecto_guardar', { ...quien(), cliente_id: ($('pf-cli') && Number($('pf-cli').value)) || undefined, cargo: p.cargo || p.titular, empresa: p.empresa, ubicacion: p.ubicacion });
   if (!r || r.error || !r.contacto) throw new Error((r && r.error) || 'No se pudo guardar en Nova');
   pro = { ...(pro || {}), contacto: r.contacto, inscrito: r.inscrito || [], secuencias: (pro && pro.secuencias) || [] };
   return { ...r.contacto, _nuevo: !r.existia };

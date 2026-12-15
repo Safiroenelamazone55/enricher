@@ -275,6 +275,9 @@ async function ensure(pool) {
   await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS li_modo TEXT NOT NULL DEFAULT 'asistido'`).catch(() => {});
   if (!hadCol) await pool.query(`UPDATE sequences s SET li_modo='auto' WHERE s.linkedin_auto AND EXISTS (SELECT 1 FROM li_accounts a WHERE a.outbound_client_id = s.outbound_client_id AND a.modo='auto')`).catch(() => {});
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_li_accounts_token ON li_accounts (token_hash)`);
+  // Una misma cuenta de LinkedIn puede trabajar para varios clientes outbound: el principal sigue en li_accounts.outbound_client_id; los demás, aquí.
+  await pool.query(`CREATE TABLE IF NOT EXISTS li_account_clients (account_id INTEGER NOT NULL REFERENCES li_accounts(id) ON DELETE CASCADE, outbound_client_id INTEGER NOT NULL REFERENCES outbound_clients(id) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (account_id, outbound_client_id))`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS li_account_clients_cli_idx ON li_account_clients (outbound_client_id)`);
   await pool.query(`CREATE TABLE IF NOT EXISTS li_actions (
     id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, account_id INTEGER NOT NULL REFERENCES li_accounts(id) ON DELETE CASCADE,
     tipo TEXT NOT NULL, slug TEXT NOT NULL, url TEXT NOT NULL, contact_id INTEGER, sequence_id INTEGER, step_id INTEGER,
@@ -401,6 +404,26 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     } catch (e) { console.error('[li] avanzar', e.message); }
   }
 
+  // ── Una cuenta de LinkedIn puede servir a varios clientes outbound (el principal + los de li_account_clients) ──
+  const SQL_CTA = (al, p) => `(${al}.outbound_client_id=${p} OR EXISTS (SELECT 1 FROM li_account_clients lac WHERE lac.account_id=${al}.id AND lac.outbound_client_id=${p}))`;
+  async function clientesDe(a) {
+    const ids = a.outbound_client_id ? [a.outbound_client_id] : [];
+    try { const { rows } = await pool.query(`SELECT outbound_client_id FROM li_account_clients WHERE account_id=$1 ORDER BY created_at, outbound_client_id`, [a.id]); rows.forEach(x => { if (!ids.includes(x.outbound_client_id)) ids.push(x.outbound_client_id); }); } catch (_) {}
+    return ids;
+  }
+  async function clientesONull(a) { const c = await clientesDe(a); return c.length ? c : null; }
+  // Guarda la lista de clientes de la cuenta: el primero es el principal. Solo se aceptan clientes del propio espacio.
+  async function fijarClientes(accId, uid, lista) {
+    const ids = [...new Set((lista || []).map(x => parseInt(x, 10)).filter(x => x > 0))];
+    const { rows: ok } = ids.length ? await pool.query(`SELECT id FROM outbound_clients WHERE user_id=$1 AND id = ANY($2::int[])`, [uid, ids]) : { rows: [] };
+    const validos = ids.filter(x => ok.some(o => o.id === x));
+    const principal = validos[0] || null;
+    await pool.query(`UPDATE li_accounts SET outbound_client_id=$2 WHERE id=$1 AND user_id=$3`, [accId, principal, uid]);
+    await pool.query(`DELETE FROM li_account_clients WHERE account_id=$1`, [accId]);
+    for (const x of validos.slice(1)) await pool.query(`INSERT INTO li_account_clients (account_id, outbound_client_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [accId, x]);
+    return validos;
+  }
+
   // Contactos que esta cuenta ha tocado en los últimos 60 días (para casar nombres de bandeja y notificaciones)
   // Incluye lo que FLOW envió Y lo que se hizo a mano desde una tarea de Nova (antes solo se veía lo de FLOW: las respuestas a invitaciones/mensajes manuales no se detectaban nunca).
   // `habla` = ya pudo escribirnos: aceptó la conexión o le enviamos un mensaje/InMail (guarda contra conversaciones viejas de alguien que no tiene que ver con la secuencia).
@@ -411,10 +434,10 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
                  OR EXISTS (SELECT 1 FROM activities ma WHERE ma.contact_id=k.id AND ma.estado='hecha' AND ma.tipo='linkedin_msg' AND ma.fecha > NOW() - INTERVAL '60 days'
                               AND NOT (ma.nota LIKE 'Invitación de LinkedIn enviada%' OR ma.nota ~* '^Paso [0-9]+: .*(conexi|conect|invit|connect|solicitud)'))) AS habla
          FROM lm_contacts k
-        WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.linkedin <> '' AND (
+        WHERE k.user_id=$1 AND ($2::int[] IS NULL OR k.outbound_client_id = ANY($2::int[])) AND k.linkedin <> '' AND (
               EXISTS (SELECT 1 FROM li_actions x WHERE x.contact_id=k.id AND x.account_id=$3 AND x.estado='done' AND x.tipo IN ('invite','message','inmail') AND x.done_at > NOW() - INTERVAL '60 days')
            OR EXISTS (SELECT 1 FROM activities ac WHERE ac.contact_id=k.id AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '60 days' AND ac.tipo IN ('linkedin_msg','linkedin_connect')))`,
-      [a.user_id, a.outbound_client_id || null, a.id]);
+      [a.user_id, await clientesONull(a), a.id]);
     return rows.map(r => ({ ...r, full: normNombre([r.nombre, r.apellido].join(' ')) })).filter(r => r.full.includes(' '));
   }
   async function eventoNuevo(a, tipo, slug, detalle, dias) {
@@ -436,7 +459,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       for (const x of lista.slice(0, 300)) { const s = String((x && x.slug) || '').toLowerCase().trim(); if (s) mapa.set(s, /^\d{4}-\d{2}-\d{2}$/.test(String((x && x.fecha) || '')) ? x.fecha : null); }
       if (!mapa.size) return out;
       const tz = a.tz || DEF.tz;
-      const { rows: todos } = await pool.query(`SELECT id, nombre, apellido, linkedin FROM lm_contacts WHERE user_id=$1 AND ($2::int IS NULL OR outbound_client_id=$2)`, [a.user_id, a.outbound_client_id || null]);
+      const { rows: todos } = await pool.query(`SELECT id, nombre, apellido, linkedin FROM lm_contacts WHERE user_id=$1 AND ($2::int[] IS NULL OR outbound_client_id = ANY($2::int[]))`, [a.user_id, await clientesONull(a)]);
       const porNombre = require('./liConexiones')(lista, todos, normNombre);
       // Candidatos: contactos de ESTE cliente que están en la lista de conexiones, sin aceptación registrada y con una invitación enviada
       // (por FLOW o a mano desde una tarea de Nova). Antes solo se miraban las que FLOW envió, y las demás no se detectaban nunca.
@@ -447,9 +470,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
                     UNION ALL
                     SELECT ac.fecha FROM activities ac WHERE ac.contact_id=k.id AND ac.estado='hecha' AND ${SQL_EVID_INVITE}) q) AS invitada
            FROM lm_contacts k
-          WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.li_aceptado_at IS NULL
+          WHERE k.user_id=$1 AND ($2::int[] IS NULL OR k.outbound_client_id = ANY($2::int[])) AND k.li_aceptado_at IS NULL
             AND lower(split_part(split_part(regexp_replace(k.linkedin,'[?#].*$',''),'/in/',2),'/',1)) = ANY($3::text[]) OR k.id = ANY($5::int[]) AND k.user_id=$1 AND k.li_aceptado_at IS NULL`,
-        [a.user_id, a.outbound_client_id || null, [...new Set([...mapa.keys()].flatMap(s => [s, encodeURIComponent(s).toLowerCase()]))], tz, [...porNombre.keys()]]);
+        [a.user_id, await clientesONull(a), [...new Set([...mapa.keys()].flatMap(s => [s, encodeURIComponent(s).toLowerCase()]))], tz, [...porNombre.keys()]]);
       const hoy = localParts(new Date(), tz).ymd;
       const decod = s => { try { return decodeURIComponent(s); } catch (_) { return s; } };
       for (const r of rows) {
@@ -523,7 +546,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const { rows: sinDet } = await pool.query(`SELECT outbound_client_id FROM campaigns WHERE outbound_client_id IS NOT NULL AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`);
       const sinDetSet = new Set(sinDet.map(r => r.outbound_client_id));
       for (const a of cuentas) {
-        if (a.outbound_client_id && sinDetSet.has(a.outbound_client_id)) continue;
+        { const cs0 = await clientesDe(a); if (cs0.length && cs0.every(x => sinDetSet.has(x))) continue; }
         for (const t of CHEQUEOS) {
           // Las lecturas de control (conexiones, bandeja, notificaciones) tampoco van a intervalos fijos: pasado el 70 % del período se
           // dispara con una probabilidad por minuto, así llegan en momentos distintos cada vez.
@@ -534,11 +557,11 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
           let { rows: [hay] } = await pool.query(`SELECT 1 FROM li_actions WHERE account_id=$1 AND estado='done' AND ${filtro} AND done_at > NOW() - INTERVAL '45 days' LIMIT 1`, [a.id]);
           if (!hay && t === 'check_connections') {
             // invitaciones enviadas a mano (tarea hecha en Nova) que aún no figuran como aceptadas
-            ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND k.li_aceptado_at IS NULL AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ${SQL_EVID_INVITE} LIMIT 1`, [a.user_id, a.outbound_client_id || null]));
+            ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int[] IS NULL OR k.outbound_client_id = ANY($2::int[])) AND k.li_aceptado_at IS NULL AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ${SQL_EVID_INVITE} LIMIT 1`, [a.user_id, await clientesONull(a)]));
           }
           if (!hay && t !== 'check_connections') {
             // Bandeja y notificaciones también deben mirarse cuando se trabaja a mano: invitaciones/mensajes de LinkedIn hechos desde una tarea de Nova en los últimos 45 días
-            ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int IS NULL OR k.outbound_client_id=$2) AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ac.tipo IN ('linkedin_msg','linkedin_connect') LIMIT 1`, [a.user_id, a.outbound_client_id || null]));
+            ({ rows: [hay] } = await pool.query(`SELECT 1 FROM activities ac JOIN lm_contacts k ON k.id=ac.contact_id WHERE k.user_id=$1 AND ($2::int[] IS NULL OR k.outbound_client_id = ANY($2::int[])) AND ac.estado='hecha' AND ac.fecha > NOW() - INTERVAL '45 days' AND ac.tipo IN ('linkedin_msg','linkedin_connect') LIMIT 1`, [a.user_id, await clientesONull(a)]));
           }
           if (!hay) continue;
           await pool.query(`INSERT INTO li_actions (user_id, account_id, tipo, slug, url) VALUES ($1,$2,$3,'-',$4)`, [a.user_id, a.id, t, CONFIG.chequeos[t]]);
@@ -578,7 +601,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         if (e.accion === 'inmail' && e.li_plan !== 'premium') continue;              // campaña con cuenta gratuita: InMail a mano
         const slug = slugDe(e.linkedin);
         if (!slug) { await pausarInscripcion(e, 'linkedin_sin_url', 'Secuencia pausada: este contacto no tiene un enlace de LinkedIn válido.'); continue; }
-        const { rows: cuentasC } = await pool.query(`SELECT a.*, (SELECT COUNT(*) FROM li_actions q WHERE q.account_id=a.id AND q.estado='queued')::int AS cola FROM li_accounts a WHERE a.user_id=$1 AND a.outbound_client_id=$2 AND a.estado IN ('activa','pausada')
+        const { rows: cuentasC } = await pool.query(`SELECT a.*, (SELECT COUNT(*) FROM li_actions q WHERE q.account_id=a.id AND q.estado='queued')::int AS cola FROM li_accounts a WHERE a.user_id=$1 AND ${SQL_CTA('a', '$2')} AND a.estado IN ('activa','pausada')
            AND (NOT EXISTS (SELECT 1 FROM campaign_senders c1 WHERE c1.campaign_id=$3 AND c1.tipo='linkedin') OR EXISTS (SELECT 1 FROM campaign_senders c2 WHERE c2.campaign_id=$3 AND c2.tipo='linkedin' AND c2.ref_id=a.id AND c2.activo))
          ORDER BY cola ASC LIMIT 1`, [e.user_id, e.outbound_client_id || 0, e.campaign_id || 0]);
         if (!cuentasC.length) continue;   // sin cuenta ligada a este cliente: el paso sigue siendo manual
@@ -636,7 +659,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       for (const a of rows) {
         const h = await historial(pool, a, now), ef = efectivos(a, now);
         const { rows: [q] } = await pool.query(`SELECT COUNT(*) FILTER (WHERE estado='queued')::int AS cola, COUNT(*) FILTER (WHERE estado='failed')::int AS fallos FROM li_actions WHERE account_id=$1 AND created_at > NOW() - INTERVAL '7 days'`, [a.id]);
-        out.push({ ...publica(a), hoy: h, efectivos: { inv: ef.inv, inv_semana: ef.inv_semana, msg: ef.msg, vis: ef.vis, inmail: ef.inmail, react: ef.react, follow: ef.follow, comment: ef.comment, total: ef.total, dia_calentamiento: ef.dia, calentando: ef.calentando }, cola: q.cola, fallos_7d: q.fallos,
+        out.push({ ...publica(a), clientes: await clientesDe(a), hoy: h, efectivos: { inv: ef.inv, inv_semana: ef.inv_semana, msg: ef.msg, vis: ef.vis, inmail: ef.inmail, react: ef.react, follow: ef.follow, comment: ef.comment, total: ef.total, dia_calentamiento: ef.dia, calentando: ef.calentando }, cola: q.cola, fallos_7d: q.fallos,
           conectada: !!(a.ultimo_visto && now - new Date(a.ultimo_visto) < 5 * 60 * 1000) });
       }
       res.json(out);
@@ -650,7 +673,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         `INSERT INTO li_accounts (user_id, nombre, outbound_client_id, token_hash, estado, motivo, ramp_desde, tz, li_slug)
          VALUES ($1,$2,$3,$4,'pausada','Recién creada: conecta la extensión y actívala', (NOW() AT TIME ZONE $5)::date, $5, $6) RETURNING *`,
         [req.workspaceOwnerId, String(b.nombre || 'Cuenta LinkedIn').slice(0, 80), parseInt(b.outbound_client_id, 10) || null, hash(token), String(b.tz || DEF.tz), String(b.li_slug || '').toLowerCase().slice(0, 120)]);
-      res.json({ ...publica(a), token });   // el token solo se muestra ahora
+      if (Array.isArray(b.clientes)) await fijarClientes(a.id, req.workspaceOwnerId, b.clientes);
+      res.json({ ...publica(a), clientes: await clientesDe({ ...a, outbound_client_id: (await pool.query('SELECT outbound_client_id FROM li_accounts WHERE id=$1', [a.id])).rows[0].outbound_client_id }), token });   // el token solo se muestra ahora
     } catch (e) { console.error('[li] create', e.message); res.status(500).json({ error: 'No se pudo crear la cuenta' }); }
   });
 
@@ -674,6 +698,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         gap_min: num(b.gap_min, cur.gap_min, 20, 3600), gap_max: num(b.gap_max, cur.gap_max, 20, 7200),
       };
       if (v.gap_max < v.gap_min) v.gap_max = v.gap_min;
+      if (Array.isArray(b.clientes)) { const ids0 = [...new Set(b.clientes.map(x => parseInt(x, 10)).filter(x => x > 0))]; v.outbound_client_id = ids0[0] || null; }
       try { new Intl.DateTimeFormat('en', { timeZone: v.tz }); } catch (_) { return res.status(400).json({ error: 'Zona horaria no válida' }); }
       let estado = cur.estado, motivo = cur.motivo, pausa = cur.pausa_hasta, ramp = cur.ramp_desde;
       if (b.accion === 'activar') { estado = 'activa'; motivo = ''; pausa = null; }
@@ -691,7 +716,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         await pool.query(`UPDATE li_accounts SET react_dia=$2, follow_dia=$3, comment_dia=$4 WHERE id=$1`, [id, rd, fd, cd]); a.react_dia = rd; a.follow_dia = fd; a.comment_dia = cd; }
       if (b.plan_renovacion !== undefined) { const d = /^\d{4}-\d{2}-\d{2}$/.test(String(b.plan_renovacion)) ? String(b.plan_renovacion) : null; await pool.query('UPDATE li_accounts SET plan_renovacion=$2 WHERE id=$1', [id, d]); a.plan_renovacion = d; }
       if (b.accion === 'activar') await pool.query(`UPDATE li_accounts SET proxima_accion_at = NOW() + ($2 || ' seconds')::interval WHERE id=$1`, [id, String(180 + Math.floor(Math.random() * 360))]);   // sin acción instantánea al activar
-      res.json(publica(a));
+      if (Array.isArray(b.clientes)) await fijarClientes(id, req.workspaceOwnerId, b.clientes);
+      res.json({ ...publica(a), clientes: await clientesDe(a) });
     } catch (e) { console.error('[li] update', e.message); res.status(500).json({ error: 'No se pudo guardar' }); }
   });
 
@@ -737,7 +763,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if ((tipo === 'message' || tipo === 'inmail') && !texto) return res.status(400).json({ error: 'Falta el texto del mensaje' });
       // Exclusiones (global o del cliente de la cuenta)
       const { rows: ex } = await pool.query(
-        `SELECT 1 FROM lm_exclusions WHERE user_id=$1 AND linkedin_slug=$2 AND (scope='global' OR (scope='cliente' AND outbound_client_id=$3)) LIMIT 1`, [uid, slug, a.outbound_client_id || 0]).catch(() => ({ rows: [] }));
+        `SELECT 1 FROM lm_exclusions WHERE user_id=$1 AND linkedin_slug=$2 AND (scope='global' OR (scope='cliente' AND outbound_client_id = ANY($3::int[]))) LIMIT 1`, [uid, slug, await clientesDe(a)]).catch(() => ({ rows: [] }));
       if (ex.length) return res.status(409).json({ error: 'Esta persona está en tu lista de exclusiones' });
       // Sin duplicados: la misma persona no recibe dos veces lo mismo, ni desde otra cuenta del espacio
       const { rows: dup } = await pool.query(
@@ -765,6 +791,8 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const uid = req.workspaceOwnerId;
       const { rows: cuentas } = await pool.query(`SELECT a.id, a.nombre, a.li_slug, a.estado, a.outbound_client_id, c.nombre AS cliente, (a.ultimo_visto > NOW() - INTERVAL '5 minutes') AS conectada FROM li_accounts a LEFT JOIN outbound_clients c ON c.id=a.outbound_client_id WHERE a.user_id=$1 ORDER BY a.id`, [uid]);
       const { rows: clientes } = await pool.query(`SELECT id, nombre FROM outbound_clients WHERE user_id=$1 AND COALESCE(estado,'') <> 'cerrado' ORDER BY nombre`, [uid]);
+      { const { rows: exs } = cuentas.length ? await pool.query(`SELECT account_id, outbound_client_id FROM li_account_clients WHERE account_id = ANY($1::int[]) ORDER BY created_at`, [cuentas.map(c => c.id)]) : { rows: [] };
+        cuentas.forEach(c => { c.clientes = [c.outbound_client_id, ...exs.filter(x => x.account_id === c.id).map(x => x.outbound_client_id)].filter(Boolean); }); }
       let nombreU = (req.user && req.user.name) || '';
       try { const { rows: [tm] } = await pool.query(`SELECT nombre FROM team_members WHERE user_id=$1 AND LOWER(email)=LOWER($2) LIMIT 1`, [uid, req.user && req.user.email]); if (tm && tm.nombre) nombreU = tm.nombre; } catch (_) {}
       res.json({ ok: true, cuentas, clientes, nombre: nombreU, usuario: (req.user && (req.user.email || req.user.nombre || req.user.name)) || '' });
@@ -777,14 +805,17 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if (parseInt(b.account_id, 10)) {
         const r = await pool.query(`UPDATE li_accounts SET token_hash=$3, estado='pausada', motivo='Reconectada desde la extensión: actívala cuando estés lista', ultimo_visto=NULL, li_slug=CASE WHEN $4 <> '' THEN $4 ELSE li_slug END, pausa_hasta=NULL WHERE id=$1 AND user_id=$2 RETURNING id, nombre`, [parseInt(b.account_id, 10), uid, hash(token), slug]);
         if (!r.rowCount) return res.status(404).json({ error: 'Cuenta no encontrada' });
+        if (Array.isArray(b.clientes)) await fijarClientes(r.rows[0].id, uid, b.clientes);
         return res.json({ ok: true, token, cuenta: r.rows[0] });
       }
       // Reinstalar la extensión NO debe crear una segunda cuenta de la misma persona de LinkedIn (doblaría los topes: cada cuenta cuenta los suyos).
       if (slug) {
         const { rows: [ya] } = await pool.query(`SELECT id, nombre FROM li_accounts WHERE user_id=$1 AND li_slug=$2 ORDER BY id LIMIT 1`, [uid, slug]);
         if (ya) {
-          // Si en la pantalla de conexión se eligió otro cliente outbound, esta cuenta pasa a ese cliente (es una elección explícita de la persona).
-          await pool.query(`UPDATE li_accounts SET token_hash=$2, estado='pausada', motivo='Reconectada desde la extensión: actívala cuando estés lista', ultimo_visto=NULL, pausa_hasta=NULL, outbound_client_id=COALESCE($3, outbound_client_id) WHERE id=$1`, [ya.id, hash(token), parseInt((b.nueva || {}).outbound_client_id, 10) || null]);
+          // Reconectar el mismo LinkedIn: si se eligen clientes se fijan tal cual (varios a la vez); si solo llega uno nuevo, se AÑADE (antes se movía y el otro cliente se quedaba sin cuenta).
+          await pool.query(`UPDATE li_accounts SET token_hash=$2, estado='pausada', motivo='Reconectada desde la extensión: actívala cuando estés lista', ultimo_visto=NULL, pausa_hasta=NULL WHERE id=$1`, [ya.id, hash(token)]);
+          if (Array.isArray(b.clientes)) await fijarClientes(ya.id, uid, b.clientes);
+          else { const nuevoC = parseInt((b.nueva || {}).outbound_client_id, 10) || 0; if (nuevoC) { const act = await clientesDe((await pool.query('SELECT * FROM li_accounts WHERE id=$1', [ya.id])).rows[0]); if (!act.includes(nuevoC)) await fijarClientes(ya.id, uid, [...act, nuevoC]); } }
           return res.json({ ok: true, token, cuenta: ya, reutilizada: true });
         }
       }
@@ -793,6 +824,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         `INSERT INTO li_accounts (user_id, nombre, outbound_client_id, token_hash, estado, motivo, ramp_desde, tz, li_slug)
          VALUES ($1,$2,$3,$4,'pausada','Conectada desde la extensión: actívala cuando estés lista', (NOW() AT TIME ZONE $5)::date, $5, $6) RETURNING id, nombre`,
         [uid, String(n.nombre || 'Cuenta LinkedIn').slice(0, 80), parseInt(n.outbound_client_id, 10) || null, hash(token), DEF.tz, slug]);
+      if (Array.isArray(b.clientes)) await fijarClientes(a.id, uid, b.clientes);
       res.json({ ok: true, token, cuenta: a });
     } catch (e) { console.error('[li] pair', e.message); res.status(500).json({ error: 'No se pudo vincular' }); }
   });
@@ -835,7 +867,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         for (const ac of colgadas) { if (!(await reintentar(ac, 'sin_respuesta', false)) && ac.contact_id && ac.sequence_id && !String(ac.tipo).startsWith('check_')) await pausarInscripcion(ac, 'linkedin_fallo', 'Secuencia pausada: un paso de LinkedIn no confirmó su resultado. Puede haberse enviado: revisa en LinkedIn antes de repetir.'); } }
       if (a.estado !== 'activa' && !(a.pausa_hasta && new Date(a.pausa_hasta) <= now)) return res.json({ accion: null, espera_s: 300, motivo: 'cuenta_' + a.estado, config: CONFIG });
       if (a.estado !== 'activa') { await pool.query(`UPDATE li_accounts SET estado='activa', motivo='', pausa_hasta=NULL WHERE id=$1`, [a.id]); a.estado = 'activa'; a.pausa_hasta = null; }
-      { const { rows: [ci] } = await pool.query(`SELECT 1 FROM outbound_clients WHERE id=$1 AND estado IN ('pausado','cerrado')`, [a.outbound_client_id]); if (ci) return res.json({ accion: null, espera_s: 1800, motivo: 'cuenta_pausada', config: CONFIG }); }   // cliente pausado o cerrado: en reposo
+      { const cs1 = await clientesDe(a); const { rows: [ci] } = cs1.length ? await pool.query(`SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE estado IN ('pausado','cerrado'))::int AS p FROM outbound_clients WHERE id = ANY($1::int[])`, [cs1]) : { rows: [null] }; if (ci && ci.n > 0 && ci.p === ci.n) return res.json({ accion: null, espera_s: 1800, motivo: 'cuenta_pausada', config: CONFIG }); }   // cliente pausado o cerrado: en reposo
       const { rows: [enCurso] } = await pool.query(`SELECT 1 FROM li_actions WHERE account_id=$1 AND estado='taken' LIMIT 1`, [a.id]);
       if (enCurso) return res.json({ accion: null, espera_s: 60, motivo: 'accion_en_curso' });
       let modoRes = null;   // el modo es de la campaña (secuencia) de la acción, no de la cuenta
@@ -1038,7 +1070,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
       const { rows: steps } = await pool.query(`SELECT st.id, st.dia, st.canal, st.accion, st.cond, c.canal AS cond_canal, c.accion AS cond_accion FROM sequence_steps st LEFT JOIN sequence_steps c ON c.id = st.cond_step_id WHERE st.sequence_id=$1 ORDER BY st.dia ASC, st.orden ASC, st.id ASC`, [sid]);
       // Solo las cuentas que esa campaña puede usar (si eligió remitentes de LinkedIn), igual que hace el motor al enviar
-      const { rows: cuentas } = await pool.query(`SELECT * FROM li_accounts a WHERE a.user_id=$1 AND a.outbound_client_id=$2 AND a.estado IN ('activa','pausada','desconectada')
+      const { rows: cuentas } = await pool.query(`SELECT * FROM li_accounts a WHERE a.user_id=$1 AND ${SQL_CTA('a', '$2')} AND a.estado IN ('activa','pausada','desconectada')
          AND (NOT EXISTS (SELECT 1 FROM campaign_senders c1 WHERE c1.campaign_id=$3 AND c1.tipo='linkedin') OR EXISTS (SELECT 1 FROM campaign_senders c2 WHERE c2.campaign_id=$3 AND c2.tipo='linkedin' AND c2.ref_id=a.id AND c2.activo)) ORDER BY a.id`, [uid, sq.outbound_client_id || 0, sq.campaign_id || 0]);
       const sum = k => cuentas.reduce((t, a) => t + (Number(a[k]) || 0), 0);
       const sinCuenta = !cuentas.length;
@@ -1133,7 +1165,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       if (n('comentario') && !process.env.ANTHROPIC_API_KEY) avisos.push({ tipo: 'comentario', msg: 'Falta la clave de IA en el servidor: los pasos «Comentar una publicación» se harán a mano (aparecen como tarea).' });
       if (n('inmail') && sq.li_plan !== 'premium') avisos.push({ tipo: 'inmail', msg: 'La campaña tiene cuenta de LinkedIn gratuita: los pasos de InMail se harán a mano. Si tienes Premium o Sales Navigator, márcalo en la configuración de la campaña.' });
       if (n('inmail') && sq.li_plan === 'premium') {
-        const { rows: [bl] } = await pool.query(`SELECT MAX(inmail_bloqueado_hasta) AS h FROM li_accounts WHERE user_id=$1 AND outbound_client_id=$2`, [req.workspaceOwnerId, sq.outbound_client_id || 0]);
+        const { rows: [bl] } = await pool.query(`SELECT MAX(a.inmail_bloqueado_hasta) AS h FROM li_accounts a WHERE a.user_id=$1 AND ${SQL_CTA('a', '$2')}`, [req.workspaceOwnerId, sq.outbound_client_id || 0]);
         if (bl && bl.h && new Date(bl.h) > new Date()) avisos.push({ tipo: 'inmail', msg: 'LinkedIn no ofreció InMail en el último intento (sin créditos o la suscripción venció): los pasos de InMail van a mano hasta ' + new Date(bl.h).toLocaleString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' }) + '. El resto de pasos sigue normal.' });
       }
       res.json({ avisos });
@@ -1178,9 +1210,9 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         `SELECT s.id, s.nombre, s.estado, c.nombre AS campana, oc.nombre AS cliente, COALESCE(c.outbound_client_id, s.outbound_client_id) AS cliente_id
            FROM sequences s LEFT JOIN campaigns c ON c.id=s.campaign_id LEFT JOIN outbound_clients oc ON oc.id=COALESCE(c.outbound_client_id, s.outbound_client_id)
           WHERE s.user_id=$1 AND s.estado <> 'archivada'
-          ORDER BY (COALESCE(c.outbound_client_id, s.outbound_client_id) IS NOT DISTINCT FROM $2) DESC, s.id DESC LIMIT 200`, [a.user_id, a.outbound_client_id]);
-      const { rows: [cl] } = a.outbound_client_id ? await pool.query(`SELECT id, nombre FROM outbound_clients WHERE id=$1`, [a.outbound_client_id]) : { rows: [] };
-      res.json({ ...f, cliente: cl || null, prefs, secuencias: secs.map(s => ({ id: s.id, nombre: s.nombre, estado: s.estado, campana: s.campana || '', cliente: s.cliente || '', del_cliente: s.cliente_id != null && s.cliente_id === a.outbound_client_id })) });
+          ORDER BY COALESCE(COALESCE(c.outbound_client_id, s.outbound_client_id) = ANY($2::int[]), FALSE) DESC, s.id DESC LIMIT 200`, [a.user_id, await clientesDe(a)]);
+      const cidsA = await clientesDe(a); const { rows: clis } = cidsA.length ? await pool.query(`SELECT id, nombre FROM outbound_clients WHERE id = ANY($1::int[])`, [cidsA]) : { rows: [] }; clis.sort((x, y) => cidsA.indexOf(x.id) - cidsA.indexOf(y.id)); const cl = clis[0] || null;
+      res.json({ ...f, cliente: cl || null, clientes: clis, prefs, secuencias: secs.map(s => ({ id: s.id, nombre: s.nombre, estado: s.estado, campana: s.campana || '', cliente: s.cliente || '', del_cliente: s.cliente_id != null && cidsA.includes(s.cliente_id) })) });
     } catch (e) { console.error('[li] prospecto', e.message); res.status(500).json({ error: 'Error' }); }
   });
   // Comentario manual: instrucción lista para pegar en cualquier IA, con la publicación leída en pantalla y la del paso «Comentar» de su secuencia.
@@ -1233,7 +1265,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         `INSERT INTO lm_contacts (user_id, nombre, apellido, cargo, linkedin, empresa_nombre, ciudad, estado, fuente, outbound_client_id, linkedin_sales_nav, li_member_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,'nuevo','extension_linkedin',$8,$9,$10) RETURNING id, outbound_client_id`,
         // desde Sales Navigator no se ve la URL pública: con un id ACoA el enlace /in/ funciona; con ACwA queda solo el de Sales
-        [a.user_id, partes[0], partes.slice(1).join(' '), t(b.cargo), slug ? 'https://www.linkedin.com/in/' + slug : (/^ACoA/.test(String(b.miembro || '')) ? 'https://www.linkedin.com/in/' + String(b.miembro).replace(/[^A-Za-z0-9_-]/g, '') : ''), t(b.empresa), t(b.ubicacion), a.outbound_client_id || null, sales, num || null]);
+        [a.user_id, partes[0], partes.slice(1).join(' '), t(b.cargo), slug ? 'https://www.linkedin.com/in/' + slug : (/^ACoA/.test(String(b.miembro || '')) ? 'https://www.linkedin.com/in/' + String(b.miembro).replace(/[^A-Za-z0-9_-]/g, '') : ''), t(b.empresa), t(b.ubicacion), await (async () => { const cs3 = await clientesDe(a); const pedido = parseInt(b.cliente_id, 10) || 0; return cs3.includes(pedido) ? pedido : (cs3[0] || null); })(), sales, num || null]);
       await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, nota, fecha, estado) VALUES ($1,$2,$3,'nota','Contacto creado · fuente: extensión de LinkedIn (FLOW)',NOW(),'hecha')`, [a.user_id, k.id, k.outbound_client_id]).catch(() => {});
       res.status(201).json({ ...(await fichaContacto(a.user_id, { contact_id: k.id })), existia: false });
     } catch (e) { console.error('[li] prospecto/guardar', e.message); res.status(500).json({ error: 'No se pudo guardar el contacto' }); }
@@ -1378,7 +1410,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       const mb = (req.body || {}).modo, modo = mb === 'auto' ? 'auto' : 'asistido', auto = mb ? mb !== 'manual' : !!(req.body || {}).auto;
       const { rows: [sq] } = await pool.query(`UPDATE sequences SET linkedin_auto=$3, li_modo=$4, li_plan=COALESCE($5, li_plan) WHERE id=$1 AND user_id=$2 RETURNING id, linkedin_auto, li_modo, outbound_client_id`, [parseInt(req.params.id, 10), req.workspaceOwnerId, auto, modo, ['gratis', 'premium'].includes((req.body || {}).plan) ? req.body.plan : null]);
       if (!sq) return res.status(404).json({ error: 'Secuencia no encontrada' });
-      const { rows: [cu] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_accounts WHERE user_id=$1 AND outbound_client_id=$2`, [req.workspaceOwnerId, sq.outbound_client_id || 0]);
+      const { rows: [cu] } = await pool.query(`SELECT COUNT(*)::int AS n FROM li_accounts a WHERE a.user_id=$1 AND ${SQL_CTA('a', '$2')}`, [req.workspaceOwnerId, sq.outbound_client_id || 0]);
       res.json({ ok: true, auto: sq.linkedin_auto, modo: sq.li_modo, cuentas_del_cliente: cu.n });
     } catch (e) { res.status(500).json({ error: 'No se pudo guardar' }); }
   });
@@ -1408,9 +1440,11 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
     if (!abierto && salesOcupada.has(a.id)) return res.json({ ok: false, motivo: 'ocupada' });
     if (!abierto) salesOcupada.add(a.id);
     try {
-      if (a.outbound_client_id) {
-        const { rows: [no] } = await pool.query(`SELECT 1 FROM campaigns WHERE outbound_client_id=$1 AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`, [a.outbound_client_id]);
-        if (no) return res.json({ ok: false, motivo: 'sin_deteccion' });
+      { const cs2 = await clientesDe(a);
+        if (cs2.length) {
+          const { rows: off } = await pool.query(`SELECT outbound_client_id FROM campaigns WHERE outbound_client_id = ANY($1::int[]) AND estado NOT IN ('cerrada','archivada') GROUP BY outbound_client_id HAVING bool_and(COALESCE(config->'planificacion'->>'li_detectar','true') = 'false')`, [cs2]);
+          if (off.length === cs2.length) return res.json({ ok: false, motivo: 'sin_deteccion' });
+        }
       }
       if (b.preguntar) return res.json({ ok: true });
       if (Array.isArray(b.contactos)) return res.json({ ok: true, ...(await sales.guardarContactos(a, b.contactos)) });
