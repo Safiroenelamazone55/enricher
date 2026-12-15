@@ -6155,7 +6155,7 @@ app.get('/api/lm/tasks/inbox', requireAuth, async (req, res) => {
                OR EXISTS (SELECT 1 FROM lm_messages m WHERE m.contact_id=k.id AND m.estado IN ('sent','replied') AND m.sent_at > a.fecha) )`, [uid]).catch(e => console.warn('[tasks/inbox] autocierre seguimiento', e.message));
     // 1. RESPUESTAS pendientes de revisar (tarea real, no solo disposición).
     const { rows: reps } = await pool.query(`
-      SELECT a.id, a.contact_id, COALESCE(a.outbound_client_id, k.outbound_client_id) AS outbound_client_id, a.canal, a.fecha AS due_at, a.nota AS reason,
+      SELECT a.id, a.contact_id, COALESCE(a.outbound_client_id, k.outbound_client_id) AS outbound_client_id, a.canal, k.linkedin, a.fecha AS due_at, a.nota AS reason,
              k.nombre, k.apellido, k.email,
              (SELECT sequence_id FROM lm_contact_sequences cs2
                 WHERE cs2.contact_id=k.id AND cs2.estado IN ('respondido','pausado','activo')
@@ -6299,7 +6299,7 @@ app.get('/api/lm/tasks/inbox', requireAuth, async (req, res) => {
       outbound_client_id: r.outbound_client_id || null,
       sequence_id: r.sequence_id || null, step_id: r.step_id || null,
       campaign_id: r.campaign_id || null,
-      channel: r.canal || 'email', due_at: r.due_at, status: 'pendiente',
+      channel: r.canal || 'email', due_at: r.due_at, status: 'pendiente', linkedin: r.linkedin || null,
       source: 'nova', reason: (r.reason || '').slice(0, 220),
     });
 
