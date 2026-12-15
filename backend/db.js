@@ -872,6 +872,7 @@ async function initDb() {
     //   auto        → el motor envía solo por el buzón del cliente.
     //   preaprobado → el motor redacta el email y espera aprobación; al aprobar, sale solo.
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS send_mode         TEXT    NOT NULL DEFAULT 'manual';`);
+    await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS inicial_primero  BOOLEAN NOT NULL DEFAULT FALSE;`);
     // Minutos mínimos entre envíos automáticos de ESTA secuencia (anti-ráfaga).
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS send_interval_min INTEGER NOT NULL DEFAULT 5;`);
     // Auto-activación: al llegar starts_on, el motor pasa la secuencia a 'activa' solo.

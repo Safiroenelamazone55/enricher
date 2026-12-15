@@ -755,7 +755,19 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
     [enr.sequence_id]
   );
   const curIdx = (enr.paso || 1) - 1;
-  const step = steps[curIdx];
+  let step = steps[curIdx];
+  // Secuencias del radar: quien se saltó el Email 1 (no tenía correo) y luego recibe uno NO debe empezar por un seguimiento
+  // («Un detalle sobre lo que te escribí») sin que nunca haya recibido nada: en ese lugar sale el primer email, y la secuencia sigue igual.
+  if (step && step.canal === 'email' && step.reply_to_prev) {
+    try {
+      const { rows: [fl] } = await pool.query(`SELECT inicial_primero FROM sequences WHERE id=$1`, [enr.sequence_id]);
+      const ini = fl && fl.inicial_primero ? steps.find(x => x.canal === 'email' && !x.reply_to_prev) : null;
+      if (ini && ini.id !== step.id) {
+        const { rows: [prev] } = await pool.query(`SELECT 1 FROM lm_messages WHERE contact_id=$1 AND sequence_id=$2 AND estado IN ('sent','replied','bounced','scheduled','approved','awaiting') LIMIT 1`, [enr.contact_id, enr.sequence_id]);
+        if (!prev) step = ini;
+      }
+    } catch (e) { console.warn('[send-engine] inicial-primero:', e.message); }
+  }
   if (!step) { // sin pasos restantes → terminado
     await pool.query(`UPDATE lm_contact_sequences SET estado='terminado', next_action_at=NULL WHERE id=$1`, [enr.enr_id]);
     return false;
