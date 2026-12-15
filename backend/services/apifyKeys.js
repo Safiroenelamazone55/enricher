@@ -1,8 +1,9 @@
-// Claves de Apify del dueño del espacio (hasta 3). Se guardan cifradas y nunca vuelven al navegador.
+// Claves de Apify del dueño del espacio (hasta 10). Se guardan cifradas y nunca vuelven al navegador.
 // El radar local las lee por SSH:  node services/apifyKeys.js --radar
 if (require.main === module) require('dotenv').config();
 const { encPass, decPass } = require('./mailboxService');
 
+const ESPACIOS = Array.from({ length: 10 }, (_, i) => i + 1);
 const tabla = (pool) => pool.query(`CREATE TABLE IF NOT EXISTS lm_apify_keys (
   user_id INTEGER NOT NULL, slot SMALLINT NOT NULL, token_enc TEXT NOT NULL, last4 TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_id, slot))`);
@@ -20,13 +21,13 @@ function mount(app, { pool, requireAuth }) {
   const lista = tabla(pool).catch((e) => console.error('[apify] tabla', e.message));
   // solo el dueño del espacio: son claves con saldo
   const soloDueno = (req, res, next) => (req.user.id === req.workspaceOwnerId ? next() : res.status(403).json({ error: 'Solo el dueño de la cuenta puede ver las claves' }));
-  const slotDe = (req) => { const n = Number(req.params.slot); return [1, 2, 3].includes(n) ? n : 0; };
+  const slotDe = (req) => { const n = Number(req.params.slot); return ESPACIOS.includes(n) ? n : 0; };
 
   app.get('/api/lm/apify', requireAuth, soloDueno, async (req, res) => {
     try {
       await lista;
       const { rows } = await pool.query('SELECT slot, token_enc, last4 FROM lm_apify_keys WHERE user_id=$1 ORDER BY slot', [req.workspaceOwnerId]);
-      const claves = await Promise.all([1, 2, 3].map(async (slot) => {
+      const claves = await Promise.all(ESPACIOS.map(async (slot) => {
         const k = rows.find((x) => x.slot === slot);
         if (!k) return { slot, puesta: false };
         try { return { slot, puesta: true, last4: k.last4, ...(await credito(decPass(k.token_enc))) }; }

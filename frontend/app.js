@@ -40201,12 +40201,12 @@ ${rhead}${foot}
     const box = document.getElementById('lm-apify'); if (!box) return;
     try {
       const r = await apiFetch(`${API}/lm/apify`), d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
-      box.innerHTML = `<p class="lm-cfg-f__h" style="margin:0 0 10px">Hasta 3 claves. El radar usa la primera que tenga crédito. La clave está en Apify → Settings → API &amp; Integrations. Apify no permite que una misma persona tenga varias cuentas gratis.</p>`
-        + d.claves.map(k => `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><b style="width:62px">Clave ${k.slot}</b>`
+      box.innerHTML = `<p class="lm-cfg-f__h" style="margin:0 0 10px">Hasta 10 claves. El radar usa la primera que tenga crédito. La clave está en Apify → Settings → API &amp; Integrations. Apify no permite que una misma persona tenga varias cuentas gratis.</p>`
+        + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(440px,100%),1fr));gap:8px 24px;margin-bottom:8px">' + d.claves.map(k => `<div style="display:flex;align-items:center;gap:8px;min-width:0"><b style="width:62px;flex:none">Clave ${k.slot}</b>`
           + (k.puesta
-            ? `<span style="flex:1;min-width:220px">Guardada ····${esc(k.last4)} · ${k.error ? `<span style="color:var(--danger)">${esc(k.error)}</span>` : `quedan <b>US$ ${k.queda}</b> de ${k.max} este mes`}</span><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.apifyDel(${k.slot})">Quitar</button>`
-            : `<input id="lm-apify-${k.slot}" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí la clave" class="form-input" style="flex:1;min-width:220px;height:34px"><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.apifySave(${k.slot})">Guardar</button>`)
-          + `</div>`).join('')
+            ? `<span style="flex:1;min-width:0">Guardada ····${esc(k.last4)} · ${k.error ? `<span style="color:var(--danger)">${esc(k.error)}</span>` : `quedan <b>US$ ${k.queda}</b> de ${k.max} este mes`}</span><button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.apifyDel(${k.slot})">Quitar</button>`
+            : `<input id="lm-apify-${k.slot}" type="password" autocomplete="off" spellcheck="false" placeholder="Pega aquí la clave" class="form-input" style="flex:1;min-width:0;height:34px"><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.apifySave(${k.slot})">Guardar</button>`)
+          + `</div>`).join('') + '</div>'
         + `<div id="lm-apify-msg" class="lm-cfg-f__h">${aviso ? esc(aviso) : ''}</div>`;
     } catch (e) { box.innerHTML = `<div class="lm-cfg-f__h">No se pudo cargar: ${esc(e.message)}</div>`; }
   }
