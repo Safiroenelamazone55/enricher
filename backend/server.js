@@ -9755,10 +9755,22 @@ app.post('/api/radar/cargar', async (req, res) => {
     const { readTabular } = require('./services/excelService');
     const filas = readTabular(Buffer.from(csv, 'utf8'), 'radar.csv');
     if (filas.length < 2) return res.json({ filas: 0, nuevos: 0, mensaje: 'El archivo no trae contactos.' });
+    // Nova reconoce a un contacto por su correo; sin correo se duplicaría en cada carga. Los que ya existen (mismo LinkedIn) se enrolan tal cual y no se vuelven a importar.
+    const hdr = (filas[0] || []).map(h => String(h).trim().toLowerCase()), iE = hdr.indexOf('email'), iL = hdr.indexOf('linkedin');
+    const existentes = new Set(), restantes = [filas[0]];
+    for (const r of filas.slice(1)) {
+      const em = iE >= 0 ? String(r[iE] || '').trim() : '', li = iL >= 0 ? String(r[iL] || '').trim().toLowerCase() : '';
+      if (!em && li) {
+        const { rows: [x] } = await pool.query(`SELECT id FROM lm_contacts WHERE user_id=$1 AND lower(linkedin)=$2 AND COALESCE(email,'')='' ORDER BY id LIMIT 1`, [uid, li]);
+        if (x) { existentes.add(x.id); continue; }
+      }
+      restantes.push(r);
+    }
+    const csvNuevo = restantes.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\n');
     const MAPA = { first_name: 'nombre', last_name: 'apellido', title: 'cargo', company: 'co_nombre', country: 'pais', email: 'email', website: 'co_website', company_linkedin: 'co_linkedin', linkedin: 'linkedin', fuente: 'fuente' };
     const mapping = {}; (filas[0] || []).forEach((h, i) => { const k = MAPA[String(h).trim().toLowerCase()]; if (k) mapping[i] = k; });
-    let status = 200, cuerpo = null;
-    await _lmImportHandler({ workspaceOwnerId: uid, file: { buffer: Buffer.from(csv, 'utf8'), originalname: 'radar.csv' }, body: { target: 'contacts', outbound_client_id: String(sq.outbound_client_id || ''), mapping: JSON.stringify(mapping), hasHeader: '1', updateExisting: '1' } },
+    let status = 200, cuerpo = { contactIds: [], contactsCreated: 0, contactsUpdated: 0, errors: [] };
+    if (restantes.length > 1) await _lmImportHandler({ workspaceOwnerId: uid, file: { buffer: Buffer.from(csvNuevo, 'utf8'), originalname: 'radar.csv' }, body: { target: 'contacts', outbound_client_id: String(sq.outbound_client_id || ''), mapping: JSON.stringify(mapping), hasHeader: '1', updateExisting: '1' } },
       { status(c) { status = c; return this; }, json(j) { cuerpo = j; return this; } });
     if (status === 202) {   // tardó más de 20 s: se espera a que termine
       for (let i = 0; i < 90; i++) {
@@ -9769,7 +9781,7 @@ app.post('/api/radar/cargar', async (req, res) => {
       }
     }
     if (status !== 200 || !cuerpo) return res.status(500).json({ error: (cuerpo && cuerpo.error) || 'La importación no terminó.' });
-    const ids = [...new Set(cuerpo.contactIds || [])];
+    const ids = [...new Set([...(cuerpo.contactIds || []), ...existentes])];
     const { rows: ya } = ids.length ? await pool.query(`SELECT contact_id FROM lm_contact_sequences WHERE sequence_id=$1 AND contact_id = ANY($2::int[])`, [seqId, ids]) : { rows: [] };
     const yaSet = new Set(ya.map(r => r.contact_id));
     const { rows: bloq } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(disposition,'') <> ''`, [ids]) : { rows: [] };
