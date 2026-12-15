@@ -9803,6 +9803,8 @@ app.post('/api/radar/cargar', async (req, res) => {
     try {
       const { advancePastStep } = require('./services/sendEngine');
       const { rows: nm } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(email,'')='' AND COALESCE(email_personal,'')='' AND COALESCE(linkedin,'')<>''`, [ids]) : { rows: [] };
+      // Sin correo ni correo personal: se marcan «sin email» para que el motor se salte TODOS sus pasos de email (no solo el primero) y sigan por LinkedIn; si luego se les agrega un correo, los pasos de email vuelven a aplicar.
+      if (nm.length) await pool.query(`UPDATE lm_contacts SET sin_email=TRUE WHERE id = ANY($1::int[]) AND sin_email=FALSE`, [nm.map(x => x.id)]);
       const { rows: pasos } = await pool.query(`SELECT id, canal FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [seqId]);
       for (const { id: cid } of nm) {
         for (let guard = 0; guard < 12; guard++) {
