@@ -9745,6 +9745,8 @@ const _lmImportHandler = async (req, res) => {
           const _conexNum = parseInt(String(f.conexiones_total || '').replace(/[^\d]/g, ''), 10);
           if (Number.isFinite(_conexNum)) sets.push(`conexiones_total=$${vals.push(_conexNum)}`);
           for (const [k, v] of Object.entries(upd)) if (v) sets.push(`${k}=$${vals.push(v)}`);
+          // Campos personalizados del contacto (p. ej. «Prioridad»): antes la importación los ignoraba
+          for (const k of LM_CUSTOM_KEYS) if (_lmS(f[k])) sets.push(`${k}=$${vals.push(_lmS(f[k]).slice(0, 500))}`);
           if (_lg.lista.length) sets.push(`idiomas=$${vals.push(JSON.stringify(_lg.lista))}::jsonb`);
           // Email nuevo/corregido → se actualiza y su verificación vuelve a "sin verificar"
           let _emailNuevo = false;
@@ -9805,6 +9807,7 @@ const _lmImportHandler = async (req, res) => {
         `, [uid, companyId, nombre, apellido, email, _lmS(f.email_personal), _lmS(f.telefono), _lmS(f.movil), _lmS(f.cargo), _lmS(f.seniority), _lmS(f.departamento),
             _lmS(f.linkedin), _lmS(f.co_nombre), _lmS(f.ciudad), _lmS(f.region), _lmS(f.pais), _lmS(f.estado) || 'nuevo', _lmS(f.fuente) || 'import', _lmS(f.contact_priority), _lmS(f.buyer_role), _lmS(f.analisis), obcId, _lmS(f.notas), JSON.stringify(raw), req.file.originalname || '', _lg.principal, _lmS(f.antiguedad_cargo), Number.isFinite(_conexNumNew) ? _conexNumNew : null]);
         const _newCtId = _newCt.rows[0].id;
+        { const cs = [], cv = [_newCtId]; for (const k of LM_CUSTOM_KEYS) if (_lmS(f[k])) cs.push(`${k}=$${cv.push(_lmS(f[k]).slice(0, 500))}`); if (cs.length) await pool.query(`UPDATE lm_contacts SET ${cs.join(',')} WHERE id=$1`, cv); }
         if (_lg.lista.length) await pool.query(`UPDATE lm_contacts SET idiomas=$1::jsonb WHERE id=$2`, [JSON.stringify(_lg.lista), _newCtId]);
         if (_lmS(f.linkedin_sales_nav)) await pool.query(`UPDATE lm_contacts SET linkedin_sales_nav=$1 WHERE id=$2`, [_lmCleanUrlish(f.linkedin_sales_nav), _newCtId]);
         summary.contactIds.push(_newCtId);
@@ -9828,6 +9831,22 @@ app.post('/api/lm/import', requireAuth, upload.single('file'), _lmImportHandler)
 // ── Carga diaria del radar de la oficina: importa el CSV del día, mete a los nuevos en una secuencia y la lanza.
 // No usa sesión: va con la clave RADAR_KEY del servidor (la oficina la guarda fuera de cualquier repositorio).
 // Reutiliza la importación y el enrolado de siempre, así que respeta límites de buzón, ventanas de envío y bloqueos.
+// Campo personalizado «Prioridad» de los contactos: se busca por su nombre y, si aún no existe, se crea en el primer hueco libre.
+// Toda lista nueva que traiga una columna «Prioridad» (Alta / Media / Baja) la deja visible directamente en el contacto.
+async function _lmCampoContacto(uid, etiqueta) {
+  const { rows } = await pool.query("SELECT field_key, label FROM lm_custom_field_labels WHERE user_id=$1 AND entity='contact'", [uid]);
+  const ya = rows.find(r => String(r.label || '').trim().toLowerCase() === String(etiqueta).trim().toLowerCase());
+  if (ya) return ya.field_key;
+  const usados = new Set(rows.filter(r => String(r.label || '').trim()).map(r => r.field_key));
+  for (const k of LM_CUSTOM_KEYS) {
+    if (usados.has(k)) continue;
+    const { rows: [n] } = await pool.query('SELECT COUNT(*)::int AS n FROM lm_contacts WHERE user_id=$1 AND COALESCE(' + k + ", '') <> ''", [uid]);
+    if (n.n) continue;   // el hueco tiene datos de otra cosa: no se pisa
+    await pool.query("INSERT INTO lm_custom_field_labels (user_id, entity, field_key, label) VALUES ($1,'contact',$2,$3) ON CONFLICT (user_id, entity, field_key) DO UPDATE SET label=$3", [uid, k, etiqueta]);
+    return k;
+  }
+  return null;
+}
 app.post('/api/radar/cargar', async (req, res) => {
   const clave = process.env.RADAR_KEY || '', dada = String(req.headers['x-radar-key'] || '');
   if (!clave || clave.length < 24) return res.status(503).json({ error: 'La carga del radar no está activada en el servidor.' });
@@ -9861,6 +9880,8 @@ app.post('/api/radar/cargar', async (req, res) => {
     const csvNuevo = restantes.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\n');
     const MAPA = { first_name: 'nombre', last_name: 'apellido', title: 'cargo', company: 'co_nombre', country: 'pais', email: 'email', website: 'co_website', company_linkedin: 'co_linkedin', linkedin: 'linkedin', fuente: 'fuente' };
     const mapping = {}; (filas[0] || []).forEach((h, i) => { const k = MAPA[String(h).trim().toLowerCase()]; if (k) mapping[i] = k; });
+    { const iP = (filas[0] || []).findIndex(h => String(h).trim().toLowerCase() === 'prioridad');
+      if (iP >= 0) { const kP = await _lmCampoContacto(uid, 'Prioridad'); if (kP) mapping[iP] = kP; } }
     let status = 200, cuerpo = { contactIds: [], contactsCreated: 0, contactsUpdated: 0, errors: [] };
     if (restantes.length > 1) await _lmImportHandler({ workspaceOwnerId: uid, file: { buffer: Buffer.from(csvNuevo, 'utf8'), originalname: 'radar.csv' }, body: { target: 'contacts', outbound_client_id: String(sq.outbound_client_id || ''), mapping: JSON.stringify(mapping), hasHeader: '1', updateExisting: '1' } },
       { status(c) { status = c; return this; }, json(j) { cuerpo = j; return this; } });
