@@ -33761,8 +33761,8 @@ ${rhead}${foot}
         <button class="ll-btn${nF ? ' is-on' : ''}" onclick="LeadManagerModule.tkFiltToggle()">${I('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${nF ? ` <i class="ll-n">${nF}</i>` : ''}</button>${_tk.filtOpen ? _tkFilterBar() : '<span class="sp"></span>'}
         <button class="ll-ico" id="tk-more" title="Más opciones" aria-label="Más opciones" onclick="LeadManagerModule.tkMoreMenu(event)">${I('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>', 16)}</button>
         ${nAp ? '' : `<button class="ll-btn" onclick="LeadManagerModule.tkCreate()">${I('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14)} Crear tarea</button>`}
-        ${nAp ? `<button class="ll-btn tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>` : ''}
-        <button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button></div>
+        ${nAp ? `<button class="ll-pri tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" ${apBloq ? 'disabled' : ''} onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>`
+        : `<button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button>`}</div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${_tkVacio(rows)}</td></tr>`}</tbody></table></div>
       <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span>${_apEspera(_apEsperaN())}</div></div>`;
   }
@@ -33827,7 +33827,7 @@ ${rhead}${foot}
   function tkValMenu(ev, id) {
     const f = _tkFind(id), d = f && _TK_FDEF.find(x => x.k === f.k); if (!d) return; if (ev.stopPropagation) ev.stopPropagation();
     window.__tkVal = id;
-    if (d.t === 'sel') { _tkAnchorPop(ev, _tkSelHtml(f, d, ''), 300, 'left'); setTimeout(() => document.getElementById('tk-vq')?.focus(), 30); return; }
+    if (d.t === 'sel') { _tkAnchorPop(ev, _tkSelHtml(f, d, ''), ['secuencia', 'origen', 'accion', 'import', 'perfil'].includes(d.k) ? 400 : 300, 'left'); setTimeout(() => document.getElementById('tk-vq')?.focus(), 30); return; }
     if (d.t === 'date') { _tkAnchorPop(ev, _tkDateHtml(f), f.op === 'rel' ? 330 : 310, 'left'); return; }
     _tkAnchorPop(ev, `<div class="sed-pop__q"><input id="tk-vt" placeholder="Escriba y pulse Intro" value="${esc(f.q || '')}" autocomplete="off" onkeydown="if(event.key==='Enter')LeadManagerModule.tkSetQ('${id}',this.value)"></div>`, 270, 'left');
     setTimeout(() => document.getElementById('tk-vt')?.focus(), 30);
