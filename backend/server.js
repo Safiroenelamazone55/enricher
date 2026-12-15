@@ -9511,7 +9511,7 @@ app.get('/api/lm/import/job', requireAuth, (req, res) => {
   if (!j) return res.json({ state: 'none' });
   res.json({ id: j.id, state: j.state, total: j.total, done: j.done, target: j.target, error: j.error || '', summary: j.state === 'done' ? j.summary : undefined });
 });
-app.post('/api/lm/import', requireAuth, upload.single('file'), async (req, res) => {
+const _lmImportHandler = async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No se subió ningún archivo.' });
   const uid       = req.workspaceOwnerId;
   const target    = req.body?.target === 'companies' ? 'companies' : 'contacts';
@@ -9734,6 +9734,59 @@ app.post('/api/lm/import', requireAuth, upload.single('file'), async (req, res) 
   if (job.state === 'done') return res.json(summary);
   if (job.state === 'error') return res.status(500).json({ error: job.error || 'La importación falló' });
   res.status(202).json({ job_id: job.id, total: job.total });
+};
+app.post('/api/lm/import', requireAuth, upload.single('file'), _lmImportHandler);
+
+// ── Carga diaria del radar de la oficina: importa el CSV del día, mete a los nuevos en una secuencia y la lanza.
+// No usa sesión: va con la clave RADAR_KEY del servidor (la oficina la guarda fuera de cualquier repositorio).
+// Reutiliza la importación y el enrolado de siempre, así que respeta límites de buzón, ventanas de envío y bloqueos.
+app.post('/api/radar/cargar', async (req, res) => {
+  const clave = process.env.RADAR_KEY || '', dada = String(req.headers['x-radar-key'] || '');
+  if (!clave || clave.length < 24) return res.status(503).json({ error: 'La carga del radar no está activada en el servidor.' });
+  const okK = dada.length === clave.length && require('crypto').timingSafeEqual(Buffer.from(dada), Buffer.from(clave));
+  if (!okK) return res.status(401).json({ error: 'Clave incorrecta.' });
+  const b = req.body || {}, seqId = parseInt(b.sequence_id) || 0, csv = String(b.csv || '');
+  try {
+    const { rows: [sq] } = await pool.query('SELECT id, user_id, outbound_client_id, estado, send_mode FROM sequences WHERE id=$1', [seqId]);
+    if (!sq) return res.status(404).json({ error: 'No existe esa secuencia.' });
+    const uid = sq.user_id;
+    const { rows: [n] } = await pool.query('SELECT COUNT(*)::int AS pasos FROM sequence_steps WHERE sequence_id=$1', [seqId]);
+    if (!n.pasos) return res.status(400).json({ error: 'La secuencia no tiene pasos.' });
+    const { readTabular } = require('./services/excelService');
+    const filas = readTabular(Buffer.from(csv, 'utf8'), 'radar.csv');
+    if (filas.length < 2) return res.json({ filas: 0, nuevos: 0, mensaje: 'El archivo no trae contactos.' });
+    const MAPA = { first_name: 'nombre', last_name: 'apellido', title: 'cargo', company: 'co_nombre', country: 'pais', email: 'email', website: 'co_website', company_linkedin: 'co_linkedin', linkedin: 'linkedin', fuente: 'fuente' };
+    const mapping = {}; (filas[0] || []).forEach((h, i) => { const k = MAPA[String(h).trim().toLowerCase()]; if (k) mapping[i] = k; });
+    let status = 200, cuerpo = null;
+    await _lmImportHandler({ workspaceOwnerId: uid, file: { buffer: Buffer.from(csv, 'utf8'), originalname: 'radar.csv' }, body: { target: 'contacts', outbound_client_id: String(sq.outbound_client_id || ''), mapping: JSON.stringify(mapping), hasHeader: '1', updateExisting: '1' } },
+      { status(c) { status = c; return this; }, json(j) { cuerpo = j; return this; } });
+    if (status === 202) {   // tardó más de 20 s: se espera a que termine
+      for (let i = 0; i < 90; i++) {
+        await new Promise(r => setTimeout(r, 5000));
+        const j = _impJobs.get(uid);
+        if (j && j.state === 'done') { cuerpo = j.summary; status = 200; break; }
+        if (j && j.state === 'error') { status = 500; cuerpo = { error: j.error }; break; }
+      }
+    }
+    if (status !== 200 || !cuerpo) return res.status(500).json({ error: (cuerpo && cuerpo.error) || 'La importación no terminó.' });
+    const ids = [...new Set(cuerpo.contactIds || [])];
+    const { rows: ya } = ids.length ? await pool.query(`SELECT contact_id FROM lm_contact_sequences WHERE sequence_id=$1 AND contact_id = ANY($2::int[])`, [seqId, ids]) : { rows: [] };
+    const yaSet = new Set(ya.map(r => r.contact_id));
+    const { rows: bloq } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(disposition,'') <> ''`, [ids]) : { rows: [] };
+    const bloqSet = new Set(bloq.map(r => r.id));
+    const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id));
+    if (nuevos.length) await _lmAddMembershipCall(uid, 'sequence', nuevos, seqId);
+    let activada = false;
+    if (b.lanzar && (nuevos.length || yaSet.size)) {
+      const bl = await _campBloqueaActivar(uid, seqId);
+      if (bl) return res.status(400).json({ error: bl, importados: ids.length, nuevos: nuevos.length });
+      if (sq.estado !== 'activa' || sq.send_mode !== 'auto') {
+        await pool.query(`UPDATE sequences SET estado='activa', send_mode='auto', pausada_por_campana=FALSE WHERE id=$1`, [seqId]);
+        activada = true;
+      }
+    }
+    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
+  } catch (e) { console.error('[radar-cargar]', e.message); res.status(500).json({ error: 'No se pudo cargar: ' + e.message }); }
 });
 
 // ═══════════════════════════════════════════════════════════════════
