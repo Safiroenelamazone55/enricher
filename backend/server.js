@@ -9775,6 +9775,8 @@ app.post('/api/radar/cargar', async (req, res) => {
     const { rows: bloq } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(disposition,'') <> ''`, [ids]) : { rows: [] };
     const bloqSet = new Set(bloq.map(r => r.id));
     const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id));
+    // Todo lo del día entra el día 1 (sin goteo); el ritmo real lo marcan los límites de cada buzón.
+    await pool.query(`UPDATE sequences SET drip_per_day=0 WHERE id=$1 AND COALESCE(drip_per_day,0)<>0`, [seqId]);
     if (nuevos.length) await _lmAddMembershipCall(uid, 'sequence', nuevos, seqId);
     let activada = false;
     if (b.lanzar && (nuevos.length || yaSet.size)) {
