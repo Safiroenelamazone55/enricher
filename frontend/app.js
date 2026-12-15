@@ -45377,7 +45377,7 @@ ${rhead}${foot}
         <div class="cpm-badges"><span class="client-badge" style="${eStyle}">${esc(STAGE_LABELS[c.estado] || c.estado || 'nuevo')}</span>${_dispoBadge(c.disposition)}${c.no_linkedin ? '<span class="client-badge" style="background:#FEF3C7;color:#B45309" title="Perfil falso/inactivo: sigue solo por email">Sin LinkedIn</span>' : ''}${c.data_issue ? `<span class="client-badge" style="background:#FEF3C7;color:#B45309" title="Pausado por falta o error de dato">⚠ ${_DATA_ISSUE_LBL[c.data_issue] || 'Por corregir'}</span>` : ''}${_emailBadge(c)}${c.codigo ? `<span class="lm-code" title="Identificador único del contacto">${esc(c.codigo)}</span>` : ''}</div>
         <div class="cpm-act">
           <button type="button" class="cpm-primary" onclick="LeadManagerModule.bulkAddOpen('sequence',[${id}])">${_llI('<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>', 15)} Añadir a la campaña</button>
-          ${ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', 'Registrar respuesta', `LeadManagerModule.cpOpenRegisterReply(${id})`)}
+          ${ic('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>', 'Registrar respuesta', `LeadManagerModule.cpOpenRegisterReply(${id})`)}
           ${ic('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>', 'Registrar llamada', `LeadManagerModule.cpActOpen('llamada')`)}
           ${ic('<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>', 'Crear tarea', `LeadManagerModule.cpActOpen('tarea')`)}
           ${ic('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', 'Registrar nota', `LeadManagerModule.cpActOpen('nota')`)}
@@ -45525,19 +45525,19 @@ ${rhead}${foot}
     const chip = (k, l, n) => `<button type="button" class="cp-hist__chip${_cpHistF === k ? ' on' : ''}" onclick="LeadManagerModule.cpHistFilter('${k}')">${l}${n != null ? ` <b>${n}</b>` : ''}</button>`;
     const list = _cpHistF === 'todo' ? all : all.filter(e => grp(e) === _cpHistF || e.kind === 'created' && false);
     const fd = d => { const x = new Date(d); return x.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + x.toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }); };
-    const ICO = { email: ['@', '#2563EB'], linkedin: ['in', '#0A66C2'], whatsapp: ['W', '#15803D'], call: ['☎', '#D97706'], llamada: ['☎', '#D97706'], task: ['•', '#8B9690'] };
+    const ICO = { email: [NI('mail', 15), 'b'], linkedin: [NI('linkedin', 15), 'b'], whatsapp: [NI('whatsapp', 15), 'b'], call: [NI('phone', 15), 'b'], llamada: [NI('phone', 15), 'b'], task: [NI('checksq', 15), 'n'] };   // un solo azul para canales y plomo para lo demás
     const ACCION = { inicial: 'Email inicial', seguimiento: 'Email de seguimiento', valor: 'Email con caso de éxito', cierre: 'Email de cierre' };
     const ESTADO = { sent: ['Enviado', 'ok'], replied: ['Enviado · respondió', 'ok'], bounced: ['Rebotó', 'bad'], failed: ['No salió', 'bad'], approved: ['Aprobado · en cola', 'wait'], awaiting: ['Por aprobar', 'wait'], scheduled: ['Programado', 'wait'] };
     const body = list.map(e => {
       const key = e.kind + e.id;
-      if (e.kind === 'created') return `<div class="cp-hist__ev"><span class="cp-hist__ic" style="background:#14211B">+</span><div class="cp-hist__b"><div class="cp-hist__t"><b>Contacto creado</b>${e.fuente ? ` <span class="cp-hist__tag">${esc(e.fuente)}</span>` : ''}</div><div class="cp-hist__d">${esc(fd(e.fecha))}</div></div></div>`;
+      if (e.kind === 'created') return `<div class="cp-hist__ev"><span class="cp-hist__ic cp-hist__ic--n">+</span><div class="cp-hist__b"><div class="cp-hist__t"><b>Contacto creado</b>${e.fuente ? ` <span class="cp-hist__tag">${esc(e.fuente)}</span>` : ''}</div><div class="cp-hist__d">${esc(fd(e.fecha))}</div></div></div>`;
       if (e.kind === 'sent') {
         const ic = ICO[e.canal] || ICO.email, st = _msgSeqOff(e) ? [_msgSeqOff(e), 'off'] : (ESTADO[e.estado] || ['', '']);
         const cn = (_TOUCH[e.canal || 'email'] || ['Email'])[0];
         const an = _accionLabel(e.canal || 'email', e.accion) || e.titulo || '';
         const nombre = an ? `${cn} · ${an}` : cn;
         const open = _cpHistOpen.has(key);
-        return `<div class="cp-hist__ev${e.futuro ? ' is-future' : ''}"><span class="cp-hist__ic" style="background:${ic[1]}">${ic[0]}</span><div class="cp-hist__b">
+        return `<div class="cp-hist__ev${e.futuro ? ' is-future' : ''}"><span class="cp-hist__ic${ic[1] === 'n' ? ' cp-hist__ic--n' : ''}">${ic[0]}</span><div class="cp-hist__b">
           <div class="cp-hist__t"><b>${e.paso ? `Paso ${e.paso} · ` : ''}${esc(nombre)}</b>${st[0] ? ` <span class="cp-hist__st cp-hist__st--${st[1]}">${st[0]}</span>` : ''}${e.opens ? ` <span class="cp-hist__tag" title="Veces que abrió el correo">Abrió ×${e.opens}</span>` : ''}${e.clicks ? ` <span class="cp-hist__tag" title="Clics en enlaces">Clic ×${e.clicks}</span>` : ''}</div>
           ${(e.asunto || e.cuerpo) ? `<div class="cp-hist__copy${open ? '' : ' is-clamp'}">${e.asunto ? `<div class="cp-hist__subj">${esc(e.asunto)}</div>` : ''}<div class="cp-hist__txt">${esc(e.cuerpo)}</div></div>${String(e.cuerpo || '').length > 260 ? `<button type="button" class="cp-hist__more" onclick="LeadManagerModule.cpHistToggle('${key}')">${open ? 'Mostrar menos' : 'Ver mensaje completo'}</button>` : ''}` : ''}
           <div class="cp-hist__m">${e.paso ? '' : ''}${e.seq ? `<span class="cp-hist__tag cp-hist__tag--seq">${esc(e.seq)}</span>` : ''}${e.cliente ? `<span class="cp-hist__tag">${esc(e.cliente)}</span>` : ''}${e.variante ? `<span class="cp-hist__tag" title="Variante del mensaje">Variante ${esc(e.variante)}</span>` : ''}</div>
@@ -45547,10 +45547,10 @@ ${rhead}${foot}
       if (e.kind === 'inbox') {
         const mine = e.tipo === 'equipo', bounce = e.tipo === 'bounce', ooo = e.tipo === 'ooo';
         const lbl = bounce ? 'Rebote del correo' : ooo ? 'Respuesta automática (ausencia)' : mine ? 'Tú respondiste' : 'Respondió por email';
-        const col = bounce ? '#B42318' : ooo ? '#8B9690' : mine ? '#2563EB' : '#15803D';
+        const col = bounce ? 'bad' : (ooo || mine) ? 'n' : 'b';
         const open = _cpHistOpen.has(key);
         const short = String(e.cuerpo || '').replace(/\s+/g, ' ').slice(0, 160);
-        return `<div class="cp-hist__ev${!mine && !bounce && !ooo ? ' is-reply' : ''}"><span class="cp-hist__ic" style="background:${col}">${mine ? '↗' : bounce ? '!' : '↩'}</span><div class="cp-hist__b">
+        return `<div class="cp-hist__ev${!mine && !bounce && !ooo ? ' is-reply' : ''}"><span class="cp-hist__ic${col === 'n' ? ' cp-hist__ic--n' : col === 'bad' ? ' cp-hist__ic--bad' : ''}">${NI(mine ? 'send' : bounce ? 'alert' : 'responder', 15) || (mine ? '↗' : bounce ? '!' : '↩')}</span><div class="cp-hist__b">
           <div class="cp-hist__t"><b>${lbl}</b></div>
           ${e.asunto ? `<div class="cp-hist__m"><span class="cp-hist__tag">${esc(e.asunto)}</span></div>` : ''}
           <div class="cp-hist__d">${esc(fd(e.fecha))}</div>
@@ -45569,7 +45569,7 @@ ${rhead}${foot}
       let copyTxt = '';
       if (isStep && e.texto) copyTxt = e.texto;   // lo que se envió EXACTAMENTE
       else if (isStep && e.copy) { const ct = (_contacts || []).find(x => x.id === _cpHistFor) || {}; try { copyTxt = _seqRenderTpl(e.copy.cuerpo || '', ct); } catch (_) { copyTxt = e.copy.cuerpo || ''; } }
-      return `<div class="cp-hist__ev"><span class="cp-hist__ic" style="background:${ic ? ic[1] : m[1]}">${ic ? ic[0] : isState ? '✓' : e.tipo === 'nota' ? '✎' : '•'}</span><div class="cp-hist__b">
+      return `<div class="cp-hist__ev"><span class="cp-hist__ic${ic && ic[1] === 'b' ? '' : ' cp-hist__ic--n'}">${ic ? ic[0] : isState ? '✓' : e.tipo === 'nota' ? '✎' : '•'}</span><div class="cp-hist__b">
         <div class="cp-hist__t"><b>${esc(titulo)}</b>${isStep ? ` <span class="cp-hist__st cp-hist__st--ok">Hecho</span>` : ''}</div>
         ${isStep && (copyTxt || (e.copy && e.copy.asunto)) ? `<div class="cp-hist__copy${open ? '' : ' is-clamp'}">${e.copy && e.copy.asunto ? `<div class="cp-hist__subj">${esc(e.copy.asunto)}</div>` : ''}<div class="cp-hist__txt">${esc(copyTxt)}</div></div>${copyTxt.length > 260 ? `<button type="button" class="cp-hist__more" onclick="LeadManagerModule.cpHistToggle('${key}')">${open ? 'Mostrar menos' : 'Ver mensaje completo'}</button>` : ''}` : (isStep ? '<div class="cp-hist__d">El texto de este mensaje no quedó guardado.</div>' : '')}
         ${isStep ? `<div class="cp-hist__m"><span class="cp-hist__tag">Paso ${e.paso}</span>${e.variante ? `<span class="cp-hist__tag" title="Variante del mensaje">Variante ${esc(e.variante)}</span>` : ''}${e.cliente ? `<span class="cp-hist__tag">${esc(e.cliente)}</span>` : ''}${e.seq ? `<span class="cp-hist__tag cp-hist__tag--seq">${esc(e.seq)}</span>` : ''}</div>` : (e.cliente ? `<div class="cp-hist__m"><span class="cp-hist__tag">${esc(e.cliente)}</span></div>` : '')}

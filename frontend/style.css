@@ -20929,7 +20929,8 @@ main.app-main:has(#pane-lead-manager.active) { padding-bottom: 0 !important; }
 .cp-hist__tl { position: relative; padding-left: 4px; }
 .cp-hist__tl::before { content: ""; position: absolute; left: 17px; top: 8px; bottom: 8px; width: 2px; background: #ECEFEC; }
 .cp-hist__ev { position: relative; display: flex; gap: 12px; padding: 8px 0 12px; }
-.cp-hist__ic { position: relative; z-index: 1; flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size:12px; font-weight:500; box-shadow: 0 0 0 3px #fff;line-height:16px}
+.cp-hist__ic { position: relative; z-index: 1; flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #E8EFFD; color: #2F6BFF; font-size:12px; font-weight:500; box-shadow: 0 0 0 3px #fff;line-height:16px}
+.cp-hist__ic--n { background: #EEF0F3; color: #55657D; } .cp-hist__ic--bad { background: #FDECEA; color: #B42318; }
 .cp-hist__b { flex: 1; min-width: 0; }
 .cp-hist__t { font-size:14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;line-height:20px}
 .cp-hist__m { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
@@ -20937,7 +20938,7 @@ main.app-main:has(#pane-lead-manager.active) { padding-bottom: 0 !important; }
 .cp-hist__tag { display: inline-block; font-size:12px; font-weight:500; background: #F1F4F2; color: #46524B; border-radius: 5px; padding: 2px 7px;line-height:16px}
 .cp-hist__tag--seq { background: #E8EFFD; color: #1D4ED8; }
 .cp-hist__st { font-size:10px; font-weight:500; border-radius: 5px; padding: 2px 7px; text-transform: none; letter-spacing: normal;line-height:14px}
-.cp-hist__st--ok { background: #DCFCE7; color: #15803D; } .cp-hist__st--bad { background: #FDECEA; color: #B42318; } .cp-hist__st--wait { background: #FEF3C7; color: #B45309; }
+.cp-hist__st--ok { background: #E8EFFD; color: #1D4ED8; } .cp-hist__st--bad { background: #FDECEA; color: #B42318; } .cp-hist__st--wait { background: #EEF0F3; color: #55657D; }
 .cp-hist__more { border: 0; background: none; color: #0A66E8; font: inherit; font-size:12px; font-weight:500; cursor: pointer; padding: 4px 0 0; }
 .cp-hist__copy { margin-top: 6px; border: 1px solid #ECEFEC; background: #FAFBFA; border-radius: 8px; padding: 10px 12px; }
 .cp-hist__subj { font-weight:500; font-size:14px; margin-bottom: 6px;line-height:20px}
