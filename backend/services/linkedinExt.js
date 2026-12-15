@@ -297,15 +297,18 @@ async function ensure(pool) {
 async function historial(pool, a, now) {
   const { rows: [r] } = await pool.query(
     `SELECT
-       COUNT(*) FILTER (WHERE tipo='invite'  AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS inv_hoy,
-       COUNT(*) FILTER (WHERE tipo='message' AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS msg_hoy,
+       COUNT(*) FILTER (WHERE tipo='invite'  AND done_at > $2::timestamptz - INTERVAL '24 hours')::int
+         + (SELECT COUNT(*) FROM li_events ev WHERE ev.account_id=$1 AND ev.tipo='invitacion_enviada' AND ev.created_at > $2::timestamptz - INTERVAL '24 hours')::int AS inv_hoy,
+       COUNT(*) FILTER (WHERE tipo='message' AND done_at > $2::timestamptz - INTERVAL '24 hours')::int
+         + (SELECT COUNT(*) FROM li_events ev WHERE ev.account_id=$1 AND ev.tipo='mensaje_enviado' AND ev.created_at > $2::timestamptz - INTERVAL '24 hours')::int AS msg_hoy,
        COUNT(*) FILTER (WHERE tipo='visit'   AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS vis_hoy,
        COUNT(*) FILTER (WHERE tipo='inmail'  AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS inmail_hoy,
        COUNT(*) FILTER (WHERE tipo='react'   AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS react_hoy,
        COUNT(*) FILTER (WHERE tipo='follow'  AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS follow_hoy,
        COUNT(*) FILTER (WHERE tipo='comment' AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS comment_hoy,
        COUNT(*) FILTER (WHERE tipo NOT LIKE 'check\_%' AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS total_hoy,
-       COUNT(*) FILTER (WHERE tipo='invite' AND done_at > $2::timestamptz - INTERVAL '7 days')::int AS inv_semana,
+       COUNT(*) FILTER (WHERE tipo='invite' AND done_at > $2::timestamptz - INTERVAL '7 days')::int
+         + (SELECT COUNT(*) FROM li_events ev WHERE ev.account_id=$1 AND ev.tipo='invitacion_enviada' AND ev.created_at > $2::timestamptz - INTERVAL '7 days')::int AS inv_semana,
        COUNT(*) FILTER (WHERE tipo='invite' AND nota <> '' AND done_at > $2::timestamptz - INTERVAL '30 days')::int AS notas_mes,
        COUNT(*) FILTER (WHERE tipo LIKE 'check\_%' AND done_at > $2::timestamptz - INTERVAL '24 hours')::int AS chequeos_hoy,
        MAX(COALESCE(done_at, taken_at)) AS ultima
@@ -334,7 +337,7 @@ function parseNotificacion(txt) {
   return { nombre: m[1].trim(), tipo, detalle };
 }
 
-function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
+function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanzarPaso }) {
   const aplicar = async (uid, cid, body) => { try { return applyDisposition ? await applyDisposition(uid, cid, body) : null; } catch (e) { console.error('[li] disposición', e.message); return null; } };
   const sendEngine = () => require('./sendEngine');
   const pausarInscripcion = async (a, motivo, nota) => {
@@ -1493,6 +1496,54 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       res.json({ ok: true, ...(await sales.procesarHilos(a, b.hilos, { pedirFichas: !aviso })) });
     } catch (e) { console.error('[li] sales', e.message); res.status(500).json({ error: 'Error' }); }
     finally { if (!abierto) salesOcupada.delete(a.id); }
+  });
+
+  // FLOW vio que la persona envió una invitación o un mensaje a mano en LinkedIn: Nova anota desde QUÉ perfil, cuenta contra el tope semanal de ese perfil
+  // y, si el contacto tenía esa tarea pendiente en una secuencia, la da por hecha (igual que «Tarea hecha»).
+  app.post('/api/li/ext/enviado', liAuth, async (req, res) => {
+    const a = req.liAcc, b = req.body || {};
+    try {
+      if (!a.li_slug || String(b.li_slug || '').toLowerCase() !== a.li_slug) return res.json({ ok: false, motivo: 'cuenta_distinta' });
+      const tipo = b.tipo === 'invite' ? 'invite' : b.tipo === 'message' ? 'message' : null;
+      if (!tipo) return res.status(400).json({ error: 'Tipo no válido' });
+      const slug = slugDe(b.url) || '';
+      const nombre = String(b.nombre || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const clientes = await clientesDe(a);
+      let k = null;
+      if (clientes.length && slug) {
+        const { rows } = await pool.query(`SELECT k.id, k.disposition, k.li_aceptado_at, k.outbound_client_id FROM lm_contacts k WHERE k.user_id=$1 AND k.outbound_client_id = ANY($2::int[])
+            AND lower(split_part(split_part(regexp_replace(k.linkedin,'[?#].*$',''),'/in/',2),'/',1)) = $3 LIMIT 2`, [a.user_id, clientes, slug]);
+        if (rows.length === 1) k = rows[0];
+      }
+      if (!k && clientes.length && nombre) {
+        const { rows } = await pool.query(`SELECT k.id, k.disposition, k.li_aceptado_at, k.outbound_client_id FROM lm_contacts k WHERE k.user_id=$1 AND k.outbound_client_id = ANY($2::int[]) AND lower(trim(concat_ws(' ', k.nombre, k.apellido))) = lower($3) LIMIT 2`, [a.user_id, clientes, nombre]);
+        if (rows.length === 1) k = rows[0];
+      }
+      await pool.query(`INSERT INTO li_events (user_id, account_id, tipo, slug, detalle) VALUES ($1,$2,$3,$4,$5)`,
+        [a.user_id, a.id, tipo === 'invite' ? 'invitacion_enviada' : 'mensaje_enviado', slug || '', (nombre + (b.con_nota ? ' · con nota' : '') + (k ? ' · contacto ' + k.id : ' · sin contacto en Nova')).slice(0, 300)]);
+      if (!k) return res.json({ ok: true, contacto: false });
+      await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$2 WHERE id=$1`, [k.id, a.id]);
+      let hecho = null;
+      if (avanzarPaso) {
+        const se = sendEngine();
+        const { rows: insc } = await pool.query(`SELECT cs.sequence_id, cs.paso, cs.estado FROM lm_contact_sequences cs JOIN sequences s ON s.id=cs.sequence_id WHERE cs.user_id=$1 AND cs.contact_id=$2 AND cs.estado='activo' AND s.estado='activa' ORDER BY cs.created_at DESC NULLS LAST`, [a.user_id, k.id]);
+        for (const e of insc) {
+          const { rows: steps } = await pool.query(`SELECT id, dia, canal, accion, titulo, espera_dias, cond, cond_step_id, conds, cond_dias FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [e.sequence_id]);
+          const eff = await se.nextEffIdx(pool, steps, { contact_id: k.id, disposition: k.disposition, li_aceptado_at: k.li_aceptado_at }, (e.paso || 1) - 1, 'look');
+          const st = eff >= 0 ? steps[eff] : null;
+          const coincide = st && st.canal === 'linkedin' && (tipo === 'invite' ? ['invite', 'invite_nota'].includes(st.accion) : st.accion === 'mensaje');
+          if (!coincide) continue;
+          await pool.query(`INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,'linkedin_msg','linkedin',$4,NOW(),'hecha')`,
+            [a.user_id, k.id, k.outbound_client_id || null, `Paso ${e.paso}${st.titulo ? ': ' + st.titulo : ''} · enviado desde LinkedIn (${(a.nombre || '').split(' · ').pop()})`]);
+          // siguiente paso que le aplica a la persona (saltando ramas): mismo cálculo que al marcar «Tarea hecha»
+          const sig = await se.nextEffIdx(pool, steps, { contact_id: k.id, disposition: k.disposition, li_aceptado_at: k.li_aceptado_at }, eff + 1, 'look');
+          await avanzarPaso(a.user_id, e.sequence_id, k.id, sig < 0 ? { estado: 'terminado' } : { paso: sig + 1 });
+          hecho = { secuencia: e.sequence_id, paso: e.paso };
+          break;
+        }
+      }
+      res.json({ ok: true, contacto: true, tarea_hecha: hecho });
+    } catch (e) { console.error('[li] enviado', e.message); res.status(500).json({ error: 'Error' }); }
   });
 
   app.post('/api/li/ext/event', liAuth, async (req, res) => {

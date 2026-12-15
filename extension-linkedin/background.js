@@ -173,6 +173,7 @@ chrome.runtime.onMessage.addListener((m, _s, send) => {
   if (m.cmd === 'nova_forgot') { novaFetch('/auth/forgot', { method: 'POST', body: JSON.stringify({ email: String((m.datos || {}).email || '').trim() }) }).then(r => send(r.status === 200 ? { ok: true } : { error: (r.data && r.data.error) || 'No se pudo enviar el enlace' })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_logout') { novaFetch('/auth/logout').then(() => send({ ok: true })).catch(e => send({ error: String(e && e.message || e) })); return true; }
   if (m.cmd === 'nova_login') { novaLogin(m.datos || {}).then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }
+  if (m.cmd === 'enviado') { (async () => { const { token, paused, identidad } = await get(); if (!token || paused || !identidad || !identidad.slug) return; await api('/ext/enviado', { li_slug: identidad.slug, ...(m.datos || {}) }); })().catch(() => {}).finally(() => send({ ok: true })); return true; }
   if (m.cmd === 'perfil_abierto') { (async () => { if (_s.tab) await perfilAbierto(_s.tab.id, m.datos || {}); })().finally(() => send({ ok: true })); return true; }
   if (m.cmd === 'pausa_cuenta') { pausaCuenta().then(send).catch(() => send(null)); return true; }
   if (m.cmd === 'par_estado') { parEstado().then(send).catch(e => send({ error: String(e && e.message || e) })); return true; }

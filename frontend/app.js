@@ -33557,7 +33557,8 @@ ${rhead}${foot}
   const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa', 'perfil'];
   // Perfiles de LinkedIn de la cuenta: se bajan una vez para la columna y el filtro «Perfil de LinkedIn» de Tareas
   const _tkLi = { lista: [], cargado: false };
-  const _tkLiEtiqueta = a => { const n = String(a.nombre || ''); const i = n.lastIndexOf(' · '); return (i >= 0 ? n.slice(i + 3) : n) || a.li_slug || ('Perfil ' + a.id); };
+  // «perfil · 74/100 esta semana»: invitaciones de la semana (las de FLOW y las que FLOW vio enviar a mano) frente al tope semanal del perfil
+  const _tkLiEtiqueta = a => { const n = String(a.nombre || ''); const i = n.lastIndexOf(' · '); const base = (i >= 0 ? n.slice(i + 3) : n) || a.li_slug || ('Perfil ' + a.id); const u = a.hoy && a.hoy.inv_semana, t = a.efectivos && a.efectivos.inv_semana; return (u != null && t) ? `${base} · ${u}/${t} esta semana` : base; };
   function _tkLiCargar() {
     if (_tkLi.cargado) return; _tkLi.cargado = true;
     apiFetch(`${API}/li/accounts`).then(r => r.ok ? r.json() : null).then(j => { const l = j && (j.accounts || j); if (Array.isArray(l)) { _tkLi.lista = l; if (_section === 'tasks' || document.getElementById('tk-body')) { try { _renderBody(); } catch (_) {} } } }).catch(() => {});

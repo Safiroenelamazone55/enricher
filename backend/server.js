@@ -358,7 +358,13 @@ const _liApplyDisposition = (uid, cid, body) => new Promise((resolve, reject) =>
   const res = { status() { return { json: resolve }; }, json: resolve };
   Promise.resolve(_lmDispositionHandler(fake, res)).catch(reject);
 });
-require('./services/linkedinExt').mount(app, { pool, requireAuth, applyDisposition: _liApplyDisposition, addMembership: (...a) => _lmAddMembershipCall(...a) });
+// Avanza la inscripción como si se marcara «Tarea hecha»: reutiliza todo el endpoint (fecha del siguiente paso, cola de LinkedIn, etapa, rotación).
+const _liAvanzarPaso = (uid, seqId, cid, body) => new Promise((resolve, reject) => {
+  const fake = { workspaceOwnerId: uid, user: { id: uid }, params: { id: seqId, cid }, body };
+  const res = { status() { return { json: resolve }; }, json: resolve };
+  Promise.resolve(_lmSeqContactPatchHandler(fake, res)).catch(reject);
+});
+require('./services/linkedinExt').mount(app, { pool, requireAuth, applyDisposition: _liApplyDisposition, avanzarPaso: _liAvanzarPaso, addMembership: (...a) => _lmAddMembershipCall(...a) });
 require('./services/extScraperLicense').mount(app, { pool });   // licencias del LinkedIn Sales Scraper (producto aparte, de pago — endpoints públicos a propósito)
 require('./services/solucionesRoutes').mount(app, { pool, requireAuth });   // módulo «Soluciones»: panel DENTRO de Nova para ver/generar/revocar esas mismas licencias (requiere sesión)
 const CF = require('./services/canteraFiltros');
@@ -7038,7 +7044,8 @@ app.get('/api/lm/sequences/:id/contacts', requireAuth, async (req, res) => {
     res.json(rows);
   } catch (err) { console.error('[lm-seq-ct] GET', err.message); res.status(500).json({ error: 'Error al cargar contactos' }); }
 });
-app.patch('/api/lm/sequences/:id/contacts/:cid', requireAuth, async (req, res) => {
+// Avanzar / terminar la inscripción de un contacto en una secuencia (lo usa «Tarea hecha» y, desde FLOW, el envío detectado en LinkedIn)
+const _lmSeqContactPatchHandler = async (req, res) => {
   const b = req.body || {};
   const sets = []; const vals = [];
   if (b.estado != null) { vals.push(String(b.estado).slice(0, 20)); sets.push(`estado=$${vals.length}`); }
@@ -7109,7 +7116,8 @@ app.patch('/api/lm/sequences/:id/contacts/:cid', requireAuth, async (req, res) =
     } catch (e) { console.warn('[lm-seq-ct] rotacion_empresa warn:', e.message); }
     res.json({ ...rows[0], stage });
   } catch (err) { console.error('[lm-seq-ct] PATCH', err.message); res.status(500).json({ error: 'Error al actualizar' }); }
-});
+};
+app.patch('/api/lm/sequences/:id/contacts/:cid', requireAuth, _lmSeqContactPatchHandler);
 // Quitar VARIOS contactos de una secuencia de una vez — pedido explícito 2026-09-04:
 // tras enrolar en bloque (ej. un import de 60), poder deshacer en bloque también,
 // sin tener que entrar a la secuencia y sacarlos uno por uno.

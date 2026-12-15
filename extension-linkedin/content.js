@@ -770,6 +770,56 @@
     }, 700);
   }
 
+  // ── Envíos hechos a mano: cuando la persona pulsa «Enviar» en una invitación o en un mensaje, se avisa a Nova desde QUÉ perfil (el de este Chrome) y a quién.
+  // Solo observa: no envía ni pulsa nada. Nova anota el perfil, cuenta contra el tope semanal de ese perfil y cierra la tarea del paso si la había.
+  if (location.hostname === 'www.linkedin.com' && window === window.top) {
+    (async () => { try { if (!CFG) CFG = await cargarConfig(); } catch (_) {} })();   // los textos de los botones de LinkedIn vienen de la configuración
+    const SIN_NOTA = ['send without a note', 'enviar sin nota', 'sin nota', 'ohne notiz senden', 'enviar sem nota'];
+    const ENVIAR = ['send', 'enviar', 'senden', 'send invitation', 'enviar invitación', 'enviar convite'];
+    let ultConectar = null;                       // «Invitar a X a conectar»: sirve cuando la invitación sale desde una lista y no desde el perfil
+    const yaAvisado = new Map();
+    const slugDe2 = h => { const m = /\/in\/([^/?#]+)/.exec(String(h || '')); return m ? decodeURIComponent(m[1]).toLowerCase() : ''; };
+    const aviso = (datos) => {
+      const clave = datos.tipo + '|' + (datos.url || datos.nombre);
+      const t = Date.now(); if (yaAvisado.get(clave) && t - yaAvisado.get(clave) < 8000) return; yaAvisado.set(clave, t);
+      try { chrome.runtime.sendMessage({ cmd: 'enviado', datos }, () => void chrome.runtime.lastError); } catch (_) {}
+    };
+    const conPalabras = (b, palabras) => { const t = norm(b.innerText), al = norm(b.getAttribute('aria-label')); return palabras.some(w => t === w || al === w); };
+    document.addEventListener('click', ev => {
+      if (!vivo() || window.__novaEjecutando) return;
+      const b = ev.target && ev.target.closest ? ev.target.closest('button, a[role="button"]') : null; if (!b) return;
+      const al = norm(b.getAttribute('aria-label'));
+      const mc = /^(?:invite|invitar a) (.+?) (?:to connect|a conectar)$/.exec(al);
+      if (mc) { ultConectar = { nombre: mc[1], t: Date.now() }; return; }
+      const dlg = b.closest('[role="dialog"], .artdeco-modal');
+      if (dlg && (conPalabras(b, T('send')) || conPalabras(b, T('sendNoNote')) || conPalabras(b, ENVIAR) || conPalabras(b, SIN_NOTA))) {
+        const conNota = !(conPalabras(b, T('sendNoNote')) || conPalabras(b, SIN_NOTA)) && !!dlg.querySelector('textarea');
+        const slug = (/^\/in\/[^/]+/.test(location.pathname) ? location.pathname.split('/')[2] : '').toLowerCase();
+        let nombre = ''; try { const p = leerPerfil(); nombre = (p && p.nombre) || ''; } catch (_) {}
+        if (!slug && ultConectar && Date.now() - ultConectar.t < 180000) nombre = ultConectar.nombre;
+        setTimeout(() => { if (!document.contains(dlg) || !dlg.offsetParent) aviso({ tipo: 'invite', url: slug ? location.origin + '/in/' + slug + '/' : '', nombre, con_nota: conNota }); }, 2500);
+        return;
+      }
+      const form = b.closest('form.msg-form, .msg-form');
+      if (form && (b.classList.contains('msg-form__send-button') || conPalabras(b, ['send', 'enviar', 'senden', 'enviar mensagem']))) reportarMensaje(form);
+    }, true);
+    document.addEventListener('keydown', ev => {
+      if (!vivo() || window.__novaEjecutando || ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
+      const box = ev.target && ev.target.closest ? ev.target.closest('.msg-form__contenteditable, [contenteditable="true"]') : null; if (!box) return;
+      const form = box.closest('form.msg-form, .msg-form'); if (form) reportarMensaje(form);
+    }, true);
+    function reportarMensaje(form) {
+      const caja = form.querySelector('.msg-form__contenteditable, [contenteditable="true"]');
+      const hay = caja && String(caja.innerText || '').trim().length > 0; if (!hay) return;   // sin texto no hay envío
+      const cont = form.closest('.msg-overlay-conversation-bubble, .msg-convo-wrapper, .msg-thread') || document.querySelector('.msg-thread, .msg-convo-wrapper') || document;
+      const enlace = [...cont.querySelectorAll('a[href*="/in/"]')].find(a => slugDe2(a.href)) || null;
+      const url = enlace ? location.origin + '/in/' + slugDe2(enlace.href) + '/' : (/^\/in\/[^/]+/.test(location.pathname) ? location.origin + '/in/' + location.pathname.split('/')[2] + '/' : '');
+      let nombre = ''; const t = cont.querySelector('.msg-overlay-bubble-header__title, .msg-entity-lockup__entity-title, h2.msg-overlay-bubble-header__title, .msg-thread__link-to-profile');
+      if (t) nombre = String(t.innerText || '').replace(/\s+/g, ' ').trim(); else if (enlace) nombre = String(enlace.innerText || '').replace(/\s+/g, ' ').trim();
+      setTimeout(() => { if (!String(caja.innerText || '').trim()) aviso({ tipo: 'message', url, nombre }); }, 1800);   // la caja queda vacía cuando LinkedIn lo envió
+    }
+  }
+
   chrome.runtime.onMessage.addListener((m, _s, send) => {
     if (m && m.cmd === 'sales_leer') { salesLeer(m.desde).then(send).catch(e => send({ hilos: null, motivo: String((e && e.message) || e) })); return true; }
     if (m && m.cmd === 'sales_fichas') { salesFichas(m.pedir, m.rapido).then(send).catch(() => send({ contactos: [] })); return true; }
