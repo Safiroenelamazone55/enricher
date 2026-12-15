@@ -275,6 +275,8 @@ async function ensure(pool) {
   await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS li_modo TEXT NOT NULL DEFAULT 'asistido'`).catch(() => {});
   if (!hadCol) await pool.query(`UPDATE sequences s SET li_modo='auto' WHERE s.linkedin_auto AND EXISTS (SELECT 1 FROM li_accounts a WHERE a.outbound_client_id = s.outbound_client_id AND a.modo='auto')`).catch(() => {});
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_li_accounts_token ON li_accounts (token_hash)`);
+  // Perfil de LinkedIn con el que se trabaja a cada contacto (el que mandó la invitación / el que lo tiene conectado): los pasos siguientes salen del MISMO perfil
+  await pool.query(`ALTER TABLE lm_contacts ADD COLUMN IF NOT EXISTS li_cuenta_id INTEGER`).catch(() => {});
   // Una misma cuenta de LinkedIn puede trabajar para varios clientes outbound: el principal sigue en li_accounts.outbound_client_id; los demás, aquí.
   await pool.query(`CREATE TABLE IF NOT EXISTS li_account_clients (account_id INTEGER NOT NULL REFERENCES li_accounts(id) ON DELETE CASCADE, outbound_client_id INTEGER NOT NULL REFERENCES outbound_clients(id) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (account_id, outbound_client_id))`);
   await pool.query(`CREATE INDEX IF NOT EXISTS li_account_clients_cli_idx ON li_account_clients (outbound_client_id)`);
@@ -482,7 +484,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         const historico = !!fecha && daysBetween(fecha, hoy) > 1;   // detectado tarde: se registra con su fecha real, sin re-enrutar la secuencia
         await eventoNuevo(a, 'aceptada', r.slug || 'c:' + r.id, 'conexión aceptada');
         out.aceptadas++;
-        await aplicar(a.user_id, r.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado automáticamente en tu lista de conexiones de LinkedIn' + (fecha ? ' (conectaron el ' + fecha + ')' : ''), fecha: fecha || undefined, historico });
+        await aplicar(a.user_id, r.id, { cuenta_id: a.id, disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado automáticamente en tu lista de conexiones de LinkedIn' + (fecha ? ' (conectaron el ' + fecha + ')' : ''), fecha: fecha || undefined, historico });
       }
       console.log(`[li] conexiones cuenta ${a.id}: ${mapa.size} leídas, ${lista.filter(x => x && x.nombre).length} con nombre, ${rows.length} por registrar, ${out.aceptadas} aceptadas`);
     } else if (tipo === 'check_inbox') {
@@ -525,7 +527,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         const slug = slugDe(k.linkedin) || '';
         if (!(await eventoNuevo(a, it.tipo, slug, it.nombre + ' · ' + it.tipo + (it.detalle ? ' · ' + it.detalle : '')))) continue;
         out.interacciones++;
-        if (it.tipo === 'aceptada') await aplicar(a.user_id, k.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado en las notificaciones de LinkedIn' });
+        if (it.tipo === 'aceptada') await aplicar(a.user_id, k.id, { cuenta_id: a.id, disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado en las notificaciones de LinkedIn' });
         else await pool.query(`INSERT INTO activities (user_id, contact_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,'interaccion','linkedin',$3,NOW(),'hecha')`, [a.user_id, k.id, it.tipo === 'visita_perfil' ? 'Visitó tu perfil de LinkedIn' : it.tipo === 'seguidor' ? 'Empezó a seguirte en LinkedIn' : (it.detalle || 'Interactuó contigo') + ' en LinkedIn']).catch(() => {});
       }
     }
@@ -603,9 +605,14 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         if (!slug) { await pausarInscripcion(e, 'linkedin_sin_url', 'Secuencia pausada: este contacto no tiene un enlace de LinkedIn válido.'); continue; }
         const { rows: cuentasC } = await pool.query(`SELECT a.*, (SELECT COUNT(*) FROM li_actions q WHERE q.account_id=a.id AND q.estado='queued')::int AS cola FROM li_accounts a WHERE a.user_id=$1 AND ${SQL_CTA('a', '$2')} AND a.estado IN ('activa','pausada')
            AND (NOT EXISTS (SELECT 1 FROM campaign_senders c1 WHERE c1.campaign_id=$3 AND c1.tipo='linkedin') OR EXISTS (SELECT 1 FROM campaign_senders c2 WHERE c2.campaign_id=$3 AND c2.tipo='linkedin' AND c2.ref_id=a.id AND c2.activo))
-         ORDER BY cola ASC LIMIT 1`, [e.user_id, e.outbound_client_id || 0, e.campaign_id || 0]);
+         ORDER BY (a.id = (SELECT li_cuenta_id FROM lm_contacts WHERE id=$4)) DESC NULLS LAST,
+                  EXISTS (SELECT 1 FROM li_actions d WHERE d.account_id=a.id AND d.contact_id=$4 AND d.estado='done') DESC, cola ASC LIMIT 1`, [e.user_id, e.outbound_client_id || 0, e.campaign_id || 0, e.contact_id]);
         if (!cuentasC.length) continue;   // sin cuenta ligada a este cliente: el paso sigue siendo manual
         const acc = cuentasC[0];
+        // Un mensaje solo puede salir del perfil que tiene conectado a la persona: si ese perfil no está disponible (restringido, desconectado), el paso espera en vez de salir de otro perfil
+        { const { rows: [asig] } = await pool.query(`SELECT li_cuenta_id AS id FROM lm_contacts WHERE id=$1`, [e.contact_id]);
+          if (asig && asig.id && asig.id !== acc.id && (tipo_de(e) === 'message' || tipo_de(e) === 'inmail')) continue;
+          if (asig && !asig.id) await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$2 WHERE id=$1 AND li_cuenta_id IS NULL`, [e.contact_id, acc.id]); }
         if (e.accion === 'inmail' && acc.inmail_bloqueado_hasta && new Date(acc.inmail_bloqueado_hasta) > new Date()) continue;   // sin créditos / suscripción vencida: InMail a mano mientras dure el bloqueo
         const { rows: ex } = await pool.query(`SELECT 1 FROM lm_exclusions WHERE user_id=$1 AND linkedin_slug=$2 AND (scope='global' OR (scope='cliente' AND outbound_client_id=$3)) LIMIT 1`, [e.user_id, slug, e.outbound_client_id || 0]).catch(() => ({ rows: [] }));
         if (ex.length) { await pausarInscripcion(e, 'disposition_no_contactar', 'Secuencia pausada: la persona está en tus exclusiones.'); continue; }
@@ -630,6 +637,36 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
       }
     } catch (e) { console.error('[li] puente', e.message); }
   }
+  // Con dos o más perfiles en un cliente, cada contacto se trabaja SIEMPRE desde el mismo perfil (invitación, mensajes siguientes, respuestas).
+  // Se reparte en proporción al tope diario de invitaciones de cada perfil (el nuevo, que sube poco a poco, recibe menos). Quien ya aceptó queda con el perfil más antiguo.
+  async function asignarPerfiles() {
+    try {
+      const { rows: clientes } = await pool.query(`SELECT DISTINCT cid AS id FROM (SELECT outbound_client_id AS cid FROM li_accounts WHERE estado='activa' AND outbound_client_id IS NOT NULL) t`);
+      for (const c of clientes) {
+        const { rows: cuentas } = await pool.query(`SELECT a.* FROM li_accounts a WHERE a.estado='activa' AND ${SQL_CTA('a', '$1')} ORDER BY a.created_at, a.id`, [c.id]);
+        if (cuentas.length < 2) continue;
+        const ids = cuentas.map(a => a.id), now = new Date();
+        const peso = new Map(cuentas.map(a => [a.id, Math.max(1, Number((efectivos(a, now) || {}).inv) || 1)]));
+        await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$2 WHERE outbound_client_id=$1 AND li_cuenta_id IS NULL AND li_aceptado_at IS NOT NULL`, [c.id, ids[0]]);
+        const { rows: nuevos } = await pool.query(
+          `SELECT DISTINCT k.id FROM lm_contacts k JOIN lm_contact_sequences cs ON cs.contact_id=k.id AND cs.estado IN ('activo','pausado')
+            WHERE k.outbound_client_id=$1 AND k.li_cuenta_id IS NULL AND k.linkedin <> '' AND COALESCE(k.disposition,'') NOT IN ('no_califica','no_contactar','no_interesado')
+              AND EXISTS (SELECT 1 FROM sequence_steps st WHERE st.sequence_id=cs.sequence_id AND st.canal='linkedin') ORDER BY k.id LIMIT 500`, [c.id]);
+        if (!nuevos.length) continue;
+        const { rows: act } = await pool.query(`SELECT li_cuenta_id AS id, COUNT(*)::int AS n FROM lm_contacts WHERE outbound_client_id=$1 AND li_cuenta_id = ANY($2::int[]) GROUP BY 1`, [c.id, ids]);
+        const cuenta = new Map(ids.map(id => [id, (act.find(x => x.id === id) || {}).n || 0]));
+        const por = new Map(ids.map(id => [id, []]));
+        for (const k of nuevos) {
+          let mejor = ids[0], mv = Infinity;
+          for (const id of ids) { const v = (cuenta.get(id) + 1) / peso.get(id); if (v < mv) { mv = v; mejor = id; } }
+          cuenta.set(mejor, cuenta.get(mejor) + 1); por.get(mejor).push(k.id);
+        }
+        for (const [id, lista] of por) if (lista.length) await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$2 WHERE id = ANY($1::int[]) AND li_cuenta_id IS NULL`, [lista, id]);
+      }
+    } catch (e) { console.error('[li] asignar perfiles', e.message); }
+  }
+  setInterval(asignarPerfiles, 5 * 60 * 1000).unref(); setTimeout(asignarPerfiles, 25 * 1000).unref();
+  const tipo_de = e => e.accion === 'mensaje' ? 'message' : e.accion === 'inmail' ? 'inmail' : '';
   setInterval(puenteTick, 60 * 1000).unref();
   ensure(pool).catch(e => console.error('[li] esquema', e.message));
   const num = (v, d, mn, mx) => { const n = Number(v); return Number.isFinite(n) ? Math.min(mx, Math.max(mn, Math.round(n))) : d; };
@@ -946,7 +983,7 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership }) {
         await pool.query(`UPDATE li_actions SET estado='skipped', done_at=NOW(), error=$2, detalle=$3 WHERE id=$1`, [id, String(b.error || 'omitida').slice(0, 60), det]);
         if (!String(ac.tipo).startsWith('check_') && ac.contact_id && ac.sequence_id) {
           if (b.error === 'ya_conectado' && ac.tipo === 'invite') {
-            await aplicar(ac.user_id, ac.contact_id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Ya estaba conectado en LinkedIn', sequence_id: ac.sequence_id });
+            await aplicar(ac.user_id, ac.contact_id, { cuenta_id: ac.account_id, disposition: 'aceptado', canal: 'linkedin', nota: 'Ya estaba conectado en LinkedIn', sequence_id: ac.sequence_id });
             if (ac.step_id) await avanzar({ ...ac, tipo: 'visit' });
           } else if (b.error === 'ya_pendiente' && ac.tipo === 'invite') {
             if (ac.step_id) await avanzar(ac);

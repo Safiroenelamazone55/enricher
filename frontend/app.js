@@ -33553,8 +33553,17 @@ ${rhead}${foot}
   // ═══════════ Tareas (réplica de Lemlist): vistas definidas por filtros, chips editables, filtro avanzado ═══════════
   const _tk = { view: 'mis', q: '', tree: null, filtOpen: true, classic: false, cols: null, cur: 'mis', seq: 0 };
   const _TK_VIEWS = [['mis', 'Mis tareas', 'M13 2 3 14h9l-1 8 10-12h-9l1-8z'], ['llamadas', 'Llamadas', 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'], ['revisar', 'Para revisar', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'], ['calientes', 'Prospectos calientes', 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z'], ['respuestas', 'Respuestas de prospectos', 'M9 14 4 9l5-5M20 20v-7a4 4 0 0 0-4-4H4'], ['todas', 'Todas las tareas', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
-  const _TK_COLS = [['titulo', 'Tipo de tarea y título', 1], ['due', 'Fecha de vencimiento'], ['campo', 'Campo asociado'], ['score', 'Puntuación del prospecto'], ['cargo', 'Título del puesto'], ['empresa', 'Empresa'], ['origen', 'Origen de la campaña'], ['prioridad', 'Prioridad']];
-  const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa'];
+  const _TK_COLS = [['titulo', 'Tipo de tarea y título', 1], ['due', 'Fecha de vencimiento'], ['campo', 'Campo asociado'], ['score', 'Puntuación del prospecto'], ['cargo', 'Título del puesto'], ['empresa', 'Empresa'], ['origen', 'Origen de la campaña'], ['perfil', 'Perfil de LinkedIn'], ['prioridad', 'Prioridad']];
+  const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa', 'perfil'];
+  // Perfiles de LinkedIn de la cuenta: se bajan una vez para la columna y el filtro «Perfil de LinkedIn» de Tareas
+  const _tkLi = { lista: [], cargado: false };
+  const _tkLiEtiqueta = a => { const n = String(a.nombre || ''); const i = n.lastIndexOf(' · '); return (i >= 0 ? n.slice(i + 3) : n) || a.li_slug || ('Perfil ' + a.id); };
+  function _tkLiCargar() {
+    if (_tkLi.cargado) return; _tkLi.cargado = true;
+    apiFetch(`${API}/li/accounts`).then(r => r.ok ? r.json() : null).then(j => { const l = j && (j.accounts || j); if (Array.isArray(l)) { _tkLi.lista = l; if (_section === 'tasks' || document.getElementById('tk-body')) { try { _renderBody(); } catch (_) {} } } }).catch(() => {});
+  }
+  // La primera vez que se estrena la columna se muestra sin tener que activarla
+  try { if (!localStorage.getItem('lm_tk_perfil_v1')) { localStorage.setItem('lm_tk_perfil_v1', '1'); const v = JSON.parse(localStorage.getItem('lm_tk_cols') || 'null'); if (Array.isArray(v) && !v.includes('perfil')) { v.push('perfil'); localStorage.setItem('lm_tk_cols', JSON.stringify(v)); } } } catch (_) {}
   function _tkCols() { if (_tk.cols) return _tk.cols; let v = null; try { v = JSON.parse(localStorage.getItem('lm_tk_cols') || 'null'); } catch (_) {} _tk.cols = new Set(Array.isArray(v) ? v : _TK_DEF); _tk.cols.add('titulo'); return _tk.cols; }
   function _tkViews() { try { return JSON.parse(localStorage.getItem('lm_tk_views') || '[]') || []; } catch (_) { return []; } }
   const _TK_TIPO = { call: 'Llamar', email: 'Email', linkedin: 'LinkedIn', sms: 'SMS', whatsapp: 'WhatsApp', task: 'Manual', revisar: 'Revisar', aprobar: 'Email por aprobar' };
@@ -33601,6 +33610,7 @@ ${rhead}${foot}
     { k: 'origen', l: 'Origen de la campaña', ic: _TK_IC.send, t: 'sel', get: r => r.campId, opts: () => (_campaigns || []).map(c => [String(c.id), [c.codigo, c.nombre].filter(Boolean).join(' · ')]), grupo: 'Mis campañas' },
     // Propios de Nova
     { k: 'cli', l: 'Cliente outbound', ic: _TK_IC.org, t: 'sel', get: r => String((r.c || {}).outbound_client_id || ''), opts: () => (_clients || []).map(c => [String(c.id), c.nombre]), nova: 1 },
+    { k: 'perfil', l: 'Perfil de LinkedIn', ic: _TK_IC.user, t: 'sel', get: r => String((r.c || {}).li_cuenta_id || ''), opts: () => { _tkLiCargar(); return _tkLi.lista.filter(a => a.estado !== 'pausada' || a.outbound_client_id).map(a => [String(a.id), _tkLiEtiqueta(a)]); }, nova: 1 },
     { k: 'secuencia', l: 'Secuencia', ic: _TK_IC.send, t: 'sel', get: r => String(r.seqId || ''), opts: () => (_sequences || []).map(x => [String(x.id), [x.codigo, x.nombre].filter(Boolean).join(' · ')]), nova: 1 },
     { k: 'accion', l: 'Paso / acción', ic: _TK_IC.check, t: 'sel', get: r => r.stepKey || '', nova: 1, opts: () => {
       const seen = new Map();
@@ -33740,6 +33750,7 @@ ${rhead}${foot}
       if (k === 'cargo') return c.cargo ? esc(c.cargo) : '<span class="ll-dim">—</span>';
       if (k === 'empresa') return esc(c.company_nombre || c.empresa_nombre || '') || '<span class="ll-dim">—</span>';
       if (k === 'origen') return r.origen ? esc(r.origen) : '<span class="ll-dim">—</span>';
+      if (k === 'perfil') { _tkLiCargar(); const a = _tkLi.lista.find(x => x.id === c.li_cuenta_id); return a ? `<span title="Perfil de LinkedIn con el que se trabaja a esta persona">${esc(_tkLiEtiqueta(a))}</span>` : '<span class="ll-dim">—</span>'; }
       if (k === 'prioridad') { const x = pr[r.prio]; return x ? `<span class="tk-sc"><i style="background:${x[1]}"></i>${x[0]}</span>` : '<span class="ll-dim">—</span>'; }
       return '<span class="ll-dim">—</span>';
     };

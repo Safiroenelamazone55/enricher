@@ -163,7 +163,7 @@ module.exports = function liSales({ pool, aplicar, eventoNuevo, contactosDeCuent
     const k = ks[0];
     if (/^1(st|\.º|\.er|º)$/i.test(String(p.grado || '')) && !k.li_aceptado_at && !k.disposition) {
       const { rows: [inv] } = await pool.query(`SELECT 1 FROM activities ac WHERE ac.contact_id=$1 AND ac.estado='hecha' AND ${evidInvite} LIMIT 1`, [k.id]);
-      if (inv) await aplicar(a.user_id, k.id, { disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado al abrir su perfil: ya es contacto de 1er grado' });
+      if (inv) await aplicar(a.user_id, k.id, { cuenta_id: a.id, disposition: 'aceptado', canal: 'linkedin', nota: 'Detectado al abrir su perfil: ya es contacto de 1er grado' });
     }
     const perfil = sales || perfilDeUrl(k.linkedin_sales_nav);
     if (!pedirFichas || !perfil || !(sinTel(k) || sinCorreo(k))) return { pedir: [] };

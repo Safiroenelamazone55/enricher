@@ -5871,6 +5871,8 @@ const _lmDispositionHandler = async (req, res) => {
       const accFecha = _fd && !isNaN(_fd) && _fd <= new Date() && _fd > new Date(Date.now() - 2 * 365 * 864e5) ? _fd.toISOString() : null;
       const historico = !!(req.body || {}).historico;
       await pool.query(`UPDATE lm_contacts SET li_aceptado_at=COALESCE($3::timestamptz, NOW()), updated_at=NOW() WHERE id=$1 AND user_id=$2`, [cid, uid, accFecha]);
+      // El perfil que ve la conexión es el que la tiene: los mensajes siguientes deben salir de ese perfil
+      { const cu = parseInt((req.body || {}).cuenta_id, 10); if (cu > 0) await pool.query(`UPDATE lm_contacts SET li_cuenta_id=$3 WHERE id=$1 AND user_id=$2`, [cid, uid, cu]).catch(() => {}); }
       await pool.query(
         `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado)
          VALUES ($1,$2,$3,'aceptacion','linkedin',$4,COALESCE($5::timestamptz, NOW()),'hecha')`,
