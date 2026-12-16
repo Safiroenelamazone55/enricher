@@ -2464,6 +2464,7 @@ async function initDb() {
     await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS enviado_texto TEXT, ADD COLUMN IF NOT EXISTS enviado_desde TEXT`);
     // Secuencias donde, al detectar que aceptó la invitación de LinkedIn, la tarea del mensaje directo sale al momento
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS tarea_al_aceptar BOOLEAN NOT NULL DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS correo_sin_espera BOOLEAN NOT NULL DEFAULT FALSE`);
     await pool.query(`CREATE INDEX IF NOT EXISTS wa_messages_contact_idx ON wa_messages (contact_id) WHERE contact_id IS NOT NULL;`);
     // Código legible y ESTABLE de cada registro (columna generada: sale solo de su id, no se puede editar y todo alta futuro lo trae).
     await pool.query(`ALTER TABLE lm_companies ADD COLUMN IF NOT EXISTS codigo TEXT GENERATED ALWAYS AS ('EMP-' || CASE WHEN id < 100000 THEN lpad(id::text, 5, '0') ELSE id::text END) STORED`).catch(e => console.warn('[db] codigo empresas', e.message));

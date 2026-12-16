@@ -634,6 +634,59 @@ async function _advance(pool, enr, steps, curIdx) {
   }
 }
 
+// Secuencias con «correos sin espera» (búsquedas por señales; pedido de Jenny 2026-12-15): el email sale en su día aunque la tarea de
+// LinkedIn anterior no esté marcada. La tarea no se pierde: queda como actividad pendiente, con su texto. Solo con correo_sin_espera = TRUE.
+const _LIB = '] Pendiente de LinkedIn · ';
+async function _liberarPasosManuales(pool) {
+  // Las que ya no tocan se retiran: contestó, o el InMail de quien ya aceptó.
+  await pool.query(
+    `DELETE FROM activities a USING lm_contacts k
+      WHERE k.id = a.contact_id AND a.estado='pendiente' AND a.tipo IN ('linkedin_msg','linkedin_connect') AND a.nota LIKE '[%' || $1 || '%'
+        AND (k.disposition IN ('respondio','interesado','reunion','mas_adelante','derivado','no_interesado','no_contactar')
+             OR (k.li_aceptado_at IS NOT NULL AND a.nota LIKE '%' || $1 || 'InMail%'))`, [_LIB]);
+  const { rows: enrs } = await pool.query(
+    `SELECT cs.id AS enr_id, cs.user_id, cs.contact_id, cs.sequence_id, cs.paso, cs.paso_date::text AS paso_date, cs.next_action_at,
+            s.nombre AS seq_nombre, s.outbound_client_id, k.email, k.email_personal, k.disposition, k.li_aceptado_at
+       FROM lm_contact_sequences cs
+       JOIN sequences s ON s.id = cs.sequence_id AND s.estado='activa' AND s.send_mode='auto' AND s.correo_sin_espera
+       JOIN lm_contacts k ON k.id = cs.contact_id
+      WHERE cs.estado='activo' AND (cs.next_action_at IS NULL OR cs.next_action_at <= NOW())`);
+  let n = 0;
+  for (const enr of enrs) {
+    const { rows: steps } = await pool.query(
+      `SELECT id, dia, canal, accion, espera_dias, cond, cond_step_id, conds, cond_dias, plantilla, variants, variant_mode, variant_field
+         FROM sequence_steps WHERE sequence_id=$1 ORDER BY dia ASC, orden ASC, id ASC`, [enr.sequence_id]);
+    const i = (enr.paso || 1) - 1, cur = steps[i];
+    if (!cur || cur.canal !== 'linkedin') continue;
+    const j = await _nextEffIdx(pool, steps, enr, i + 1, 'look');
+    if (j < 0 || steps[j].canal !== 'email') continue;   // sin correo por delante no hay nada que frenar
+    const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
+    const desde = enr.next_action_at ? new Date(enr.next_action_at).toISOString().slice(0, 10) : String(enr.paso_date || '').slice(0, 10);
+    if (!desde) continue;
+    const vence = new Date(desde + 'T00:00:00Z');
+    if (cal.sumar(vence, Math.max(0, (steps[j].dia || 1) - (cur.dia || 1))) > calendario.hoyEn(cal.tz)) continue;   // el email aún no toca
+    const { rowCount } = await pool.query(
+      `UPDATE lm_contact_sequences SET paso=$1, next_action_at=NOW(), paso_date=$2::date WHERE id=$3 AND paso=$4`, [j + 1, desde, enr.enr_id, enr.paso]);
+    if (!rowCount) continue;
+    n++;
+    if (!(await _condMatch(pool, cur, enr, 'look'))) continue;   // ese paso ya no le tocaba: no deja tarea
+    let texto = '';
+    try {
+      const { rows: [k] } = await pool.query(`SELECT k.*, k.id AS contact_id FROM lm_contacts k WHERE k.id=$1`, [enr.contact_id]);
+      const ctx = await attachCustom(pool, { ...k, user_id: enr.user_id }, enr.user_id);
+      const v = pickVariant(cur, ctx);
+      texto = renderTemplate((v && v.cuerpo) || cur.plantilla || '', ctx).replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    } catch (e) { console.warn('[send-engine] texto de la tarea liberada:', e.message); }
+    const invita = /^invite/.test(cur.accion || '');
+    const que = invita ? 'Invitación con nota' : cur.accion === 'inmail' ? 'InMail' : 'Mensaje';
+    await pool.query(
+      `INSERT INTO activities (user_id, contact_id, outbound_client_id, tipo, canal, nota, fecha, estado) VALUES ($1,$2,$3,$4,'linkedin',$5,NOW(),'pendiente')`,
+      [enr.user_id, enr.contact_id, enr.outbound_client_id, invita ? 'linkedin_connect' : 'linkedin_msg',
+       `[${enr.seq_nombre}${_LIB}${que}${texto ? ': «' + texto.slice(0, 1500) + '»' : ''}`]);
+  }
+  return n;
+}
+
 // Procesa UN workspace: devuelve true si envió un email (para logging).
 // Orden por «Prioridad» de la lista (campo personalizado de contacto, valores Alta / Media / Baja): a igual de fecha, Alta sale antes que Media y Media antes que Baja.
 // Si el contacto no tiene prioridad, se mira «contact_priority»; sin ninguna, va al final de su grupo.
@@ -1689,6 +1742,7 @@ async function tick(pool, apiBase, gmailCallback) {
     await _reanudarConEmail(pool).catch(e => console.warn('[send-engine] reanudar-con-email:', e.message));
     await _reanudarConDatos(pool).catch(e => console.warn('[send-engine] reanudar-con-datos:', e.message));
     await _festivos(pool).catch(e => console.warn('[send-engine] festivos:', e.message));
+    await _liberarPasosManuales(pool).catch(e => console.warn('[send-engine] liberar-manuales:', e.message));
     await _draftPreapproved(pool).catch(e => console.warn('[send-engine] draft-preaprobado:', e.message));
     await _flushScheduled(pool, apiBase).catch(e => console.warn('[send-engine] scheduled:', e.message));
     await _flushApproved(pool, apiBase).catch(e => console.warn('[send-engine] approved:', e.message));
@@ -1729,4 +1783,4 @@ function startSendEngine(pool, { apiBase, gmailCallback }) {
 
 // Redacta YA el borrador de un contacto (sin esperar al barrido de 1 min): se usa al corregirle el email para que aparezca enseguida en "Por aprobar".
 async function draftNowForContact(pool, contactId) { await _draftPreapprovedBatch(pool, [], contactId); }
-module.exports = { sinEmailPrevio, reanudarConDatos: _reanudarConDatos, reanudarConEmail: _reanudarConEmail, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
+module.exports = { _liberarPasosManuales,  sinEmailPrevio, reanudarConDatos: _reanudarConDatos, reanudarConEmail: _reanudarConEmail, _pickMailbox, draftGaps, estimateSendTimes, responsiveSig, pickSignature, emptyVars, draftNowForContact, blankBody, stepHasCopy, idiomaGap, attachCustom, startSendEngine, tick, renderTemplate, buildHtml, SENDABLE_STATUS, pickVariant, stepVariants, advancePastStep, aunNoToca, condMatch: _condMatch, nextEffIdx: _nextEffIdx, isWindowed: _isWindowed, maybeActivateNextInRotation: _maybeActivateNextInRotation, lastTickAt: () => _lastTickAt, programarPaso, fechaDelPaso: _fechaDelPaso };
