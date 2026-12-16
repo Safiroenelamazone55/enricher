@@ -963,6 +963,8 @@ async function initDb() {
     // Festivos y forma de contar las esperas (ver services/calendario.js): 'auto' = festivos del país de la zona horaria · 'no' · 'ES,FR'.
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS festivos TEXT NOT NULL DEFAULT 'auto';`);
     await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS conteo_dias TEXT NOT NULL DEFAULT 'envio';`);
+    // Enviar en la hora de cada contacto (services/horaContacto.js): ventana, fin de semana y festivos en la zona de la persona.
+    await pool.query(`ALTER TABLE sequences ADD COLUMN IF NOT EXISTS hora_del_contacto BOOLEAN NOT NULL DEFAULT FALSE;`);
 
     // Secuencia creada como anotación rápida desde Cantera (scopeMaybeCreate,
     // "+ Crear secuencia nueva (borrador)…") mientras todavía se está armando

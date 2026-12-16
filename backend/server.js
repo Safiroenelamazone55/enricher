@@ -12685,6 +12685,10 @@ app.get('/api/lm/festivos/resumen', requireAuth, async (req, res) => {
 });
 // Guarda cómo trata la secuencia los festivos y cómo cuenta las esperas (solo lo que venga en el cuerpo).
 async function _guardarCalendario(db, seq, b) {
+  if (b.hora_del_contacto !== undefined) {
+    await db.query('UPDATE sequences SET hora_del_contacto=$2 WHERE id=$1', [seq.id, !!b.hora_del_contacto]);
+    seq.hora_del_contacto = !!b.hora_del_contacto;
+  }
   if (b.festivos === undefined && b.conteo_dias === undefined) return seq;
   const { rows: [r] } = await db.query('UPDATE sequences SET festivos=COALESCE($2, festivos), conteo_dias=COALESCE($3, conteo_dias) WHERE id=$1 RETURNING festivos, conteo_dias',
     [seq.id, b.festivos === undefined ? null : _festivos.sanFestivos(b.festivos), b.conteo_dias === undefined ? null : _festivos.sanConteo(b.conteo_dias)]);
@@ -12779,7 +12783,7 @@ app.post('/api/sequences/:id/duplicate', requireAuth, async (req, res) => {
          st.hora || '', st.cond || '', st.accion || '', st.asunto || '', !!st.cc_off, !!st.reply_to_prev, st.post_dias || 0, st.reaccion || '']);
       map.set(st.id, n.id);
     }
-    await _guardarCalendario(cx, ns, { festivos: src.festivos, conteo_dias: src.conteo_dias });
+    await _guardarCalendario(cx, ns, { festivos: src.festivos, conteo_dias: src.conteo_dias, hora_del_contacto: src.hora_del_contacto });
     // las referencias entre pasos (condición y "responder al hilo de…") deben apuntar a las COPIAS, no a los pasos originales
     for (const st of steps) {
       const c = st.cond_step_id ? map.get(st.cond_step_id) : null, r = st.reply_to_step_id ? map.get(st.reply_to_step_id) : null;

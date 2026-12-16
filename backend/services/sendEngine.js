@@ -15,6 +15,7 @@
 
 const crypto = require('crypto');
 const calendario = require('./calendario');
+const horaContacto = require('./horaContacto');
 const liquid = require('./liquid');   // mismo archivo que usa la app para la vista previa
 
 let _timer = null;
@@ -723,7 +724,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
            k.nombre, k.apellido, k.email, k.email_personal, k.cargo, k.empresa_nombre, k.ciudad, k.pais,
            k.seniority, k.departamento, k.buyer_role, k.region, k.contact_priority, k.company_id, k.idioma, k.idiomas,
            k.email_status, k.disposition, k.li_aceptado_at, k.email_opt_out, co.nombre AS company_nombre, s.nombre AS seq_nombre, s.send_days, s.idioma_faltante,
-           s.send_mode, s.send_interval_min, s.timezone AS seq_timezone, s.festivos, s.conteo_dias, s.rotacion_empresa_paso, s.outbound_client_id, s.track_opens AS seq_track_opens, s.track_clicks AS seq_track_clicks, s.campaign_id
+           s.send_mode, s.send_interval_min, s.timezone AS seq_timezone, s.hora_del_contacto, s.festivos, s.conteo_dias, s.rotacion_empresa_paso, s.outbound_client_id, s.track_opens AS seq_track_opens, s.track_clicks AS seq_track_clicks, s.campaign_id
       FROM lm_contact_sequences cs
       JOIN sequences   s  ON s.id = cs.sequence_id AND s.estado = 'activa'
       JOIN lm_contacts k  ON k.id = cs.contact_id
@@ -772,6 +773,9 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   if (!enr) return false;
   await _destino(pool, enr);
   cfg._lastSeq = enr.sequence_id;
+  // Hora de cada contacto: desde aquí la zona de la secuencia es la de la persona (ventana, día de la semana y {{now}}).
+  const zonaPersona = enr.hora_del_contacto ? await horaContacto.zonaDe(pool, enr.contact_id) : '';
+  if (zonaPersona) enr.seq_timezone = zonaPersona;
 
   // Espaciado mínimo entre envíos del MISMO cliente/buzón (antes era global y una sola secuencia lo acaparaba).
   if (cfg.throttle_seconds > 0 && enr.outbound_client_id) {
@@ -785,7 +789,7 @@ async function _tickWorkspace(pool, cfg, apiBase, gmailCallback, served = [0]) {
   // Festivo donde está la empresa del contacto (fecha local de la secuencia): ese día no sale ni se prepara nada.
   const cal = await calendario.deContacto(pool, enr.sequence_id, enr.contact_id);
   const feriado = cal.feriadoHoy();
-  if (seqMask[wdIdx] !== '1' || feriado) {
+  if (seqMask[zonaPersona ? _localNow(zonaPersona).wdIdx : wdIdx] !== '1' || feriado) {
     const base = feriado ? calendario.hoyEn(cal.tz) : _todayUTC(); base.setUTCDate(base.getUTCDate() + 1); // desde mañana → garantiza día futuro
     const nextDay = cal.rodar(base); nextDay.setUTCHours(5);
     await pool.query(`UPDATE lm_contact_sequences SET next_action_at=$1 WHERE id=$2`, [nextDay.toISOString(), enr.enr_id]);
@@ -1160,7 +1164,7 @@ async function advancePastStep(pool, userId, contactId, sequenceId, stepId) {
 // semana, intervalo entre envíos de la secuencia). Es una estimación, no una promesa.
 async function estimateSendTimes(pool, uid) {
   const { rows } = await pool.query(`
-    SELECT m.id, m.contact_id, m.sequence_id, m.scheduled_at, s.send_days, s.festivos, s.timezone AS seq_tz, COALESCE(s.send_interval_min,5)::numeric / nv_mb_n(s.outbound_client_id) AS iv,
+    SELECT m.id, m.contact_id, m.sequence_id, m.scheduled_at, s.send_days, s.festivos, s.timezone AS seq_tz, s.hora_del_contacto, COALESCE(s.send_interval_min,5)::numeric / nv_mb_n(s.outbound_client_id) AS iv,
            cfg.window_start, cfg.window_end, cfg.send_weekends, cfg.timezone AS cfg_tz,
            s.daily_limit AS seq_limit, s.outbound_client_id AS ocid,
            (SELECT MAX(mi.sent_at) FROM lm_messages mi WHERE mi.sequence_id=m.sequence_id) AS last_sent,
@@ -1192,15 +1196,16 @@ async function estimateSendTimes(pool, uid) {
     return tot;
   };
   for (const r of rows) {
-    const tz = r.seq_tz || r.cfg_tz || 'America/Lima', ws = r.window_start ?? 9, we = r.window_end ?? 18, mask = _sanSendDays(r.send_days);
-    const cal = calendario.calendario({ send_days: r.send_days, festivos: r.festivos, timezone: r.seq_tz }, await calendario.ubicacionDe(pool, r.contact_id));
+    const zp = r.hora_del_contacto ? await horaContacto.zonaDe(pool, r.contact_id) : '';
+    const tz = zp || r.seq_tz || r.cfg_tz || 'America/Lima', ws = r.window_start ?? 9, we = r.window_end ?? 18, mask = _sanSendDays(r.send_days);
+    const cal = calendario.calendario({ send_days: r.send_days, festivos: r.festivos, timezone: zp || r.seq_tz }, await calendario.ubicacionDe(pool, r.contact_id));
     const wsTz = r.cfg_tz || 'America/Lima', lim = r.seq_limit > 0 ? r.seq_limit : 0;
     const dayKey = d => new Intl.DateTimeFormat('en-CA', { timeZone: wsTz }).format(d);
     const ivMs = Math.max(r.iv, 1) * 60000;
     const today = dayKey(new Date());
     const days = perDay[r.sequence_id] || (perDay[r.sequence_id] = { [today]: r.sent_today });
     const cdays = clientDay[r.ocid] || (clientDay[r.ocid] = { [today]: r.client_today });
-    let t = Math.max(Date.now(), cursor[r.sequence_id] || 0, r.last_sent ? new Date(r.last_sent).getTime() + ivMs : 0,
+    let t = Math.max(Date.now(), (!zp && cursor[r.sequence_id]) || 0, r.last_sent ? new Date(r.last_sent).getTime() + ivMs : 0,
       r.scheduled_at ? new Date(r.scheduled_at).getTime() : 0, r.enr_next ? new Date(r.enr_next).getTime() : 0);
     for (let i = 0; i < 2000; i++) {
       const { hour, weekend, wdIdx } = _localNow(tz, new Date(t));
@@ -1276,7 +1281,7 @@ async function _flushApproved(pool, apiBase) {
            mb.signature_html AS mb_signature, mb.signatures AS mb_signatures, k.idioma AS k_idioma, mb.from_name AS mb_from_name,
            cfg.from_name AS cfg_from_name, cfg.firma, COALESCE(s.track_opens, cfg.track_opens) AS track_opens, COALESCE(s.track_clicks, cfg.track_clicks) AS track_clicks,
            cfg.window_start, cfg.window_end, cfg.send_weekends, cfg.timezone,
-           s.send_days, s.festivos, s.timezone AS seq_timezone, s.campaign_id,
+           s.send_days, s.festivos, s.timezone AS seq_timezone, s.hora_del_contacto, s.campaign_id,
            COALESCE(oc.cc_email,'') AS cc_email, COALESCE(st.cc_off, FALSE) AS cc_off,
            COALESCE(st.reply_to_prev, FALSE) AS reply_to_prev, st.reply_to_step_id AS reply_to_step_id,
            k.disposition AS k_disposition
@@ -1348,6 +1353,7 @@ async function _flushApproved(pool, apiBase) {
           continue;
         }
       }
+      if (m.hora_del_contacto) { const z = await horaContacto.zonaDe(pool, m.contact_id); if (z) m.seq_timezone = z; }
       const { hour, weekend, wdIdx } = _localNow(m.seq_timezone || m.timezone);
       if (hour < (m.window_start ?? 9) || hour >= (m.window_end ?? 18)) continue;
       if (weekend && !m.send_weekends) continue;
@@ -1743,6 +1749,7 @@ async function tick(pool, apiBase, gmailCallback) {
     await _reanudarConDatos(pool).catch(e => console.warn('[send-engine] reanudar-con-datos:', e.message));
     await _festivos(pool).catch(e => console.warn('[send-engine] festivos:', e.message));
     await _liberarPasosManuales(pool).catch(e => console.warn('[send-engine] liberar-manuales:', e.message));
+    await horaContacto.acomodar(pool).catch(e => console.warn('[send-engine] hora-contacto:', e.message));
     await _draftPreapproved(pool).catch(e => console.warn('[send-engine] draft-preaprobado:', e.message));
     await _flushScheduled(pool, apiBase).catch(e => console.warn('[send-engine] scheduled:', e.message));
     await _flushApproved(pool, apiBase).catch(e => console.warn('[send-engine] approved:', e.message));

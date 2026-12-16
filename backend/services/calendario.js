@@ -50,7 +50,7 @@ function calendario(s, loc) {
   const feriadoHoy = at => (paises.length ? feriado(hoyEn(tz, at)) : null);
   return { mask, tz, paises, conteo, feriado, permitido, rodar, sumar, nesimo, feriadoHoy };
 }
-const SEQ = 'SELECT id, estado, send_days, festivos, conteo_dias, timezone, drip_per_day FROM sequences WHERE id=$1';
+const SEQ = 'SELECT id, estado, send_days, festivos, conteo_dias, timezone, drip_per_day, hora_del_contacto FROM sequences WHERE id=$1';
 async function deSecuencia(pool, sequenceId) {
   const { rows: [s] } = await pool.query(SEQ, [sequenceId]);
   return calendario(s);
@@ -62,7 +62,8 @@ async function ubicacionDe(pool, contactId) {
 }
 async function deContacto(pool, sequenceId, contactId) {
   const { rows: [s] } = await pool.query(SEQ, [sequenceId]);
-  return calendario(s, await ubicacionDe(pool, contactId));
+  const zona = s && s.hora_del_contacto && contactId ? await require('./horaContacto').zonaDe(pool, contactId) : '';
+  return calendario(zona ? Object.assign({}, s, { timezone: zona }) : s, await ubicacionDe(pool, contactId));
 }
 // Inscripciones de secuencias activas, cada una con su calendario.
 async function _inscritos(pool, extra, params) {
