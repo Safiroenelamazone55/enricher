@@ -5891,9 +5891,9 @@ const _lmDispositionHandler = async (req, res) => {
       if (!yaAceptado && !historico && !_fueraDeSecuencia) {
         const seqs = seqId
           ? [seqId]
-          : (await pool.query(`SELECT cs.sequence_id FROM lm_contact_sequences cs JOIN sequences s ON s.id = cs.sequence_id WHERE cs.user_id=$1 AND cs.contact_id=$2 AND (cs.estado IN ('activo','pausado') OR (cs.estado='terminado' AND s.tarea_al_aceptar))`, [uid, cid])).rows.map(r => r.sequence_id);   // con «tarea al aceptar», quien acepta tarde (secuencia ya terminada) también recibe la tarea del mensaje
+          : (await pool.query(`SELECT cs.sequence_id FROM lm_contact_sequences cs JOIN sequences s ON s.id = cs.sequence_id WHERE cs.user_id=$1 AND cs.contact_id=$2 AND (cs.estado IN ('activo','pausado') OR (cs.estado='terminado' AND s.tarea_al_aceptar AND s.correo_sin_espera))`, [uid, cid])).rows.map(r => r.sequence_id);   // con «tarea al aceptar», quien acepta tarde (secuencia ya terminada) también recibe la tarea del mensaje
         for (const sq of seqs) {
-          const { rows: sqRow } = await pool.query(`SELECT preferred_channel, nombre, COALESCE(tarea_al_aceptar, FALSE) AS inmediato FROM sequences WHERE id=$1 AND user_id=$2`, [sq, uid]);
+          const { rows: sqRow } = await pool.query(`SELECT preferred_channel, nombre, COALESCE(tarea_al_aceptar, FALSE) AS inmediato, COALESCE(correo_sin_espera, FALSE) AS sin_espera FROM sequences WHERE id=$1 AND user_id=$2`, [sq, uid]);
           const _inmediato = !!sqRow[0]?.inmediato;   // solo las secuencias marcadas (hoy: 73 y 74 del radar de Novacentrax- Jenny)
           const pref = (sqRow[0]?.preferred_channel) || '';
           const seqName = sqRow[0]?.nombre || `#${sq}`;
@@ -5926,7 +5926,7 @@ const _lmDispositionHandler = async (req, res) => {
           const _cur = pasoPrev ? steps[pasoPrev - 1] : null;
           const _backSameDay = !!(fr >= 0 && _cur && _cur.cond === 'no_reply' && steps[fr].dia === _cur.dia && fr + 1 < pasoPrev);
           // En las secuencias marcadas «tarea al aceptar», la tarea del mensaje sale YA (pedido de Jenny 2026-12-15), también si ya estaba en ese paso esperando su día.
-          if (fr >= 0 && prevRow[0]?.estado !== 'terminado' && (pasoPrev == null || fr + 1 > pasoPrev || (_inmediato && fr + 1 === pasoPrev) || _backSameDay)) {
+          if (fr >= 0 && !(sqRow[0]?.sin_espera && prevRow[0]?.estado === 'terminado') && (pasoPrev == null || fr + 1 > pasoPrev || (_inmediato && fr + 1 === pasoPrev) || _backSameDay)) {
             const r = await pool.query(`UPDATE lm_contact_sequences SET paso=$1, paso_date=(NOW() AT TIME ZONE COALESCE(NULLIF((SELECT sz.timezone FROM sequences sz WHERE sz.id=lm_contact_sequences.sequence_id),''),'America/Lima'))::date, estado='activo', paused_reason='', next_action_at=CASE WHEN $5::boolean THEN NOW() ELSE next_action_at END WHERE user_id=$2 AND contact_id=$3 AND sequence_id=$4 AND estado IN ('activo','pausado')`, [fr + 1, uid, cid, sq, _inmediato]);
             rerouted += r.rowCount;
             if (r.rowCount) {
@@ -5947,7 +5947,7 @@ const _lmDispositionHandler = async (req, res) => {
             try {
               const msgIdx = steps.findIndex(s2 => s2.canal === 'linkedin' && (s2.cond || '') === 'replied' && !(Array.isArray(s2.conds) && s2.conds.length));
               const est = prevRow[0]?.estado;
-              if (msgIdx >= 0 && pasoPrev && ((msgIdx + 1 < pasoPrev && ['activo', 'pausado'].includes(est)) || est === 'terminado')) {
+              if (msgIdx >= 0 && pasoPrev && ((msgIdx + 1 < pasoPrev && ['activo', 'pausado'].includes(est)) || (est === 'terminado' && sqRow[0]?.sin_espera))) {
                 const stMsg = steps[msgIdx];
                 const marca = `[Aceptó · paso ${stMsg.id}]`;
                 const { rowCount: ya } = await pool.query(`SELECT 1 FROM activities WHERE user_id=$1 AND contact_id=$2 AND tipo='linkedin_msg' AND nota LIKE $3 LIMIT 1`, [uid, cid, marca + '%']);
@@ -5967,7 +5967,7 @@ const _lmDispositionHandler = async (req, res) => {
                 }
               }
               // Ya aceptó: si estaba parado en un paso «solo si NO aceptó» (el InMail), ese ya no toca; avanza para que los correos sigan.
-              if (_cur && _cur.canal === 'linkedin' && _cur.cond === 'no_reply' && est === 'activo') await require('./services/sendEngine').advancePastStep(pool, uid, cid, sq, _cur.id);
+              if (sqRow[0]?.sin_espera && _cur && _cur.canal === 'linkedin' && _cur.cond === 'no_reply' && est === 'activo') await require('./services/sendEngine').advancePastStep(pool, uid, cid, sq, _cur.id);
             } catch (e) { console.warn('[aceptado] tarea de mensaje', e.message); }
           }
         }
