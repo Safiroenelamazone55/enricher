@@ -5966,6 +5966,8 @@ const _lmDispositionHandler = async (req, res) => {
                     [uid, cid, obcId, `${marca} Aceptó tu invitación: escríbele por mensaje directo (${seqName})${texto ? ': «' + texto.slice(0, 1500) + '»' : ''}`]);
                 }
               }
+              // Ya aceptó: si estaba parado en un paso «solo si NO aceptó» (el InMail), ese ya no toca; avanza para que los correos sigan.
+              if (_cur && _cur.canal === 'linkedin' && _cur.cond === 'no_reply' && est === 'activo') await require('./services/sendEngine').advancePastStep(pool, uid, cid, sq, _cur.id);
             } catch (e) { console.warn('[aceptado] tarea de mensaje', e.message); }
           }
         }
