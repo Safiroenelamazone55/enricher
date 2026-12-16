@@ -161,7 +161,7 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         const [rows, rep, bnc, eng, ps, pp, ts, tp, open, tl, cp, tsr, accs] = await Promise.all([
           outKinds(),
           // cada respuesta se atribuye al canal por el que llegó (el último contacto previo de ese canal), no a todos los canales que se usaron
-          Q(`SELECT DISTINCT r.contact_id AS cid, COALESCE((SELECT ${KIND} FROM activities a WHERE a.contact_id=r.contact_id AND ${OUT} AND a.fecha<=r.fecha
+          Q(`SELECT DISTINCT r.contact_id AS cid, k.disposition AS disp, COALESCE((SELECT ${KIND} FROM activities a WHERE a.contact_id=r.contact_id AND ${OUT} AND a.fecha<=r.fecha
                       AND (COALESCE(r.canal,'')='' OR (${CH}) = ANY(CASE WHEN r.canal LIKE 'whatsapp%' THEN ARRAY['wa_msg','wa_call'] WHEN r.canal IN ('call','llamada') THEN ARRAY['call','wa_call'] ELSE ARRAY[r.canal] END))
                     ORDER BY a.fecha DESC, a.id DESC LIMIT 1),
                     CASE WHEN r.canal='email' THEN 'email' WHEN r.canal='linkedin' THEN 'li_msg' WHEN r.canal LIKE 'whatsapp%' THEN 'whatsapp' WHEN r.canal IN ('call','llamada') THEN 'call' END) AS kind
@@ -177,6 +177,9 @@ function mount(app, { pool, requireAuth, tzOfUser }) {
         ['email', 'li_msg', 'li_invite', 'li_visit', 'whatsapp', 'call'].forEach(k => { ct[k] = { k, acciones: 0, intentados: 0, entregados: 0, comprometidos: 0, respondidos: 0, interesados: 0, rebotados: 0 }; });
         accs.forEach(r => { if (ct[r.kind]) ct[r.kind].acciones = r.n; });
         rows.forEach(r => { const o = ct[r.kind]; if (!o) return; o.intentados++; if (r.kind === 'email' && B.has(r.cid)) o.rebotados++; else o.entregados++; if ((r.kind === 'email' && E.has(r.cid)) || (r.kind === 'li_invite' && r.acc)) o.comprometidos++; if (R.has(r.cid + '|' + r.kind)) { o.respondidos++; if (['interesado', 'reunion'].includes(r.disp)) o.interesados++; } });
+        // Quien contestó sin un toque registrado en el periodo (se le escribió fuera de Nova o antes del rango) también cuenta en su canal.
+        const conToque = new Set(rows.map(r => r.cid + '|' + r.kind));
+        rep.forEach(r => { const o = ct[r.kind]; if (!o || conToque.has(r.cid + '|' + r.kind)) return; o.intentados++; o.entregados++; o.respondidos++; if (['interesado', 'reunion'].includes(r.disp)) o.interesados++; });
         Object.assign(out, { channelTable: Object.values(ct), problems: { cur: ps, prev: pp }, tasks: { cur: ts, prev: tp, series: tsr, ...open }, timeline: tl, campaigns: cp });
       } else if (tab === 'campaigns') {
         const [cp, tl, coh, stepsEm, stepsOt] = await Promise.all([
