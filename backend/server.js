@@ -9904,7 +9904,19 @@ app.post('/api/radar/cargar', async (req, res) => {
     // Sin correo ni LinkedIn no hay forma de escribirles: no se enrolan.
     const { rows: sinVia } = ids.length ? await pool.query(`SELECT id FROM lm_contacts WHERE id = ANY($1::int[]) AND COALESCE(email,'')='' AND COALESCE(email_personal,'')='' AND COALESCE(linkedin,'')=''`, [ids]) : { rows: [] };
     const sinViaSet = new Set(sinVia.map(r => r.id));
-    const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id) && !sinViaSet.has(id));
+    // La misma persona nunca se contacta dos veces para el mismo cliente: ni si ya está en otra secuencia (con esta u otra ficha, por LinkedIn o correo) ni repetida en esta carga.
+    const { rows: pers } = ids.length ? await pool.query(`
+      WITH c AS (SELECT id, NULLIF(lower(regexp_replace(split_part(linkedin,'?',1),'/+$','')),'') AS li, NULLIF(lower(trim(email)),'') AS em FROM lm_contacts WHERE user_id=$1 AND outbound_client_id IS NOT DISTINCT FROM $2),
+           enrolados AS (SELECT c.id, c.li, c.em FROM c JOIN lm_contact_sequences cs ON cs.contact_id=c.id JOIN sequences s ON s.id=cs.sequence_id WHERE s.outbound_client_id IS NOT DISTINCT FROM $2)
+      SELECT n.id, n.li, n.em, EXISTS (SELECT 1 FROM enrolados e WHERE e.id=n.id OR e.li=n.li OR e.em=n.em) AS ya
+        FROM c n WHERE n.id = ANY($3::int[]) ORDER BY n.id`, [uid, sq.outbound_client_id, ids]) : { rows: [] };
+    const repSet = new Set(), vistas = new Set();
+    for (const f of pers) {
+      if (yaSet.has(f.id) || bloqSet.has(f.id) || sinViaSet.has(f.id)) continue;
+      const claves = [f.li && 'l:' + f.li, f.em && 'e:' + f.em].filter(Boolean);
+      if (f.ya || claves.some(k => vistas.has(k))) repSet.add(f.id); else claves.forEach(k => vistas.add(k));
+    }
+    const nuevos = ids.filter(id => !yaSet.has(id) && !bloqSet.has(id) && !sinViaSet.has(id) && !repSet.has(id));
     await pool.query(`UPDATE sequences SET inicial_primero=TRUE WHERE id=$1 AND NOT inicial_primero`, [seqId]);
     // Todo lo del día entra el día 1 (sin goteo); el ritmo real lo marcan los límites de cada buzón.
     await pool.query(`UPDATE sequences SET drip_per_day=0 WHERE id=$1 AND COALESCE(drip_per_day,0)<>0`, [seqId]);
@@ -9940,7 +9952,7 @@ app.post('/api/radar/cargar', async (req, res) => {
         await pool.query(`UPDATE campaigns SET estado='activa' WHERE id=(SELECT campaign_id FROM sequences WHERE id=$1) AND estado='draft'`, [seqId]);
       }
     }
-    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, nuevos: nuevos.length, sin_via: descartados, sin_correo_a_linkedin: sinCorreo, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
+    res.json({ filas: filas.length - 1, importados: ids.length, ya_estaban: yaSet.size, con_marca_previa: bloqSet.size, repetidos: repSet.size, nuevos: nuevos.length, sin_via: descartados, sin_correo_a_linkedin: sinCorreo, activada, creados: cuerpo.contactsCreated, actualizados: cuerpo.contactsUpdated, errores: (cuerpo.errors || []).slice(0, 5) });
   } catch (e) { console.error('[radar-cargar]', e.message); res.status(500).json({ error: 'No se pudo cargar: ' + e.message }); }
 });
 
