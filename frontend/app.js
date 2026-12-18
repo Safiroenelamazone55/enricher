@@ -33631,7 +33631,7 @@ ${rhead}${foot}
     if (['no_interesado', 'no_califica', 'no_es_persona'].includes(d) || e === 'perdido') return 'muybajo';
     if (['interesado', 'reunion'].includes(d) || ['propuesta', 'negociacion'].includes(e)) return 'alto';
     if (['respondio', 'derivado'].includes(d) || e === 'respondio' || c.li_aceptado_at) return 'medio';
-    if (d === 'mas_adelante' || e === 'contactado' || (Array.isArray(c.sequences) && c.sequences.some(s => (s.paso || 1) > 1))) return 'bajo';
+    if (d === 'mas_adelante' || (Array.isArray(c.sequences) && c.sequences.some(s => (s.paso || 1) > 1))) return 'bajo';
     return 'muybajo';
   };
   const _tkScore = _tkCalor;
