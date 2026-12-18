@@ -17,6 +17,8 @@ const TOOLS = {
   'nova-activity-desktop': { file: 'ElevnActivitySetup-1.0.2.exe',       nombre: 'ElevnActivitySetup-1.0.2.exe',       version: '1.0.2' },
   'ficha-cliente':         { file: 'ficha-cliente-1.0.1.zip',            nombre: 'ficha-cliente-1.0.1.zip',            version: '1.0.1' },
   'la-pregunta-del-oso':   { file: 'la-pregunta-del-oso-1.0.1.zip',      nombre: 'la-pregunta-del-oso-1.0.1.zip',      version: '1.0.1' },
+  // Instalador de la oficina de agentes para un colaborador (se baja desde la rueda de conexiones de la Sala). No lleva claves: la contraseña de la copia la da quien administra.
+  'oficina-equipo':        { file: 'instalador-oficina-1.0.0.zip',       nombre: 'Instalador-Oficina-NovaCentrax.zip', version: '1.0.0' },
 };
 
 function info(id) {
