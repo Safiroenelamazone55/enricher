@@ -33596,7 +33596,8 @@ ${rhead}${foot}
   }
   // ═══════════ Tareas (estilo Lemlist): vistas en pestañas, filtros editables, columnas, crear tarea e iniciar tareas ═══════════
   // ═══════════ Tareas (réplica de Lemlist): vistas definidas por filtros, chips editables, filtro avanzado ═══════════
-  const _tk = { view: 'mis', q: '', tree: null, filtOpen: true, classic: false, cols: null, cur: 'mis', seq: 0 };
+  const _tk = { view: 'mis', q: '', tree: null, filtOpen: true, classic: false, cols: null, cur: 'mis', seq: 0, page: 0 };
+  const _TK_PAGE = 200;
   const _TK_VIEWS = [['mis', 'Mis tareas', 'M13 2 3 14h9l-1 8 10-12h-9l1-8z'], ['llamadas', 'Llamadas', 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'], ['revisar', 'Para revisar', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'], ['calientes', 'Prospectos calientes', 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z'], ['respuestas', 'Respuestas de prospectos', 'M9 14 4 9l5-5M20 20v-7a4 4 0 0 0-4-4H4'], ['todas', 'Todas las tareas', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
   const _TK_COLS = [['titulo', 'Tipo de tarea y título', 1], ['due', 'Fecha de vencimiento'], ['campo', 'Campo asociado'], ['score', 'Puntuación del prospecto'], ['cargo', 'Título del puesto'], ['empresa', 'Empresa'], ['origen', 'Origen de la campaña'], ['perfil', 'Remitente'], ['prioridad', 'Prioridad']];
   const _TK_DEF = ['titulo', 'due', 'campo', 'score', 'cargo', 'empresa', 'perfil'];
@@ -33620,7 +33621,21 @@ ${rhead}${foot}
   const _TK_TIPO = { call: 'Llamar', email: 'Email', linkedin: 'LinkedIn', sms: 'SMS', whatsapp: 'WhatsApp', task: 'Manual', revisar: 'Revisar', aprobar: 'Email por aprobar' };
   const _tkRead = () => { try { return new Set(JSON.parse(localStorage.getItem('lm_tk_read') || '[]')); } catch (_) { return new Set(); } };
   function _tkMarkRead(key) { const rs = _tkRead(); if (rs.has(key)) return; rs.add(key); try { localStorage.setItem('lm_tk_read', JSON.stringify([...rs].slice(-3000))); } catch (_) {} }
-  const _tkScore = c => { c = c || {}; if (['interesado', 'reunion'].includes(c.disposition)) return 'alto'; const fp = ((_lmCustomFields && _lmCustomFields.contact) || []).find(f => String(f.label || '').trim().toLowerCase() === 'prioridad'); const p = [fp ? c[fp.field_key] : '', c.contact_priority].map(v => String(v || '').trim().toLowerCase()).find(v => ['alta', 'media', 'baja'].includes(v)) || ''; return p === 'alta' ? 'alto' : p === 'media' ? 'medio' : p === 'baja' ? 'bajo' : (c.id ? 'muybajo' : ''); };   // la «Prioridad» de la lista (campo personalizado) alimenta la puntuación del prospecto
+  // «Puntuación» = cuánto se ha calentado el prospecto, por lo que HA HECHO (no por lo que pensamos de él):
+  //   alto  = interesado / reunión / propuesta · medio = contestó, lo derivaron o aceptó la conexión
+  //   bajo  = ya se le escribió y no ha pasado nada (o «más adelante») · muy bajo = aún no se le ha escrito, o dijo que no
+  // La prioridad de la lista (alta/media/baja) es otra cosa —qué tan buen encaje tiene— y solo desempata el orden.
+  const _tkCalor = c => {
+    c = c || {}; if (!c.id) return '';
+    const d = c.disposition || '', e = c.estado || '';
+    if (['no_interesado', 'no_califica', 'no_es_persona'].includes(d) || e === 'perdido') return 'muybajo';
+    if (['interesado', 'reunion'].includes(d) || ['propuesta', 'negociacion'].includes(e)) return 'alto';
+    if (['respondio', 'derivado'].includes(d) || e === 'respondio' || c.li_aceptado_at) return 'medio';
+    if (d === 'mas_adelante' || e === 'contactado' || (Array.isArray(c.sequences) && c.sequences.some(s => (s.paso || 1) > 1))) return 'bajo';
+    return 'muybajo';
+  };
+  const _tkScore = _tkCalor;
+  const _tkIcp = c => { c = c || {}; const fp = ((_lmCustomFields && _lmCustomFields.contact) || []).find(f => String(f.label || '').trim().toLowerCase() === 'prioridad'); const p = [fp ? c[fp.field_key] : '', c.contact_priority].map(v => String(v || '').trim().toLowerCase()).find(v => ['alta', 'media', 'baja', 'high', 'medium', 'low'].includes(v)) || ''; return { alta: 0, high: 0, media: 1, medium: 1, baja: 2, low: 2 }[p] ?? 3; };
   const _tkPrio = n => { const m = /Prioridad (alta|media|baja)/i.exec(n || ''); return m ? { alta: 'alto', media: 'medio', baja: 'baja' }[m[1].toLowerCase()] : 'ninguno'; };
   function _tkRows(withDone) {
     const today = _dayOf(new Date()), manana = new Date(today.getTime() + 2 * 864e5 - 1), eod = new Date(today.getTime() + 864e5 - 1), byId = new Map((_contacts || []).map(c => [c.id, c])), out = [], rd = _tkRead();
@@ -33643,7 +33658,7 @@ ${rhead}${foot}
     });
     if (Array.isArray(_apList)) _apList.filter(a => (!a.estado || a.estado === 'awaiting') && !_enEspera(a) && (!_gcli || (_apCliOk(a) && byId.has(a.contact_id)))).forEach(a => { const c = byId.get(a.contact_id) || {}, key = 'p' + a.id; out.push({ kind: 'ap', key, apId: a.id, tipo: 'aprobar', titulo: 'Aprobar email: ' + (a.sin_previo ? '⚠ falta el email anterior · ' : '') + (a.asunto || ''), due: today, hora: '', c, cid: a.contact_id, seqId: a.sequence_id, origen: seqOf(a.sequence_id).nombre || '', campId: camp(a.sequence_id), prio: 'ninguno', estado: 'venc', lect: rd.has(key) ? 'leido' : 'noleido', score: _tkScore(c), owner: 'me' }); });
     const _rk = r => ({ alto: 0, medio: 1, bajo: 2, muybajo: 3 }[r.score] ?? 4), _d0 = d => { const t = new Date(d); return isNaN(t) ? 0 : new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(); };
-    return out.sort((x, y) => (_d0(x.due) - _d0(y.due)) || (x.due - y.due && (x.hora || y.hora) ? x.due - y.due : 0) || (_rk(x) - _rk(y)) || (x.due - y.due));   // por día; el mismo día, la prioridad más alta primero
+    return out.sort((x, y) => (_d0(x.due) - _d0(y.due)) || (x.due - y.due && (x.hora || y.hora) ? x.due - y.due : 0) || (_rk(x) - _rk(y)) || (_tkIcp(x.c) - _tkIcp(y.c)) || (x.due - y.due));   // por día; el mismo día, la prioridad más alta primero
   }
   // ── Definición de los campos filtrables (los de Lemlist primero; después los propios de Nova) ──
   const _TK_IC = { A: 'M4 7V4h16v3M9 20h6M12 4v16', score: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z', check: 'M20 6 9 17l-5-5', estado: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3', alert: 'M12 8v4M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z', eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', cal: 'M3 4h18v18H3zM16 2v4M8 2v4M3 10h18', user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', send: 'm22 2-7 20-4-9-9-4zM22 2 11 13', tag: 'M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0l-7.17-7.17a2 2 0 0 1 0-2.83l7.17-7.17a2 2 0 0 1 2.83 0l7.17 7.17a2 2 0 0 1 0 2.83z', org: 'M4 2h16v20H4zM9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01' };
@@ -33654,7 +33669,7 @@ ${rhead}${foot}
     { k: 'titulo', l: 'Título de la tarea', ic: _TK_IC.A, t: 'txt', get: r => r.titulo },
     { k: 'score', l: 'Puntuación del prospecto', ic: _TK_IC.score, t: 'sel', get: r => r.score, opts: () => [['alto', '91 a 100', 'Alto'], ['medio', '71 a 90', 'Medio'], ['bajo', '51 a 70', 'Bajo'], ['muybajo', '0 a 50', 'Muy bajo']] },
     { k: 'tipo', l: 'Tipo de tarea', ic: _TK_IC.check, t: 'sel', get: r => r.tipo, opts: () => Object.entries(_TK_TIPO).map(([v, l]) => [v, l]) },
-    { k: 'estado', l: 'Estado', ic: _TK_IC.estado, t: 'sel', get: r => r.estado, opts: () => [['venc', 'Vencimiento'], ['prox', 'Próximamente'], ['pausa', 'En pausa'], ['hecho', 'Hecho'], ['ign', 'Ignorado']] },
+    { k: 'estado', l: 'Estado', ic: _TK_IC.estado, t: 'sel', get: r => r.estado, opts: () => [['venc', 'Vencimiento'], ['prox', 'Próximamente'], ['hecho', 'Hecho']] },
     { k: 'prio', l: 'Prioridad', ic: _TK_IC.alert, t: 'sel', get: r => r.prio, opts: () => [['ninguno', 'Ninguno'], ['baja', 'Baja'], ['medio', 'Medio'], ['alto', 'Alto']] },
     { k: 'lect', l: 'Estado de lectura', ic: _TK_IC.eye, t: 'sel', get: r => r.lect, opts: () => [['leido', 'Leído'], ['noleido', 'No leído']] },
     { k: 'due', l: 'Fecha de vencimiento', ic: _TK_IC.cal, t: 'date', get: r => r.due },
@@ -33807,7 +33822,9 @@ ${rhead}${foot}
       if (k === 'prioridad') { const x = pr[r.prio]; return x ? `<span class="tk-sc"><i style="background:${x[1]}"></i>${x[0]}</span>` : '<span class="ll-dim">—</span>'; }
       return '<span class="ll-dim">—</span>';
     };
-    const body = all.slice(0, 200).map(r => `<tr onclick="LeadManagerModule.tkOpen('${r.key}')">${cols.map(c => `<td>${cell(c[0], r)}</td>`).join('')}<td class="tk-gocell"><span class="seq-task__go">${r.kind === 'ap' || r.tipo === 'revisar' ? 'Revisar' : 'Hacer tarea'} ›</span></td></tr>`).join('');
+    const nPag = Math.max(1, Math.ceil(all.length / _TK_PAGE)); if (_tk.page >= nPag) _tk.page = nPag - 1; if (_tk.page < 0) _tk.page = 0;
+    const pg0 = _tk.page * _TK_PAGE, pg1 = Math.min(all.length, pg0 + _TK_PAGE);
+    const body = all.slice(pg0, pg1).map(r => `<tr onclick="LeadManagerModule.tkOpen('${r.key}')">${cols.map(c => `<td>${cell(c[0], r)}</td>`).join('')}<td class="tk-gocell"><span class="seq-task__go">${r.kind === 'ap' || r.tipo === 'revisar' ? 'Revisar' : 'Hacer tarea'} ›</span></td></tr>`).join('');
     return `<div class="tk">${strip}
       <div class="ll__bar"><label class="ll-search">${I('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 15)}<input id="tk-q" placeholder="Buscar una tarea…" value="${esc(_tk.q)}" autocomplete="off" oninput="LeadManagerModule.tkSearch(this.value)"></label>
         <button class="ll-btn${nF ? ' is-on' : ''}" onclick="LeadManagerModule.tkFiltToggle()">${I('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>', 14)} Filtros${nF ? ` <i class="ll-n">${nF}</i>` : ''}</button>${_tk.filtOpen ? _tkFilterBar() : '<span class="sp"></span>'}
@@ -33816,7 +33833,7 @@ ${rhead}${foot}
         ${vAp ? `<button class="ll-pri tk-apall${apBloq ? ' is-off' : ''}" id="lm-ap-all" ${apBloq ? 'disabled' : ''} onclick="LeadManagerModule.tkApproveAll()" title="${apBloq ? 'Este cliente no tiene un buzón conectado: no se puede aprobar' : 'Aprueba de una vez los emails por aprobar que muestra esta vista'}">${I('<path d="M20 6 9 17l-5-5"/>', 14)} ${apBloq ? 'Aprobar: falta buzón' : `Aprobar todos (${nAp})`}</button>`
         : `<button class="ll-pri" ${first ? '' : 'disabled'} onclick="LeadManagerModule.tkStart()">${I('<polygon points="5 3 19 12 5 21 5 3"/>', 14)} Iniciar ${all.length} tarea${all.length === 1 ? '' : 's'}</button>`}</div>
       <div class="ll__tbl tk__tbl"><table class="ll-t"><thead><tr>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th class="tk-gocell"></th></tr></thead><tbody>${all.length ? body : `<tr><td colspan="${cols.length + 1}" class="ll-empty">${_tkVacio(rows)}</td></tr>`}</tbody></table></div>
-      <div class="ll__foot"><span><b>${all.length ? 1 : 0} - ${Math.min(200, all.length)}</b> de ${all.length}</span>${_apEspera(_apEsperaN())}</div></div>`;
+      <div class="ll__foot"><span><b>${all.length ? pg0 + 1 : 0} - ${pg1}</b> de ${all.length}</span>${all.length > _TK_PAGE ? `<button aria-label="Página anterior" title="Página anterior" ${_tk.page > 0 ? '' : 'disabled'} onclick="LeadManagerModule.tkPage(-1)">‹</button><button aria-label="Página siguiente" title="Página siguiente" ${_tk.page < nPag - 1 ? '' : 'disabled'} onclick="LeadManagerModule.tkPage(1)">›</button>` : ''}${_apEspera(_apEsperaN())}</div></div>`;
   }
   // Lista vacía: si hoy no toca nada, decir cuándo vuelven a haber tareas de secuencia.
   function _tkVacio(rows) {
@@ -33835,14 +33852,15 @@ ${rhead}${foot}
   function tkView(v) {
     if (v.startsWith('c:')) { const x = _tkViews().find(y => y.id === v.slice(2)); if (!x) return; _tk.view = v; _tk.tree = JSON.parse(JSON.stringify(x.tree || _tkMk([]))); _tk.q = x.q || ''; }
     else { _tk.view = v; _tk.tree = _tkVTree(v); _tk.q = ''; }
-    _tk.cur = v; document.getElementById('tk-adv')?.remove(); _renderBody();
+    _tk.page = 0; _tk.cur = v; document.getElementById('tk-adv')?.remove(); _renderBody();
   }
-  function tkSearch(v) { _tk.q = String(v || '').trim(); const el = document.getElementById('tk-q'), pos = el ? el.selectionStart : 0; _renderBody(); const e2 = document.getElementById('tk-q'); if (e2) { e2.focus(); try { e2.setSelectionRange(pos, pos); } catch (_) {} } }
+  function tkPage(d) { _tk.page = Math.max(0, (_tk.page || 0) + d); _renderBody(); const w = document.querySelector('.tk__tbl'); if (w) w.scrollTop = 0; }
+  function tkSearch(v) { _tk.page = 0; _tk.q = String(v || '').trim(); const el = document.getElementById('tk-q'), pos = el ? el.selectionStart : 0; _renderBody(); const e2 = document.getElementById('tk-q'); if (e2) { e2.focus(); try { e2.setSelectionRange(pos, pos); } catch (_) {} } }
   function tkFiltToggle() { _tk.filtOpen = !_tk.filtOpen; _renderBody(); }
   function tkClassic(on) { _tk.classic = !!on; _renderBody(); }
   function tkDiscard() { tkView(_tk.cur || _tk.view); }
-  function tkClearAll() { _tkInit(); _tk.tree = _tkMk([]); document.getElementById('tk-adv')?.remove(); _renderBody(); }
-  const _tkRefresh = () => { _renderBody(); if (document.getElementById('tk-adv')) tkAdvPaint(); };
+  function tkClearAll() { _tk.page = 0; _tkInit(); _tk.tree = _tkMk([]); document.getElementById('tk-adv')?.remove(); _renderBody(); }
+  const _tkRefresh = () => { _tk.page = 0; _renderBody(); if (document.getElementById('tk-adv')) tkAdvPaint(); };
   // Menús de cada chip
   function _tkAnchorPop(ev, html, w, align) { _llPop(ev, html, w, align); }
   function tkAddMenu(ev, groupId) {
@@ -33905,7 +33923,7 @@ ${rhead}${foot}
     return `<div class="tk-cal">${rel}<div class="llc-h"><button type="button" onclick="LeadManagerModule.tkMon('${f.id}',-1)">‹</button><b>${_MES[M - 1]} ${Y}</b><button type="button" onclick="LeadManagerModule.tkMon('${f.id}',1)">›</button></div><div class="llc-w">${['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'].map(x => `<span>${x}</span>`).join('')}</div><div class="llc-g">${cells.join('')}</div></div>`;
   }
   function _tkDateRepaint(f) { const pop = document.getElementById('sed-pop'); if (pop) pop.innerHTML = _tkDateHtml(f); _tkRefresh0(); }
-  const _tkRefresh0 = () => { _renderBody(); if (document.getElementById('tk-adv')) tkAdvPaint(); };
+  const _tkRefresh0 = () => { _tk.page = 0; _renderBody(); if (document.getElementById('tk-adv')) tkAdvPaint(); };
   function tkDay(id, ymd) { const f = _tkFind(id); if (!f) return; if (f.op === 'rel') { f.op = 'es'; f.d1 = ymd; f.d2 = ''; } else if (f.op === 'entre') { if (!f.d1 || (f.d1 && f.d2)) { f.d1 = ymd; f.d2 = ''; } else if (ymd < f.d1) { f.d2 = f.d1; f.d1 = ymd; } else f.d2 = ymd; } else { f.d1 = ymd; } _tkDateRepaint(f); }
   function tkMon(id, n) { const f = _tkFind(id); if (!f) return; const [y, m] = (f.mon || (f.d1 || _ymd(new Date())).slice(0, 7)).split('-').map(Number); f.mon = _ymd(new Date(y, m - 1 + n, 1)).slice(0, 7); const pop = document.getElementById('sed-pop'); if (pop) pop.innerHTML = _tkDateHtml(f); }
   function tkRel(id, k, v) { const f = _tkFind(id); if (!f) return; f.rel[k] = k === 'n' ? Math.max(1, parseInt(v) || 1) : v; _tkDateRepaint(f); }
@@ -33933,18 +33951,20 @@ ${rhead}${foot}
   function tkAddGroup() { _tkInit(); _tk.tree.items.push({ id: 'g' + (_tkId++), op: 'y', items: [] }); _tkRefresh(); }
   function tkGroupDel(id) { const p = _tkParent(id); if (p) p.items = p.items.filter(i => i.id !== id); _tkRefresh(); }
   function tkSaveView() {
+    _tk.newEmpty = false;
     _llModal('Guardar vista', `<label class="ll-f"><span>Nombre de la vista</span><input id="tkv-nm" placeholder="Ej. LinkedIn vencidas" autocomplete="off"></label>`, `<button class="btn btn--ghost btn--sm" onclick="LeadManagerModule.llModalClose()">Cancelar</button><button class="btn btn--primary btn--sm" onclick="LeadManagerModule.tkSaveGo()">Guardar</button>`, 440);
     setTimeout(() => document.getElementById('tkv-nm')?.focus(), 40);
   }
-  function tkNewView() { _tk.newEmpty = true; tkSaveView(); }
+  function tkNewView() { tkSaveView(); _tk.newEmpty = true; }
   function tkSaveGo() {
     const nm = ((document.getElementById('tkv-nm') || {}).value || '').trim(); if (!nm) { showBanner('Ponle un nombre a la vista.', 'info'); return; }
-    const arr = _tkViews(), tree = _tk.newEmpty ? _tkMk([]) : JSON.parse(JSON.stringify(_tk.tree)); _tk.newEmpty = false;
-    arr.push({ id: String(Date.now()), nombre: nm, tree, q: _tk.q });
+    const arr = _tkViews(), tree = _tk.newEmpty ? _tkMk([]) : JSON.parse(JSON.stringify(_tk.tree));
+    const vacia = _tk.newEmpty; _tk.newEmpty = false;
+    arr.push({ id: String(Date.now()), nombre: nm, tree, q: vacia ? '' : _tk.q });
     try { localStorage.setItem('lm_tk_views', JSON.stringify(arr)); } catch (_) {}
-    llModalClose(); _tk.view = 'c:' + arr[arr.length - 1].id; _tk.cur = _tk.view; _tk.tree = JSON.parse(JSON.stringify(tree)); _renderBody(); showBanner('Vista guardada', 'success');
+    llModalClose(); _tk.page = 0; if (vacia) _tk.q = ''; _tk.view = 'c:' + arr[arr.length - 1].id; _tk.cur = _tk.view; _tk.tree = JSON.parse(JSON.stringify(tree)); _renderBody(); showBanner('Vista guardada', 'success');
   }
-  function tkViewDel(id) { try { localStorage.setItem('lm_tk_views', JSON.stringify(_tkViews().filter(x => x.id !== id))); } catch (_) {} if (_tk.view === 'c:' + id) { _tk.view = 'mis'; _tk.tree = _tkVTree('mis'); } _renderBody(); }
+  function tkViewDel(id) { try { localStorage.setItem('lm_tk_views', JSON.stringify(_tkViews().filter(x => x.id !== id))); } catch (_) {} if (_tk.view === 'c:' + id) { _tk.view = 'mis'; _tk.cur = 'mis'; _tk.q = ''; _tk.page = 0; _tk.tree = _tkVTree('mis'); } _renderBody(); }
   // ═══════════ Listas (réplica de Lemlist): estáticas (a mano) y dinámicas (los filtros eligen los miembros) ═══════════
   const _ls = { items: null, tab: 'todas', q: '', fTipo: '', view: null, mem: null, memQ: '', memSel: new Set(), addSel: new Set(), addQ: '', addFor: null };
   async function _lsLoad() { try { const r = await apiFetch(`${API}/lm/lists`); _ls.items = r.ok ? await r.json() : []; } catch (_) { _ls.items = []; } if (_section === 'lists' || _section === 'list-view') _renderBody(); }
@@ -48387,7 +48407,7 @@ ${rhead}${foot}
     seqCoTaskOpen, seqCoDoClose, seqOpenCompanyLinkedIn, seqCoRowMenu, seqCoExpandToggle,
     openDrawer, closeDrawer, save, confirmDelete, convertToClient,
     openClientDrawer, closeClientDrawer, saveClient, confirmDeleteClient,
-    ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedCondQuitar, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, openSeqConfig, ccSeqPick, ccTab, ccSet, ccSetRep, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
+    ccLiModo, festMode, festPais, conteoSet, sxPop, sxPopTick, sxPopClear, sxClear, sxQ, sxSort, sxToggle, capSet, capRefresh, capDescontar, capUsarMax, ctCol, ctSearch, ctSortMenu, ctSort, ctDd, ctPick, ctClose, ctTab, ctOpen, ctBack, ctZoom, ctUse, ctUseCli, ctUseGo, ctStep, ctVer, seqFlowOpen, seqFlowClose, seqFlowSel, seqFlowVer, seqFlowSave, tkNewView, tkClearAll, tkAddMenu, tkAddPick, tkFieldMenu, tkSetField, tkOpMenu, tkSetOp, tkChipMenu, tkDelFilter, tkValMenu, tkSetQ, tkSelQ, tkDay, tkMon, tkRel, tkAdvOpen, tkConn, tkAddGroup, tkGroupDel, tkView, tkSearch, tkPage, tkFiltToggle, tkClassic, tkDiscard, tkFilterSearch, tkTick, tkSaveView, tkSaveGo, tkViewDel, tkColsMenu, tkColTick, tkOpen, tkStart, tkCreate, tkcSearch, tkcPick, tkcGo, dvSet, dvPreset, dvDateOpen, dvDateApply, infSet, infPreset, infDateOpen, infDateApply, infExport, infPop, infPopQ, infPopTick, infPopClear, infAbove, infShare, ishClose, ishSet, ishTab, ishFiltros, ishCopy, ishRegen, ishStop, infViews, infPin, infOpenView, infVmMenu, infViewNew, infViewDup, infViewRename, infViewDel, infEdit, infWDel, infWAdd, infWMenu, _infVmRows, vwSet, vwSave, vwSaveGo, vwDel, ctCleanMenu, coCleanMenu, ctAddMenu, coAddMenu, cpNav, llMode, ajTab, seqAjustes, rdMode, rdShow, rdSet, rdRetry, rdPreset, rdDateOpen, rdDateApply, rdHow, rdExport, lzTab, lzSelAll, lzPhone, lzEditStep, lzCardMenu, lzLaunch, llCleanMenu, llSearch, llPg, llBanner, llSelToggle, llSelClear, llSelPage, llSelAll, llAiCols, llAiQuick, llAiRun, llAiPedirEmails, llSeqId, llAddMenu, llGoBase, llAiMenu, llAiOne, llEnrichMenu, llEnrich, llFindEmail, llStats, llModalClose, llColsOpen, llColsQ, llColsTick, llFilterQ2, lsTab, lsSearch, lsFilterMenu, lsSetTipo, lsRowMenu, lsCreate, lsPickModo, lsStep2, lsPickEnt, lsCreateGo, lsRename, lsDelete, lsOpen, lsMemSearch, lsNameEdit, lsMemTick, lsMemAll, lsMemClear, lsRemoveSel, lsFAdd, lsFPick, lsFVal, lsFQ, lsFTick, lsFDel, lsFClear, lsAddOpen, lsAddQ, lsAddTick, lsAddGo, lsAddTo, lsAddToGo, lsAddToNew, lsAddToSel, lsAddToSelCo, llColDrag, llColDrop, llColsAll, llColsSave, llColAdd, llColShow, llFilterOpen, llFilterColSearch, llFilterCol, llFilterTick, llFilterGroup, llFilterOp, llDateDay, llDateMonth, llDateSug, llFilterAll, llFilterQ, llFilterApply, llFilterDel, llFilterClear, llBulk, llHistory, llHistDel, llFromSeq, llFromSeqGo, llPasteEmails, llPasteGo, llManual, llManualGo, seqStep, seqFav, seqSetEstado, seqEstadoMenu, sedSel, sedView, sedPanel, sedZ, sedCenter, sedAddMenu, sedAddTab, sedAddSearch, sedAdd, sedCond, sedCondQuitar, sedDelay, sedDlStep, sedDlNow, sedDlApply, sedStepMenu, sedDup, liSel, liToggle, liCancel, liReid, seqLiAuto, liConnectFor, openClientSenders, sndAddMenu, openClientLimits, limMbAuto, limMbSave, limLiSave, limLiRestart, limTab, limBack, limAcc, limStep, limMbPick, limEsSave, limWaSave, aiHeroSend, liwClose, liwNext, liwPermit, liwActivar, liwManual, liReconnect, openCampaignConfig, openSeqConfig, ccSeqPick, ccTab, ccSet, ccSetRep, ccTagAdd, ccTagDel, ccSender, ccAddMenu, ccGoConnect, ccSave, ccClose, liNew, liNewToken, liEdit, liSave, liReramp, liDel,
     openCampaignStart, closeCampaignStart, campaignStartManual, openCampaignDrawer, closeCampaignDrawer, saveCampaign, confirmDeleteCampaign, onLeadClientChange,
     openSequence, openSequenceDrawer, closeSequenceDrawer, saveSequence, seqRotEmpresaToggle, confirmDeleteSequence, seqDuplicateOpen, seqDupCli, seqDuplicateDo, seqTab, seqPasosToggle, seqMoreMenu, seqAddContactOpen, _seqAddSearch, seqAddContactPick, seqCtAdvance, seqCtPause, seqPauseAll, seqResumeAll, seqCtRemove, seqCtRollback, seqUndoLast, seqEnrolOpen, seqEnrolFilter, seqEnrol, seqTaskDone,
     seqAppAction, seqAppNav, apRunNav, seqModeHint, stepPreview, stepDiaCal, seqGoApprove, apReviewG, fixScopeToggle, fixScopeSet, ibDraftSet, ibSuggest, navGrp, fixHeadMenu, fixExport, emOpen, emMas, emExport, cpHistFilter, cpHistToggle, openContactWork, unmountEmbed, ctCoInput, ctCoPick, ctCoNew, ctCoKey, ldColsOpen, ldColsClose, ldColsSearch, ldColToggle, ldColsReset, taskApprove, taskApproveAll, taskApproveAllGo, tkApproveAll, tkMoreMenu, tkColsMenuMore, seqCompleteEmailApprove, seqNoEmailNav,
