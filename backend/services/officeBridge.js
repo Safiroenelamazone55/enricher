@@ -16,6 +16,9 @@ const RUTAS = [
   ['POST', /^\/api\/sequences\/\d+\/estado$/],
   ['POST', /^\/api\/lm\/import$/], ['GET', /^\/api\/lm\/import\/job$/], ['POST', /^\/api\/lm\/contacts\/add-to-sequence$/],
   ['POST', /^\/api\/lm\/contacts\/find-emails$/],
+  // migrar contactos entre secuencias y mover columnas: leer una secuencia, cambiar el paso de un contacto, quitarlo de la de origen
+  ['GET', /^\/api\/lm\/sequences\/\d+\/contacts$/], ['PATCH', /^\/api\/lm\/sequences\/\d+\/contacts\/\d+$/], ['POST', /^\/api\/lm\/sequences\/\d+\/contacts\/bulk-remove$/],
+  ['GET', /^\/api\/lm\/ai-columns$/], ['POST', /^\/api\/lm\/ai-columns\/\d+\/scope$/],
   ['GET', /^\/api\/mgmt\/(projects|tasks|fin-movimientos)$/], ['POST', /^\/api\/mgmt\/(tasks|fin-movimientos)$/],
   ['GET', /^\/api\/content\/bootstrap$/], ['POST', /^\/api\/content\/pieces$/],
   ['GET', /^\/api\/lm\/reports\/(overview|campaigns)$/],

@@ -366,6 +366,16 @@ async function listColumns(pool, uid, scope_type, scope_id) {
   for (const c of rows) { const ids = await entidadesDe(pool, uid, c); out.push(colOut(Object.assign(c, { n_total: ids.length }))); }
   return out;
 }
+// Cambia el alcance de una columna (de una secuencia → global, o a otra secuencia) conservando sus valores.
+// Una columna creada en una secuencia solo se usa con los contactos de ESA secuencia; una global los sigue a cualquiera.
+async function moveColumnScope(pool, uid, id, b) {
+  const col = await getColumn(pool, uid, id), sc = await checkScope(pool, uid, b || {});
+  if (col.scope_type === sc.scope_type && Number(col.scope_id) === sc.scope_id) throw new Error('Elige otro destino: la columna ya está ahí');
+  const dup = await pool.query(`SELECT id FROM ai_columns WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 AND id<>$4 AND (clave=$5 OR LOWER(nombre)=LOWER($6))`, [uid, sc.scope_type, sc.scope_id, col.id, col.clave, col.nombre]);
+  if (dup.rows[0]) throw new Error('Ya tienes una columna «' + col.nombre + '» en ese destino');
+  await pool.query('UPDATE ai_columns SET scope_type=$1, scope_id=$2 WHERE id=$3 AND user_id=$4', [sc.scope_type, sc.scope_id, col.id, uid]);
+  return { ok: true, columna: colOut({ ...col, scope_type: sc.scope_type, scope_id: sc.scope_id }) };
+}
 async function getColumn(pool, uid, id) { const { rows: [c] } = await pool.query('SELECT * FROM ai_columns WHERE id=$1 AND user_id=$2', [int(id, 0), uid]); if (!c) throw new Error('No encontré esa columna'); return c; }
 // Variables de una fila para armar la instrucción
 function varsDe(col, d) {
@@ -521,6 +531,7 @@ function mount(app, { pool, express, requireAuth, notify }) {
   app.delete('/api/lm/ai-columns/:id', requireAuth, w(async (req, uid) => { await pool.query('DELETE FROM ai_columns WHERE id=$1 AND user_id=$2', [int(req.params.id, 0), uid]); return { ok: true }; }));
   app.post('/api/lm/ai-columns/:id/apply', requireAuth, w(async (req, uid) => applyRule(pool, uid, await getColumn(pool, uid, req.params.id))));
   app.get('/api/lm/ai-columns/:id/pending', requireAuth, w((req, uid) => pendingCells(pool, uid, req.params.id, req.query.limite)));
+  app.post('/api/lm/ai-columns/:id/scope', requireAuth, w((req, uid) => moveColumnScope(pool, uid, req.params.id, req.body || {})));
   app.post('/api/lm/ai-columns/:id/values', requireAuth, w((req, uid) => setValues(pool, uid, req.params.id, (req.body || {}).valores)));
 
   // Buscar emails (con confianza mínima)
@@ -528,4 +539,4 @@ function mount(app, { pool, express, requireAuth, notify }) {
   app.get('/api/lm/contacts/find-emails/status', requireAuth, w((req, uid) => emailStatus(pool, uid, req.query)));
 }
 
-module.exports = { mount, init, CATS, SIGNALS, SIG, COLS, COL, FLUJOS, FLUJO, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, setEmails, engineHealth, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };
+module.exports = { moveColumnScope, mount, init, CATS, SIGNALS, SIG, COLS, COL, FLUJOS, FLUJO, REGLAS, PLANTILLAS_IA, listAgents, getAgent, saveAgent, targets, report, events, createColumn, listColumns, pendingCells, setValues, applyRule, findEmails, emailStatus, setEmails, engineHealth, _t: { cleanFirst, cleanLast, cleanCompany, cleanTitle, seniority, depto, dominioDe, tamanoBucket, render } };
