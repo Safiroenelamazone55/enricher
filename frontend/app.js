@@ -33667,7 +33667,7 @@ ${rhead}${foot}
   const _tkFire = (lv, w) => { const f = _TK_FIRE[lv] || _TK_FIRE.muybajo; return `<svg class="tk-fire" width="${w || 16}" height="${w || 16}" viewBox="0 0 24 24" fill="none" stroke="${f[0]}" stroke-opacity="${f[1]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`; };
   const _TK_FDEF = [
     { k: 'titulo', l: 'Título de la tarea', ic: _TK_IC.A, t: 'txt', get: r => r.titulo },
-    { k: 'score', l: 'Puntuación del prospecto', ic: _TK_IC.score, t: 'sel', get: r => r.score, opts: () => [['alto', '91 a 100', 'Alto'], ['medio', '71 a 90', 'Medio'], ['bajo', '51 a 70', 'Bajo'], ['muybajo', '0 a 50', 'Muy bajo']] },
+    { k: 'score', l: 'Puntuación del prospecto', ic: _TK_IC.score, t: 'sel', get: r => r.score, opts: () => [['alto', 'Interesado o con reunión', 'Alto'], ['medio', 'Contestó o aceptó la conexión', 'Medio'], ['bajo', 'Ya se le escribió, sin respuesta', 'Bajo'], ['muybajo', 'Aún sin contactar', 'Muy bajo']] },
     { k: 'tipo', l: 'Tipo de tarea', ic: _TK_IC.check, t: 'sel', get: r => r.tipo, opts: () => Object.entries(_TK_TIPO).map(([v, l]) => [v, l]) },
     { k: 'estado', l: 'Estado', ic: _TK_IC.estado, t: 'sel', get: r => r.estado, opts: () => [['venc', 'Vencimiento'], ['prox', 'Próximamente'], ['hecho', 'Hecho']] },
     { k: 'prio', l: 'Prioridad', ic: _TK_IC.alert, t: 'sel', get: r => r.prio, opts: () => [['ninguno', 'Ninguno'], ['baja', 'Baja'], ['medio', 'Medio'], ['alto', 'Alto']] },
@@ -33813,9 +33813,9 @@ ${rhead}${foot}
         return `<div class="tk-t2"><span class="sed-node__ic" style="width:30px;height:30px;color:${t[1]};background:${t[1]}18">${_sedI(t[2], 15)}</span><div class="tk-t2__b"><div class="tk-t2__t"><b${r.lect === 'leido' ? ' style="font-weight:500"' : ''}>${esc(l1)}</b><span class="tk-t2__ch" style="color:${t[1]}">${esc(chTxt)}</span></div></div></div>`;
       }
       if (k === 'due') return _tkDue(r.due, r.hora);
-      if (k === 'campo') return nm ? `<div class="ll-name"><span class="ll-av" style="background:${_llAvColor(nm)}">${esc(nm.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span>${esc(nm)}</div>` : '<span class="ll-dim">—</span>';
+      if (k === 'campo') { const sn = nm || c.email || ''; return sn ? `<div class="ll-name"><span class="ll-av" style="background:${_llAvColor(sn)}">${esc(sn.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span>${esc(sn)}</div>` : '<span class="ll-dim">—</span>'; }
       if (k === 'score') { const x = sc[r.score]; return x ? `<span class="tk-sc">${_tkFire(r.score, 16)}${x[0]}</span>` : '<span class="ll-dim">—</span>'; }
-      if (k === 'cargo') return c.cargo ? esc(c.cargo) : '<span class="ll-dim">—</span>';
+      if (k === 'cargo') return (c.cargo && !/^[\d.,\s]+(followers|seguidores|connections|conexiones)\b/i.test(c.cargo)) ? esc(c.cargo) : '<span class="ll-dim">—</span>';   // a veces LinkedIn deja «1,212 followers» en lugar del puesto
       if (k === 'empresa') return esc(c.company_nombre || c.empresa_nombre || '') || '<span class="ll-dim">—</span>';
       if (k === 'origen') return r.origen ? esc(r.origen) : '<span class="ll-dim">—</span>';
       if (k === 'perfil') { _tkLiCargar(); const a = _tkLi.lista.find(x => x.id === c.li_cuenta_id); return a ? `<span title="Perfil de LinkedIn con el que se trabaja a esta persona">${esc(_tkLiEtiqueta(a))}</span>` : '<span class="ll-dim">—</span>'; }
