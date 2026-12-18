@@ -315,6 +315,16 @@ async function alertar(tipo, url) {
   const clave = tipo + '|' + String(url || '').split('?')[0];
   if (avisadas.get(clave) && Date.now() - avisadas.get(clave) < 10 * 60 * 1000) return;
   avisadas.set(clave, Date.now());
+  // 0.17.10: la misma página de aviso (dirección completa) ya vista en los últimos 7 días es una pestaña vieja que se recargó
+  // (p. ej. al despertar el equipo): no es un aviso nuevo y no vuelve a pausar. Se guarda en disco porque el service worker se duerme.
+  if (tipo !== 'sesion_cerrada' && /^https?:/.test(String(url || ''))) {
+    const { avisosVistos } = await chrome.storage.local.get({ avisosVistos: {} });
+    const k = tipo + '|' + String(url).slice(0, 200), ahora = Date.now();
+    for (const x of Object.keys(avisosVistos)) if (ahora - avisosVistos[x] > 7 * 86400e3) delete avisosVistos[x];
+    if (avisosVistos[k]) return;
+    avisosVistos[k] = ahora;
+    await chrome.storage.local.set({ avisosVistos });
+  }
   await chrome.storage.local.set({ paused: true });   // la propia extensión se detiene hasta que la reactives a mano
   await setEstado({ msg: `LinkedIn mostró «${tipo}». Extensión en pausa: entra a LinkedIn, revisa el aviso y reactívala.`, nivel: 'err' });
   await logErr('error', 'alerta_linkedin', `LinkedIn mostró «${tipo}»: la extensión se pausó sola`, { tipo, url: String(url || '').slice(0, 160) });

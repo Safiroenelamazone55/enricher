@@ -1437,6 +1437,15 @@ function mount(app, { pool, requireAuth, applyDisposition, addMembership, avanza
   app.post('/api/li/ext/alert', liAuth, async (req, res) => {
     try {
       const a = req.liAcc, b = req.body || {}, tipo = String(b.tipo || '').slice(0, 40), det = `${tipo}: ${String(b.url || '').slice(0, 200)}`;
+      // La MISMA página de aviso (misma dirección completa) vista otra vez en 7 días no es un aviso nuevo: es una pestaña vieja que se recargó
+      // (por ejemplo al despertar el equipo). Se anota aparte y NO renueva la pausa ni la protección de 7 días.
+      if (tipo !== 'sesion_cerrada' && /^https?:/.test(String(b.url || ''))) {
+        const { rows: [rep] } = await pool.query(`SELECT 1 FROM li_events WHERE account_id=$1 AND tipo='alerta' AND detalle=$2 AND created_at > NOW() - INTERVAL '7 days' LIMIT 1`, [a.id, det]);
+        if (rep) {
+          await pool.query(`INSERT INTO li_events (user_id, account_id, tipo, slug, detalle) VALUES ($1,$2,'alerta_repetida','',$3)`, [a.user_id, a.id, det]);
+          return res.json({ ok: true, repetida: true });
+        }
+      }
       await pool.query(`INSERT INTO li_events (user_id, account_id, tipo, slug, detalle) VALUES ($1,$2,'alerta','',$3)`, [a.user_id, a.id, det]);
       if (tipo === 'sesion_cerrada') {
         await pool.query(`UPDATE li_accounts SET estado='desconectada', motivo='LinkedIn cerró la sesión de este Chrome' WHERE id=$1 AND estado='activa'`, [a.id]);
